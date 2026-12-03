@@ -4,6 +4,10 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Optional local overrides (gitignored) — loaded after the other appsettings files so it wins,
+// e.g. LiveKit Cloud credentials for testing. See appsettings.Local.example.json.
+builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true);
+
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
@@ -25,16 +29,33 @@ if (!app.Environment.IsDevelopment())
 
 app.MapHealthChecks("/api/health");
 
-// LiveKit configuration: environment variables win (set on the gateway container),
-// then the appsettings "LiveKit" section, then dev defaults.
-string Cfg(string envName, string cfgKey, string fallback) =>
-    Environment.GetEnvironmentVariable(envName) ?? builder.Configuration[cfgKey] ?? fallback;
+// LiveKit configuration — "LiveKit" appsettings section with local-mode defaults.
+// apps/api/appsettings.Local.json (gitignored; see appsettings.Local.example.json) overrides it
+// for local testing, e.g. LiveKit Cloud credentials. NOTE: the old LIVEKIT_API_KEY /
+// LIVEKIT_API_SECRET env vars are no longer read — config files only, so Local.json always wins.
+var livekitMode = builder.Configuration["LiveKit:Mode"] ?? "local"; // "local" | "cloud"
+var livekitApiKey = builder.Configuration["LiveKit:ApiKey"] ?? "devkey";
+var livekitApiSecret = builder.Configuration["LiveKit:ApiSecret"] ?? "secret";
+// Where the LiveKit server lives (ops reference; in cloud mode browsers use PublicUrl instead).
+var livekitServerUrl = builder.Configuration["LiveKit:ServerUrl"] ?? "http://livekit:7880";
 
-var livekitApiKey = Cfg("LIVEKIT_API_KEY", "LiveKit:ApiKey", "devkey");
-var livekitApiSecret = Cfg("LIVEKIT_API_SECRET", "LiveKit:ApiSecret", "secret");
+// Browser-facing signaling URL, returned with tokens in CLOUD mode only. Local mode returns null
+// and the frontend falls back to its same-origin /livekit dev proxy path (Vite -> livekit:7880).
+string? tokenUrl = null;
+if (livekitMode.Equals("cloud", StringComparison.OrdinalIgnoreCase))
+{
+    if (string.IsNullOrWhiteSpace(builder.Configuration["LiveKit:PublicUrl"]))
+        app.Logger.LogWarning("LiveKit Mode=cloud but LiveKit:PublicUrl is empty — tokens will carry an empty url.");
+    tokenUrl = builder.Configuration["LiveKit:PublicUrl"];
+}
+else if (!livekitMode.Equals("local", StringComparison.OrdinalIgnoreCase))
+{
+    app.Logger.LogWarning("Unknown LiveKit Mode '{Mode}' (expected 'local' or 'cloud') — treating as local.", livekitMode);
+}
+
 // The .NET SDK refuses secrets shorter than 256 bits, but LiveKit's built-in dev credentials
 // (devkey/secret) are exactly that. For those we sign HS256 manually — the server validates them
-// fine. With real keys (>=256-bit secret) the SDK path is used instead.
+// fine. With real keys (>=256-bit secret, e.g. LiveKit Cloud) the SDK path is used instead.
 var useSdkSigner = livekitApiSecret.Length * 8 >= 256;
 if (!useSdkSigner)
 {
@@ -42,6 +63,7 @@ if (!useSdkSigner)
         "LiveKit API secret is {Bits} bits (<256): using built-in HS256 dev-token signer. Set a real key pair (LIVEKIT_KEYS on the livekit container + LIVEKIT_API_KEY/LIVEKIT_API_SECRET here) to use the SDK.",
         livekitApiSecret.Length * 8);
 }
+app.Logger.LogInformation("LiveKit mode={Mode} server={Server}", livekitMode, livekitServerUrl);
 
 static string B64UrlJson(object obj) =>
     Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(obj))
@@ -91,7 +113,7 @@ app.MapGet("/api/token", (string? room, string? identity) =>
             })
             .ToJwt()
         : MintDevToken(participantId, roomId);
-    return Results.Ok(new { room = roomId, identity = participantId, token });
+    return Results.Ok(new { room = roomId, identity = participantId, token, url = tokenUrl });
 });
 
 // ---------- Room registry (Postgres) ----------

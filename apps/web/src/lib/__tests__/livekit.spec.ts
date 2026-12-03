@@ -63,4 +63,16 @@ describe('joinRoom', () => {
     expect(mockInstances).toHaveLength(2)
     expect(mockInstances[1].connect).toHaveBeenCalledWith('wss://jamesam5.tail7baec.ts.net/livekit', 'jwt-789')
   })
+
+  it('connects to the API-provided URL when present (cloud mode)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ token: 'jwt-cloud', url: 'wss://proj.livekit.cloud' }) }),
+    )
+
+    await joinRoom({ room: 'test', identity: 'dave' })
+
+    expect(mockInstances).toHaveLength(3)
+    expect(mockInstances[2].connect).toHaveBeenCalledWith('wss://proj.livekit.cloud', 'jwt-cloud')
+  })
 })

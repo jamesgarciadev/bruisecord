@@ -1,8 +1,9 @@
 import { Room } from 'livekit-client'
 
 // LiveKit connection setup for the web client.
-// - Signaling goes through the page origin's /livekit path (Vite dev proxy -> livekit:7880),
-//   so it works on localhost AND over Tailscale serve (wss://*.ts.net) with zero config.
+// - LOCAL mode: signaling goes through the page origin's /livekit path (Vite dev proxy ->
+//   livekit:7880), so it works on localhost AND over Tailscale serve (wss://*.ts.net).
+// - CLOUD mode: the API returns a LiveKit Cloud URL with the token and we connect to it directly.
 // - Media (UDP 7882 / TCP 7881) goes direct to LiveKit's tailnet IP — the server advertises
 //   it in SDP; nothing here needs to know about it.
 // - Tokens are minted by the bruisecord API; in dev the browser reaches it through the /api proxy.
@@ -14,6 +15,8 @@ export interface JoinOptions {
 
 interface TokenResponse {
   token: string
+  /** Cloud mode only — the LiveKit URL to connect to directly. Absent/null in local mode. */
+  url?: string | null
 }
 
 /** Mint a LiveKit access token from the bruisecord API (proxied at /api in dev). */
@@ -33,9 +36,11 @@ function livekitUrl(): string {
 
 /** Connect to LiveKit and join a room. Returns the connected Room client. */
 export async function joinRoom({ room = 'test', identity }: JoinOptions): Promise<Room> {
-  const { token } = await fetchLivekitToken(room, identity)
+  const { token, url } = await fetchLivekitToken(room, identity)
   const client = new Room()
-  await client.connect(livekitUrl(), token)
+  // Cloud mode: the API returns a LiveKit URL to connect to directly. Local mode: no url —
+  // fall back to this page's /livekit dev proxy path (works on localhost and Tailscale alike).
+  await client.connect(url ?? livekitUrl(), token)
   return client
 }
 

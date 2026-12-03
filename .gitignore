@@ -22,6 +22,7 @@ obj
 *.suo
 .vs/
 appsettings.Development.json
+apps/api/appsettings.Local.json
 *.DotSettings.user
 
 # --- Flutter / Dart (apps/mobile, later phase) ---
