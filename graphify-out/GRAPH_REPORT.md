@@ -1,7 +1,7 @@
 # Graph Report - bruisecord  (2026-12-04)
 
 ## Corpus Check
-- 34 files · ~6,762 words
+- 34 files · ~6,800 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .css 2, .http 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a4a8f69c`
+- Built from commit: `78709db1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -52,11 +52,11 @@
   apps/web/src/views/HomeView.vue → apps/web/src/lib/livekit.ts
 - `participantViews` --calls--> `micIsMuted()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/participants.ts
-- `join()` --calls--> `speakerSids()`  [EXTRACTED]
-  apps/web/src/views/HomeView.vue → apps/web/src/lib/participants.ts
 - `loadRooms()` --calls--> `fetchRooms()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
 - `handleCreate()` --calls--> `createRoom()`  [EXTRACTED]
+  apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
+- `handleDelete()` --calls--> `deleteRoom()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
 
 ## Import Cycles

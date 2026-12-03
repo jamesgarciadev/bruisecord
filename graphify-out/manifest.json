@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/views/HomeView.vue": {
-    "mtime": 1796320034.3042777,
-    "seen": 1796320108.1275816,
-    "ast_hash": "d3d0248c8fb092cb568548dc1f975832",
+    "mtime": 1796320834.9229162,
+    "seen": 1796320848.2190523,
+    "ast_hash": "4c4537b228a6fc95a360974f91264c71",
     "semantic_hash": ""
   },
   "apps/web/tsconfig.app.json": {

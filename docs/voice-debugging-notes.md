@@ -1,0 +1,66 @@
+# Voice debugging notes (LiveKit) — paused Dec 4, ~02:35 UTC
+
+Symptoms reported by James while testing web + mobile in room "BruiseMaker's Crib":
+1. Mobile can't hear anything from the web device.
+2. Mute button "not working" on both devices.
+3. Green speaking indicator "not working to say the least" (his own name never lights up;
+   remote highlighting DID work earlier — "i can see who's talking").
+
+Working: mobile -> web audio (after the TrackSubscribed attach() fix, commit 9581624).
+
+## CONFIRMED root cause: mute button + duplicate mic track
+
+Evidence (LiveKit Cloud REST ListParticipants via tools/lkdiag):
+- user-702 published at join (+1s): one audio track with NO source tag (proto UNDEFINED)
+  and one video camera track.
+- ~89s later (after his mute/unmute test): a SECOND audio track, explicitly
+  source=MICROPHONE — spawned by the unmute press.
+
+Chain:
+- apps/web/src/lib/livekit.ts publishLocalTracks() publishes raw MediaStreamTracks via
+  participant.publishTrack(track) -> server records them with source=UNDEFINED (verified).
+- HomeView toggleMic() calls setMicrophoneEnabled(!muted), which looks up the publication
+  by source=MICROPHONE -> finds nothing:
+    * mute press = no-op ("mute button not working")
+    * unmute press = createTracks({audio:true}) + publishTrack = duplicate mic track.
+
+Fix (NOT YET APPLIED): replace manual getUserMedia+publishTrack in publishLocalTracks()
+with the SDK-managed path that tags sources correctly:
+  await participant.setMicrophoneEnabled(true)   // acquires + publishes, source=MICROPHONE
+  try { await participant.setCameraEnabled(true) } catch { /* camera denied -> audio-only */ }
+
+## CONFIRMED (same root cause): mute icons never show
+
+participants.ts micIsMuted() checks getTrackPublication(Track.Source.Microphone)?.isMuted —
+never matches because our mics publish as UNDEFINED. Fixed automatically by the fix above.
+
+## OPEN questions
+
+- Green indicator / ActiveSpeakersChanged: does the event include the LOCAL participant?
+  Remote highlighting worked before, self-highlight never did. Test when both devices are in:
+  device A speaks -> does B see A highlighted? Does A see itself highlighted?
+  (LiveKit server source check was interrupted — repo layout fetch failed; retry or use docs.)
+- Mobile can't hear web: if lkdiag shows the mic published+unmuted and audio is flowing,
+  suspect mobile browser autoplay policy (play() rejected on TrackSubscribed without a user
+  gesture). Fix would be: retry track.play() on any user interaction + "tap to enable sound"
+  hint in HomeView.
+
+## Tools / environment notes
+
+- tools/lkdiag — read-only LiveKit Cloud inspector (rooms, participants, tracks):
+    cd tools/lkdiag && dotnet run -- [roomName]
+  Reads key/secret from apps/api/appsettings.Local.json (gitignored). No secrets in-repo.
+- This LiveKit Cloud instance REJECTS Basic auth on REST ("Must start with Bearer") and also
+  rejects plain `Bearer base64(key:secret)`; hand-rolled JWTs get "permissions denied"
+  (admin claim format unknown, SDK v1.2.7 has no AdminGrants). The .NET SDK's
+  RoomServiceClient handles auth internally — use it.
+- Node 26 here has NO WebRTC globals -> livekit-client cannot run in plain node
+  (isBrowserSupported() gate fails). A headless browser or the Python `livekit` package
+  would be needed for a live event listener; REST polling via lkdiag is the working substitute.
+
+## Next steps (in order)
+
+1. Apply publishLocalTracks fix (setMicrophoneEnabled/setCameraEnabled), rebuild web, retest:
+   mute button on both devices; verify exactly ONE mic track per device via lkdiag.
+2. Two-device green-indicator test (see OPEN above); determine self-inclusion behavior.
+3. If mobile RX still silent -> autoplay-policy fix in HomeView.
