@@ -34,12 +34,19 @@ export async function joinRoom({ room = 'test', identity }: JoinOptions): Promis
   return client
 }
 
-/** Publish local mic + camera tracks to the room. */
-export async function publishLocalTracks(client: Room): Promise<void> {
+/** Publish local mic + camera tracks to the room. Falls back to audio-only when the camera is denied. */
+export async function publishLocalTracks(client: Room): Promise<{ audio: boolean; video: boolean }> {
   const participant = client.localParticipant
   if (!participant) throw new Error('not connected to a room')
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+  let stream: MediaStream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+  } catch {
+    // Partial permission (e.g. camera denied): fall back to mic-only so the user still joins with audio.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  }
   for (const track of stream.getTracks()) {
     await participant.publishTrack(track)
   }
+  return { audio: stream.getAudioTracks().length > 0, video: stream.getVideoTracks().length > 0 }
 }

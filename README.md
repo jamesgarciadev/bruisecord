@@ -23,3 +23,7 @@ Browser side: LiveKit is published to the host at 127.0.0.1 — `7880` tcp (sign
 Port map (host -> container): `5173 -> 5173` web, `18080 -> 8080` API (Windows reserves host-side 8080). Port `3000` inside the container belongs to the WhatsApp bridge — never use it.
 
 Browser -> API calls go through the Vite dev proxy `/api -> http://127.0.0.1:8080`. Do not hardcode `localhost:18080` in frontend code.
+
+## Room registry
+
+The web lobby lists/creates rooms via API endpoints backed by Postgres (`GET|POST /api/rooms`, `DELETE /api/rooms/{name}`): public rooms appear in the lobby list; private rooms are hidden and joinable by exact name only. Connection string comes from `ConnectionStrings__Db` (env or appsettings), defaulting to `Host=postgres;Database=voice;Username=voice;Password=*** (the `infra/docker-compose.yml` postgres service). The schema is bootstrapped idempotently at API startup; if Postgres is unreachable the API still serves `/api/token` and the registry endpoints return 503.

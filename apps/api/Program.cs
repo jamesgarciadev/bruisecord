@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Livekit.Server.Sdk.Dotnet;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -92,4 +93,94 @@ app.MapGet("/api/token", (string? room, string? identity) =>
     return Results.Ok(new { room = roomId, identity = participantId, token, url = livekitPublicUrl });
 });
 
+// ---------- Room registry (Postgres) ----------
+// Connection string: ConnectionStrings__Db env var / appsettings on the user's machine;
+// container-friendly default here (postgres service on the host docker network).
+var connectionString = builder.Configuration.GetConnectionString("Db")
+    ?? "Host=postgres;Port=5432;Database=voice;Username=voice;Password=***";
+
+using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
+
+// Dev-phase schema bootstrap (idempotent); proper migrations later.
+// If Postgres is unreachable or auth fails, the API still serves /api/token —
+// only the room registry degrades to 503 until the database connection is fixed.
+var dbAvailable = true;
+try
+{
+    await using var conn = await dataSource.OpenConnectionAsync();
+    await using var cmd = conn.CreateCommand();
+    cmd.CommandText = """
+        CREATE TABLE IF NOT EXISTS rooms (
+            name TEXT PRIMARY KEY,
+            is_private BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """;
+    await cmd.ExecuteNonQueryAsync();
+}
+catch (Exception ex)
+{
+    dbAvailable = false;
+    app.Logger.LogError(ex, "Room registry disabled: could not reach Postgres ({Conn}). /api/token still works.", connectionString);
+}
+
+static IResult RegistryUnavailable() => Results.Json(
+    new { error = "room registry unavailable — Postgres unreachable or auth failed (see API logs)" }, statusCode: 503);
+
+app.MapGet("/api/rooms", async (bool? includePrivate) =>
+{
+    if (!dbAvailable) return RegistryUnavailable();
+    var inc = includePrivate ?? false;
+    await using var conn = await dataSource.OpenConnectionAsync();
+    await using var cmd = conn.CreateCommand();
+    cmd.CommandText = inc
+        ? "SELECT name, is_private, created_at FROM rooms ORDER BY name"
+        : "SELECT name, is_private, created_at FROM rooms WHERE NOT is_private ORDER BY name";
+    await using var reader = await cmd.ExecuteReaderAsync();
+    var list = new List<RoomDto>();
+    while (await reader.ReadAsync())
+    {
+        list.Add(new RoomDto(reader.GetString(0), reader.GetBoolean(1), reader.GetDateTime(2)));
+    }
+    return Results.Ok(list);
+});
+
+app.MapPost("/api/rooms", async (CreateRoomRequest req) =>
+{
+    if (!dbAvailable) return RegistryUnavailable();
+    var name = req.Name?.Trim() ?? "";
+    if (name.Length == 0 || name.Length > 64)
+    {
+        return Results.BadRequest(new { error = "room name must be 1-64 characters" });
+    }
+    await using var conn = await dataSource.OpenConnectionAsync();
+    try
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO rooms (name, is_private) VALUES ($1, $2) RETURNING created_at";
+        cmd.Parameters.AddWithValue("$1", name);
+        cmd.Parameters.AddWithValue("$2", req.IsPrivate);
+        var createdAt = (DateTime)(await cmd.ExecuteScalarAsync())!;
+        return Results.Created($"/api/rooms/{Uri.EscapeDataString(name)}", new RoomDto(name, req.IsPrivate, createdAt));
+    }
+    catch (PostgresException e) when (e.SqlState == "23505") // unique_violation
+    {
+        return Results.Conflict(new { error = $"room '{name}' already exists" });
+    }
+});
+
+app.MapDelete("/api/rooms/{name}", async (string name) =>
+{
+    if (!dbAvailable) return RegistryUnavailable();
+    await using var conn = await dataSource.OpenConnectionAsync();
+    await using var cmd = conn.CreateCommand();
+    cmd.CommandText = "DELETE FROM rooms WHERE name = $1";
+    cmd.Parameters.AddWithValue("$1", name);
+    var deleted = await cmd.ExecuteNonQueryAsync();
+    return deleted > 0 ? Results.NoContent() : Results.NotFound(new { error = $"room '{name}' not found" });
+});
+
 app.Run();
+
+record RoomDto(string Name, bool IsPrivate, DateTime CreatedAt);
+record CreateRoomRequest(string? Name, bool IsPrivate);
