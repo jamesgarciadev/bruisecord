@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "apps/api/Program.cs": {
-    "mtime": 1796316587.3088207,
-    "seen": 1796316918.7560034,
-    "ast_hash": "09f892fff0fb7b67b93c1b2b4a1a02ab",
+    "mtime": 1796318029.5000086,
+    "seen": 1796318876.8712292,
+    "ast_hash": "416e6032a6685ac5c24771d0aab5858c",
     "semantic_hash": ""
   },
   "apps/api/Properties/launchSettings.json": {
@@ -30,8 +30,8 @@
     "semantic_hash": ""
   },
   "apps/api/appsettings.json": {
-    "mtime": 1796285940.1023157,
-    "seen": 1796287446.9769623,
+    "mtime": 1796318260.350568,
+    "seen": 1796318876.8712358,
     "ast_hash": "f7e65dde4e5533740a0d57ac9355c0e8",
     "semantic_hash": ""
   },
@@ -162,21 +162,21 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796316883.7984462,
-    "seen": 1796316918.756035,
-    "ast_hash": "f1b91dbd92ab44cb951ffb46bc586933",
+    "mtime": 1796318443.9913929,
+    "seen": 1796318876.8712611,
+    "ast_hash": "1c58ddaae52f463b4ba32e6fd96b765e",
     "semantic_hash": ""
   },
   "apps/web/src/lib/livekit.ts": {
-    "mtime": 1796316587.3033261,
-    "seen": 1796316918.75602,
-    "ast_hash": "5b408d559e63dfb9065f6d22f2b17695",
+    "mtime": 1796318029.5151918,
+    "seen": 1796318876.8712475,
+    "ast_hash": "10ba083e8de58cb8d03c6a253537fd0c",
     "semantic_hash": ""
   },
   "apps/web/src/lib/__tests__/livekit.spec.ts": {
-    "mtime": 1796316587.3266568,
-    "seen": 1796316918.7560177,
-    "ast_hash": "d46fca9af5f3080cbbad6e56f318a7c9",
+    "mtime": 1796318029.5215092,
+    "seen": 1796318876.8712451,
+    "ast_hash": "69a98ee800b19a833483955a85e0e547",
     "semantic_hash": ""
   },
   "apps/web/src/lib/__tests__/rooms.spec.ts": {
@@ -189,6 +189,12 @@
     "mtime": 1796311383.122883,
     "seen": 1796312309.7771418,
     "ast_hash": "734086acb40c8f11db8448f167c32f2e",
+    "semantic_hash": ""
+  },
+  "apps/api/appsettings.Local.example.json": {
+    "mtime": 1796318029.5064433,
+    "seen": 1796318876.8712335,
+    "ast_hash": "690ed5df8e2bcda40b90c32fe3847092",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

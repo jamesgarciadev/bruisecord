@@ -1,17 +1,17 @@
 # Graph Report - bruisecord  (2026-12-04)
 
 ## Corpus Check
-- 31 files · ~5,735 words
+- 32 files · ~6,204 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .css 2, .http 1)
 
 ## Summary
-- 254 nodes · 312 edges · 20 communities (14 shown, 6 thin omitted)
+- 255 nodes · 313 edges · 20 communities (14 shown, 6 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 1 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `324642b2`
+- Built from commit: `c0c3d939`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -45,7 +45,7 @@
 7. `http` - 6 edges
 8. `https` - 6 edges
 9. `vue-web` - 6 edges
-10. `createRoom()` - 5 edges
+10. `bruisecord` - 5 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `join()` --calls--> `joinRoom()`  [EXTRACTED]
@@ -77,8 +77,8 @@ Cohesion: 0.07
 Nodes (27): MINIO_ROOT_PASSWORD, MINIO_ROOT_USER, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, command, image, ports (+19 more)
 
 ### Community 3 - "main.ts"
-Cohesion: 0.21
-Nodes (9): dependencies, pinia@^4.0.3, vue@^3.5.42, vue-router@^5.3.1, app, router, pinia, vue (+1 more)
+Cohesion: 0.17
+Nodes (11): dependencies, livekit-client@^2.26.2, pinia@^4.0.3, vue@^3.5.42, vue-router@^5.3.1, app, router, livekit-client (+3 more)
 
 ### Community 4 - "tsconfig.app.json"
 Cohesion: 0.12
@@ -89,8 +89,8 @@ Cohesion: 0.13
 Nodes (15): ASPNETCORE_ENVIRONMENT, applicationUrl, commandName, dotnetRunMessages, environmentVariables, launchBrowser, applicationUrl, commandName (+7 more)
 
 ### Community 6 - "livekit.ts"
-Cohesion: 0.21
-Nodes (9): livekit-client@^2.26.2, fetchLivekitToken(), JoinOptions, joinRoom(), livekitUrl(), TokenResponse, mockInstances, MockRoomInstance (+1 more)
+Cohesion: 0.25
+Nodes (7): fetchLivekitToken(), JoinOptions, joinRoom(), livekitUrl(), TokenResponse, mockInstances, MockRoomInstance
 
 ### Community 7 - "scripts"
 Cohesion: 0.18
@@ -113,8 +113,8 @@ Cohesion: 0.33
 Nodes (5): net10.0, Livekit.Server.Sdk.Dotnet (1.2.7), Microsoft.AspNetCore.OpenApi (10.0.15), Npgsql (11.0.0), Microsoft.NET.Sdk.Web
 
 ### Community 19 - "bruisecord"
-Cohesion: 0.40
-Nodes (4): bruisecord, Dev run, Remote testing (Tailscale), Room registry
+Cohesion: 0.33
+Nodes (5): bruisecord, Dev run, LiveKit Cloud (public visitors), Remote testing (Tailscale), Room registry
 
 ### Community 20 - "HomeView.vue"
 Cohesion: 0.08
@@ -122,14 +122,14 @@ Nodes (33): publishLocalTracks(), createRoom(), deleteRoom(), fetchRooms(), pars
 
 ## Knowledge Gaps
 - **6 isolated node(s):** `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Npgsql (11.0.0)`, `net10.0`, `Microsoft.NET.Sdk.Web` (+1 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 133 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 134 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `livekit-client` connect `livekit.ts` to `package.json`, `HomeView.vue`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
+- **Why does `livekit-client` connect `main.ts` to `package.json`, `HomeView.vue`, `livekit.ts`?**
+  _High betweenness centrality (0.052) - this node is a cross-community bridge._
 - **What connects `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Npgsql (11.0.0)` to the rest of the system?**
   _6 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `package.json` be split into smaller, more focused modules?**

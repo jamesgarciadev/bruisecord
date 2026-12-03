@@ -3,10 +3,13 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { RoomEvent, Track, attachToElement } from 'livekit-client'
 import type { LocalParticipant, RemoteParticipant } from 'livekit-client'
 import { joinRoom, publishLocalTracks } from '@/lib/livekit'
+import { micIsMuted, speakerSids } from '@/lib/participants'
+import type { ParticipantView } from '@/lib/participants'
+
+type AnyParticipant = LocalParticipant | RemoteParticipant
 import { createRoom, deleteRoom, fetchRooms } from '@/lib/rooms'
 import type { Room } from '@/lib/rooms'
 
-type AnyParticipant = LocalParticipant | RemoteParticipant
 type AnyRoom = Awaited<ReturnType<typeof joinRoom>>
 
 // ---------- lobby state ----------
@@ -27,14 +30,30 @@ const warnMsg = ref('')
 const micMuted = ref(false)
 const currentRoomName = ref('')
 const participants = ref<AnyParticipant[]>([])
+// Speaking highlight (server-side voice activity) + mic-mute icon state.
+const activeSpeakers = ref<Set<string>>(new Set()) // sids currently transmitting audio
+const trackVersion = ref(0) // bumped on TrackMuted/TrackUnmuted so mute icons re-render
+
+// Single reactive source for the participant board and video tiles. Re-evaluates when the
+// participant list, the active-speaker set, or trackVersion (mute/unmute) changes.
+const participantViews = computed(() => {
+  void trackVersion.value
+  return participants.value.map((p): ParticipantView => ({
+    sid: p.sid,
+    identity: p.identity,
+    name: p.name ?? p.identity,
+    isYou: p === room?.localParticipant,
+    speaking: activeSpeakers.value.has(p.sid),
+    micMuted: micIsMuted(p),
+  }))
+})
+
+const remoteViews = computed(() => participantViews.value.filter((v) => !v.isYou))
 
 let room: AnyRoom | null = null
 const videoEls = new Map<string, HTMLVideoElement>()
 
 const inRoom = computed(() => status.value === 'connecting' || status.value === 'connected')
-const remoteParticipants = computed(() =>
-  participants.value.filter((p) => p !== room?.localParticipant),
-)
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -113,6 +132,17 @@ async function join(name?: string) {
     r.on(RoomEvent.TrackSubscribed, (track, _publication, p) => {
       if (track.kind === Track.Kind.Video && track.source === Track.Source.Camera) attachCameraTrack(p)
     })
+    // Server-side voice activity -> green highlight on whoever is talking.
+    r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      activeSpeakers.value = speakerSids(speakers)
+    })
+    // publication.isMuted is not reactive by itself — bump a version to re-render the icons.
+    r.on(RoomEvent.TrackMuted, () => {
+      trackVersion.value++
+    })
+    r.on(RoomEvent.TrackUnmuted, () => {
+      trackVersion.value++
+    })
     r.on(RoomEvent.Disconnected, () => {
       for (const pub of r.localParticipant.getTrackPublications()) {
         const t = pub.track?.mediaStreamTrack
@@ -120,6 +150,7 @@ async function join(name?: string) {
       }
       status.value = 'idle'
       participants.value = []
+      activeSpeakers.value = new Set()
       videoEls.clear()
       room = null
       void loadRooms()
@@ -254,22 +285,36 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="warnMsg" class="warn">{{ warnMsg }}</p>
       <ul class="participants">
-        <li v-for="p in participants" :key="p.sid">
-          {{ p.name || p.identity }}<span v-if="p === room?.localParticipant"> (you)</span>
+        <li v-for="v in participantViews" :key="v.sid" :class="{ speaking: v.speaking }">
+          {{ v.name }}<span v-if="v.isYou"> (you)</span>
+          <svg
+            v-if="v.micMuted"
+            class="mic-off"
+            viewBox="0 0 24 24"
+            width="13"
+            height="13"
+            role="img"
+            aria-label="microphone muted"
+          >
+            <path
+              fill="currentColor"
+              d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.43 1.43C18.66 13.4 19 12.23 19 11zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.51-1.42.93-2.25 1.18v1.76c1.38-.28 2.63-.95 3.65-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"
+            />
+          </svg>
         </li>
       </ul>
-      <div v-if="remoteParticipants.length" class="tiles">
-        <figure v-for="p in remoteParticipants" :key="p.sid">
-          <video autoplay playsinline muted :ref="(el) => setVideoEl(p.identity, el)" />
-          <figcaption>{{ p.name || p.identity }}</figcaption>
+      <div v-if="remoteViews.length" class="tiles">
+        <figure v-for="v in remoteViews" :key="v.sid" :class="{ speaking: v.speaking }">
+          <video autoplay playsinline muted :ref="(el) => setVideoEl(v.identity, el)" />
+          <figcaption>{{ v.name }}</figcaption>
         </figure>
       </div>
     </section>
 
     <p class="hint">
       Smoke test: open this page in a second browser and join the same room &mdash; names should appear within a
-      second, audio flows both ways, video tiles show if camera is allowed. Mute here and check it stops on the
-      other side.
+      second, audio flows both ways, video tiles show if camera is allowed. A green border marks whoever is talking
+      (server-side voice activity); the mic icon means that person's microphone is muted.
     </p>
   </main>
 </template>
@@ -445,6 +490,20 @@ button.muted {
 .participants li {
   padding: 0.35rem 0;
   border-bottom: 1px solid #21262d;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* green highlight on whoever is talking (inset shadow = no layout shift) */
+.participants li.speaking {
+  background: rgba(63, 185, 80, 0.1);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px #3fb950;
+}
+
+.mic-off {
+  color: #f85149;
+  margin-left: 0.4rem;
+  vertical-align: -2px;
 }
 
 .tiles {
@@ -463,6 +522,11 @@ button.muted {
   background: #0d1117;
   border-radius: 8px;
   object-fit: cover;
+  transition: box-shadow 0.15s ease;
+}
+
+.tiles figure.speaking video {
+  box-shadow: inset 0 0 0 3px #3fb950;
 }
 
 .tiles figcaption {

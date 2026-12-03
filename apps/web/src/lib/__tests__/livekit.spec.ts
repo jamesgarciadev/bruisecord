@@ -48,7 +48,7 @@ describe('joinRoom', () => {
     await joinRoom({ room: 'test', identity: 'bob' })
 
     expect(mockInstances).toHaveLength(1)
-    expect(mockInstances[0].connect).toHaveBeenCalledWith('ws://localhost:5173/livekit', 'jwt-456')
+    expect(mockInstances[0]!.connect).toHaveBeenCalledWith('ws://localhost:5173/livekit', 'jwt-456')
   })
 
   it('connects over wss for https pages (Tailscale serve)', async () => {
@@ -61,7 +61,7 @@ describe('joinRoom', () => {
     await joinRoom({ room: 'test', identity: 'carol' })
 
     expect(mockInstances).toHaveLength(2)
-    expect(mockInstances[1].connect).toHaveBeenCalledWith('wss://jamesam5.tail7baec.ts.net/livekit', 'jwt-789')
+    expect(mockInstances[1]!.connect).toHaveBeenCalledWith('wss://jamesam5.tail7baec.ts.net/livekit', 'jwt-789')
   })
 
   it('connects to the API-provided URL when present (cloud mode)', async () => {
@@ -73,6 +73,6 @@ describe('joinRoom', () => {
     await joinRoom({ room: 'test', identity: 'dave' })
 
     expect(mockInstances).toHaveLength(3)
-    expect(mockInstances[2].connect).toHaveBeenCalledWith('wss://proj.livekit.cloud', 'jwt-cloud')
+    expect(mockInstances[2]!.connect).toHaveBeenCalledWith('wss://proj.livekit.cloud', 'jwt-cloud')
   })
 })
