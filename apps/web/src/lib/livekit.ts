@@ -1,31 +1,36 @@
 import { Room } from 'livekit-client'
 
 // LiveKit connection setup for the web client.
-// - WS URL is host-published (see docker-compose.yaml); override via VITE_LIVEKIT_WS_URL.
+// - The WS URL is returned by the API with each token (LiveKit:PublicUrl config);
+//   VITE_LIVEKIT_WS_URL remains only as a fallback if the response has no url.
 // - Tokens are minted by the bruisecord API; in dev the browser reaches it through the /api proxy.
 
-const LIVEKIT_WS_URL: string = import.meta.env.VITE_LIVEKIT_WS_URL ?? 'ws://localhost:7880'
+const FALLBACK_WS_URL = import.meta.env.VITE_LIVEKIT_WS_URL ?? 'ws://localhost:7880'
 
 export interface JoinOptions {
   room?: string
   identity?: string
 }
 
+interface TokenResponse {
+  token: string
+  url?: string
+}
+
 /** Mint a LiveKit access token from the bruisecord API (proxied at /api in dev). */
-export async function fetchLivekitToken(room = 'test', identity?: string): Promise<string> {
+export async function fetchLivekitToken(room = 'test', identity?: string): Promise<TokenResponse> {
   const params = new URLSearchParams({ room })
   if (identity) params.set('identity', identity)
   const res = await fetch(`/api/token?${params.toString()}`)
   if (!res.ok) throw new Error(`token request failed: HTTP ${res.status}`)
-  const data = (await res.json()) as { token: string }
-  return data.token
+  return (await res.json()) as TokenResponse
 }
 
 /** Connect to LiveKit and join a room. Returns the connected Room client. */
 export async function joinRoom({ room = 'test', identity }: JoinOptions): Promise<Room> {
-  const token = await fetchLivekitToken(room, identity)
+  const { token, url } = await fetchLivekitToken(room, identity)
   const client = new Room()
-  await client.connect(LIVEKIT_WS_URL, token)
+  await client.connect(url ?? FALLBACK_WS_URL, token)
   return client
 }
 

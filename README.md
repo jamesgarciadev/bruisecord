@@ -4,21 +4,22 @@ Self-hosted Discord-style voice app monorepo: LiveKit SFU + .NET API (`apps/api`
 
 ## Dev run
 
-The gateway container recreate kills all dev servers. Restart everything after any recreate:
+The gateway container recreate kills all dev servers inside it. Restart them after any recreate (LiveKit is NOT one of them — see below):
 
 ```sh
-# LiveKit SFU — container :7880 (+ 7881 tcp / 7882 udp for WebRTC media)
-$HOME/bin/livekit-server --dev --bind 0.0.0.0 --key-file $HOME/build/livekit-keys.txt
-
 # Web — Vite, container :5173 -> host http://localhost:5173
 cd apps/web && pnpm exec vite --host 0.0.0.0 --port 5173
 
-# API — .NET, container :8080 -> host http://localhost:18080/api/health (dev check)
-cd apps/api && ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:8080 dotnet run --no-launch-profile
+# API — .NET, container :8080 (browser reaches it via the /api Vite proxy)
+cd apps/api && ASPNETCORE_URLS=http://0.0.0.0:8080 dotnet run --no-launch-profile
 ```
+
+LiveKit runs as its own Docker container `livekit` on the host docker network (dev mode). Do NOT start livekit-server inside the gateway container — from inside it is reachable at `http://livekit:7880`. The API mints tokens against it using env vars set on the gateway: `LIVEKIT_URL=http://livekit:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=*** (LiveKit's built-in dev credentials).
+
+Note: the .NET SDK refuses secrets shorter than 256 bits, so with the built-in dev credentials the API falls back to its own HS256 signer (see Program.cs); with a real key pair it uses the SDK automatically.
+
+Browser side: LiveKit is published to the host at 127.0.0.1 — `7880` tcp (signaling), `7881` tcp + `7882` udp (media) — so clients connect to `ws://localhost:7880`. The API returns that URL with every token (`LiveKit:PublicUrl`, env override `LIVEKIT_PUBLIC_URL`); the frontend never hardcodes it.
 
 Port map (host -> container): `5173 -> 5173` web, `18080 -> 8080` API (Windows reserves host-side 8080). Port `3000` inside the container belongs to the WhatsApp bridge — never use it.
 
 Browser -> API calls go through the Vite dev proxy `/api -> http://127.0.0.1:8080`. Do not hardcode `localhost:18080` in frontend code.
-
-LiveKit keys: the server loads a generated dev key pair from `$HOME/build/livekit-keys.txt`; the API reads the same pair from `apps/api/appsettings.Development.json` (both gitignored). Keep them in sync (the key file must be mode 600 or the server refuses to start). The web client joins at `ws://localhost:7880` — publish 7880 (+ 7881 tcp, 7882 udp) in docker-compose.yaml for browser access.
