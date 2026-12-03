@@ -2,7 +2,9 @@
 Voice App Glossary and Environment Setup.md
 
 # --- Node / pnpm (apps/web, apps/desktop, packages/*) ---
-node_modules/
+# bare names: on this WSL mount node_modules may be a symlink to ext4,
+# and git with core.symlinks=false sees symlinks as files — "dir/" won't match
+node_modules
 dist/
 build/
 *.tsbuildinfo
@@ -13,8 +15,9 @@ coverage/
 pnpm-debug.log*
 
 # --- .NET (apps/api) ---
-bin/
-obj/
+# bare names: obj/bin are symlinked to ext4 on this WSL mount (see above)
+bin
+obj
 *.user
 *.suo
 .vs/
@@ -48,3 +51,6 @@ graphify-out/memory/
 Thumbs.db
 .idea/
 *.swp
+
+# local dev artifacts
+.smoke-tokens.txt
