@@ -8,11 +8,14 @@ The gateway container recreate kills all dev servers inside it. Restart them aft
 
 ```sh
 # Web — Vite, container :5173 -> host http://localhost:5173
+# (file watching polls at 300ms in vite.config.ts — the repo is a Windows bind mount with no inotify)
 cd apps/web && pnpm exec vite --host 0.0.0.0 --port 5173
 
-# API — .NET, container :8080 (browser reaches it via the /api Vite proxy)
-cd apps/api && ASPNETCORE_URLS=http://0.0.0.0:8080 dotnet run --no-launch-profile
+# API — .NET, container :8080 (browser reaches it via the /api Vite proxy), hot reload on
+cd apps/api && ASPNETCORE_URLS=http://0.0.0.0:8080 ASPNETCORE_ENVIRONMENT=Development DOTNET_USE_POLLING_FILE_WATCHER=1 dotnet watch run --no-launch-profile
 ```
+
+The API runs in Development under `dotnet watch` so edits hot-reload (polling watcher, since the bind mount has no inotify) and `UseHttpsRedirection()` is skipped — it only applies outside Development.
 
 LiveKit runs as its own Docker container `livekit` on the host docker network (dev mode). Do NOT start livekit-server inside the gateway container — from inside it is reachable at `http://livekit:7880`. The API mints tokens against it using env vars set on the gateway: `LIVEKIT_URL=http://livekit:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=*** (LiveKit's built-in dev credentials).
 

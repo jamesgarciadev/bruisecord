@@ -17,7 +17,11 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-app.UseHttpsRedirection();
+// Only redirect when a real https port exists (dev runs behind the Vite http proxy).
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.MapHealthChecks("/api/health");
 
@@ -104,6 +108,7 @@ using var dataSource = new NpgsqlDataSourceBuilder(connectionString).Build();
 // Dev-phase schema bootstrap (idempotent); proper migrations later.
 // If Postgres is unreachable or auth fails, the API still serves /api/token —
 // only the room registry degrades to 503 until the database connection is fixed.
+// Room registry availability flag — see bootstrap below (degrades to 503 when Postgres is down).
 var dbAvailable = true;
 try
 {
