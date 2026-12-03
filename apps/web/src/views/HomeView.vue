@@ -33,6 +33,18 @@ const cameraOn = ref(false)
 // True when the browser's autoplay policy blocked remote audio (common on fresh mobile
 // sessions). The banner offers a tap-to-unlock; play() inside that gesture always succeeds.
 const soundLocked = ref(false)
+// Live diagnostic: how many attached remote <audio> elements are actually playing, so a
+// silent-phone issue can be read off-screen without devtools.
+const audioState = ref('no remote audio yet')
+function updateAudioState() {
+  const els = [...audioEls.values()]
+  if (els.length === 0) {
+    audioState.value = 'no remote audio yet'
+    return
+  }
+  const playing = els.filter((el) => !el.paused).length
+  audioState.value = `${playing}/${els.length} remote audio track(s) playing`
+}
 const currentRoomName = ref('')
 const participants = ref<AnyParticipant[]>([])
 // Speaking highlight (server-side voice activity) + mic-mute icon state.
@@ -152,6 +164,7 @@ async function join(name?: string) {
   cameraOn.value = false
   soundLocked.value = false
   audioEls.clear()
+  updateAudioState()
   currentRoomName.value = target
   status.value = 'connecting'
   try {
@@ -171,14 +184,22 @@ async function join(name?: string) {
         // case we surface a tap-to-enable banner instead of failing silently.
         const el = track.attach() as HTMLAudioElement
         audioEls.set(publication.trackSid, el)
+        el.addEventListener('playing', () => {
+          soundLocked.value = false
+          updateAudioState()
+        })
+        el.addEventListener('pause', () => updateAudioState())
         void el.play().catch((e: unknown) => {
           if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true
+          updateAudioState()
         })
+        updateAudioState()
       }
     })
     r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
       audioEls.delete(publication.trackSid)
       track.detach() // recycles the SDK-created element when a participant leaves or unshares
+      updateAudioState()
     })
     // Server-side voice activity -> green highlight on whoever is talking.
     r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
@@ -201,6 +222,7 @@ async function join(name?: string) {
       activeSpeakers.value = new Set()
       videoEls.clear()
       audioEls.clear()
+      updateAudioState()
       room = null
       void loadRooms()
     })
@@ -348,6 +370,7 @@ onBeforeUnmount(() => {
         <span>&#128263; Your browser blocked the room audio (autoplay policy).</span>
         <button @click="enableSound">Tap to enable sound</button>
       </div>
+      <p class="audio-state">{{ audioState }}</p>
       <ul class="participants">
         <li v-for="v in participantViews" :key="v.sid" :class="{ speaking: v.speaking }">
           {{ v.name }}<span v-if="v.isYou"> (you)</span>
@@ -553,6 +576,12 @@ button.muted {
 
 .sound-lock {
   margin-top: 0.75rem;
+}
+
+.audio-state {
+  font-size: 0.8rem;
+  color: var(--color-text-weak, #8b949e);
+  margin-top: 0.5rem;
 }
 
 .participants {
