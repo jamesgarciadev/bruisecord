@@ -186,9 +186,9 @@
     "semantic_hash": ""
   },
   "apps/web/vite.config.ts": {
-    "mtime": 1796285915.3151464,
-    "seen": 1796287446.9769778,
-    "ast_hash": "aad8b5799752f14676d2f39a5cd39c6a",
+    "mtime": 1796304942.733971,
+    "seen": 1796305332.7684393,
+    "ast_hash": "429d7520bd9f9c7c9b8bf15a069eae52",
     "semantic_hash": ""
   },
   "apps/web/vitest.config.ts": {
@@ -231,6 +231,12 @@
     "mtime": 1796285915.203883,
     "seen": 1796287446.9769843,
     "ast_hash": "346e12ee28bb0e5f5600d47beb4c7a47",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1796304942.7360723,
+    "seen": 1796305332.7684436,
+    "ast_hash": "2604fff6e3985018a85f4ec0ee7f73a0",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
