@@ -1,39 +1,130 @@
 # Graph Report - bruisecord  (2026-12-03)
 
 ## Corpus Check
-- 2 files · ~835 words
+- 37 files · ~3,434 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 1 file(s) not represented in the graph (top: (none) 1)
+- Unclassified: 10 file(s) not represented in the graph (top: (none) 6, .css 2, .http 1)
 
 ## Summary
-- 7 nodes · 6 edges · 1 communities
+- 204 nodes · 234 edges · 19 communities (13 shown, 6 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `8e022ba0`
+- Built from commit: `001cfe9d`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - bruisecord — agent instructions
+- package.json
+- services
+- main.ts
+- tsconfig.app.json
+- http
+- vite.config.ts
+- scripts
+- vue-web
+- minio
+- .oxlintrc.json
+- WeatherForecast
+- .prettierrc.json
+- Api.csproj
+- tsconfig.json
+- infra/README.md
+- pnpm-workspace.yaml
 
 ## God Nodes (most connected - your core abstractions)
-1. `bruisecord — agent instructions` - 6 edges
-2. `Repo layout` - 1 edges
-3. `Local reference (gitignored — never commit it)` - 1 edges
-4. `Agent roles (user-mandated)` - 1 edges
-5. `Definition of done (per app)` - 1 edges
-6. `graphify` - 1 edges
+1. `scripts` - 11 edges
+2. `http` - 6 edges
+3. `https` - 6 edges
+4. `vue-web` - 6 edges
+5. `minio` - 6 edges
+6. `bruisecord — agent instructions` - 6 edges
+7. `Project Setup` - 5 edges
+8. `services` - 5 edges
+9. `postgres` - 5 edges
+10. `WeatherForecast` - 4 edges
 
 ## Surprising Connections (you probably didn't know these)
 - None detected - all connections are within the same source files.
 
-## Communities (1 total, 0 thin omitted)
+## Import Cycles
+- None detected.
+
+## Communities (19 total, 6 thin omitted)
 
 ### Community 0 - "bruisecord — agent instructions"
 Cohesion: 0.29
 Nodes (6): Agent roles (user-mandated), bruisecord — agent instructions, Definition of done (per app), graphify, Local reference (gitignored — never commit it), Repo layout
 
+### Community 1 - "package.json"
+Cohesion: 0.06
+Nodes (45): devDependencies, eslint@^10.10.0, eslint-config-prettier@^10.1.8, eslint-plugin-oxlint@~1.82.0, eslint-plugin-vue@~10.11.0, jiti@^2.7.0, jsdom@^30.0.1, npm-run-all2@^9.0.3 (+37 more)
+
+### Community 2 - "services"
+Cohesion: 0.10
+Nodes (19): POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, command, image, ports, environment, image (+11 more)
+
+### Community 3 - "main.ts"
+Cohesion: 0.14
+Nodes (10): dependencies, pinia@^4.0.3, vue@^3.5.42, vue-router@^5.3.1, app, router, useCounterStore, pinia (+2 more)
+
+### Community 4 - "tsconfig.app.json"
+Cohesion: 0.12
+Nodes (15): compilerOptions, noUncheckedIndexedAccess, paths, tsBuildInfoFile, exclude, extends, include, compilerOptions (+7 more)
+
+### Community 5 - "http"
+Cohesion: 0.13
+Nodes (15): ASPNETCORE_ENVIRONMENT, applicationUrl, commandName, dotnetRunMessages, environmentVariables, launchBrowser, applicationUrl, commandName (+7 more)
+
+### Community 6 - "vite.config.ts"
+Cohesion: 0.20
+Nodes (8): vite@^8.2.2, vite-plugin-vue-devtools@^8.2.1, @vitejs/plugin-vue@^6.0.8, vitest@^4.1.11, vite, vite-plugin-vue-devtools, @vitejs/plugin-vue, vitest
+
+### Community 7 - "scripts"
+Cohesion: 0.18
+Nodes (11): scripts, build, build-only, dev, format, lint, lint:eslint, lint:oxlint (+3 more)
+
+### Community 8 - "vue-web"
+Cohesion: 0.18
+Nodes (10): Compile and Hot-Reload for Development, Customize configuration, Lint with [ESLint](https://eslint.org/), Project Setup, Recommended Browser Setup, Recommended IDE Setup, Run Unit Tests with [Vitest](https://vitest.dev/), Type-Check, Compile and Minify for Production (+2 more)
+
+### Community 10 - "minio"
+Cohesion: 0.25
+Nodes (8): MINIO_ROOT_PASSWORD, MINIO_ROOT_USER, command, environment, image, ports, volumes, minio
+
+### Community 11 - ".oxlintrc.json"
+Cohesion: 0.29
+Nodes (6): categories, correctness, env, browser, plugins, $schema
+
+### Community 13 - ".prettierrc.json"
+Cohesion: 0.40
+Nodes (4): printWidth, $schema, semi, singleQuote
+
+### Community 14 - "Api.csproj"
+Cohesion: 0.50
+Nodes (3): net10.0, Microsoft.AspNetCore.OpenApi (10.0.15), Microsoft.NET.Sdk.Web
+
+## Knowledge Gaps
+- **5 isolated node(s):** `net10.0`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Microsoft.NET.Sdk.Web`, `TemperatureF`, `@vue/tsconfig/tsconfig.dom.json`
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 103 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+
 ## Suggested Questions
-_Not enough signal to generate questions. This usually means the corpus has no AMBIGUOUS edges, no bridge nodes, no INFERRED relationships, and all communities are tightly cohesive. Add more files or run with --mode deep to extract richer edges._
+_Questions this graph is uniquely positioned to answer:_
+
+- **Why does `devDependencies` connect `package.json` to `vite.config.ts`?**
+  _High betweenness centrality (0.056) - this node is a cross-community bridge._
+- **What connects `net10.0`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Microsoft.NET.Sdk.Web` to the rest of the system?**
+  _5 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `package.json` be split into smaller, more focused modules?**
+  _Cohesion score 0.06475485661424607 - nodes in this community are weakly interconnected._
+- **Why does `vue-router` connect `main.ts` to `package.json`?**
+  _High betweenness centrality (0.046) - this node is a cross-community bridge._
+- **Should `services` be split into smaller, more focused modules?**
+  _Cohesion score 0.1 - nodes in this community are weakly interconnected._
+- **Why does `scripts` connect `scripts` to `package.json`?**
+  _High betweenness centrality (0.044) - this node is a cross-community bridge._
+- **Should `main.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.14035087719298245 - nodes in this community are weakly interconnected._

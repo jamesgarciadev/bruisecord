@@ -1,3 +1,21 @@
 {
-  "0": "bruisecord — agent instructions"
+  "0": "bruisecord — agent instructions",
+  "1": "package.json",
+  "2": "services",
+  "3": "main.ts",
+  "4": "tsconfig.app.json",
+  "5": "http",
+  "6": "vite.config.ts",
+  "7": "scripts",
+  "8": "vue-web",
+  "9": "TheWelcome.vue",
+  "10": "minio",
+  "11": ".oxlintrc.json",
+  "12": "WeatherForecast",
+  "13": ".prettierrc.json",
+  "14": "Api.csproj",
+  "15": "tsconfig.json",
+  "16": "infra/README.md",
+  "17": "pnpm-workspace.yaml",
+  "18": "env.d.ts"
 }

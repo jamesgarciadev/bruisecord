@@ -10,5 +10,233 @@
     "seen": 1796284776.6175494,
     "ast_hash": "9f90feb030d864a1d018f2ae78341e9e",
     "semantic_hash": ""
+  },
+  "apps/api/Api.csproj": {
+    "mtime": 1796285942.242054,
+    "seen": 1796287446.9769583,
+    "ast_hash": "724efc9db7beb62ec82f4a8648132225",
+    "semantic_hash": ""
+  },
+  "apps/api/Program.cs": {
+    "mtime": 1796285942.3912232,
+    "seen": 1796287446.9769604,
+    "ast_hash": "1e6df8f06b3ef3c8affcd7498add9605",
+    "semantic_hash": ""
+  },
+  "apps/api/Properties/launchSettings.json": {
+    "mtime": 1796285939.9452312,
+    "seen": 1796287446.9769616,
+    "ast_hash": "219affdac6c3a7bc5d92117890e45695",
+    "semantic_hash": ""
+  },
+  "apps/api/appsettings.json": {
+    "mtime": 1796285940.1023157,
+    "seen": 1796287446.9769623,
+    "ast_hash": "f7e65dde4e5533740a0d57ac9355c0e8",
+    "semantic_hash": ""
+  },
+  "apps/web/.oxlintrc.json": {
+    "mtime": 1796285915.3232348,
+    "seen": 1796287446.976963,
+    "ast_hash": "2db1b165522d4e5e43d0d4f8433689e2",
+    "semantic_hash": ""
+  },
+  "apps/web/.prettierrc.json": {
+    "mtime": 1796285915.3206608,
+    "seen": 1796287446.9769635,
+    "ast_hash": "81e1a85eb3522eed48d5095183125238",
+    "semantic_hash": ""
+  },
+  "apps/web/.vscode/extensions.json": {
+    "mtime": 1796285915.1731606,
+    "seen": 1796287446.976964,
+    "ast_hash": "8bde9906a56636c20a6bd15843d35284",
+    "semantic_hash": ""
+  },
+  "apps/web/env.d.ts": {
+    "mtime": 1796285915.2942636,
+    "seen": 1796287446.976965,
+    "ast_hash": "0352474ba2918efe13895edbc3780d94",
+    "semantic_hash": ""
+  },
+  "apps/web/eslint.config.ts": {
+    "mtime": 1796285915.3176577,
+    "seen": 1796287446.9769652,
+    "ast_hash": "8886617f34d078a92128a30999323594",
+    "semantic_hash": ""
+  },
+  "apps/web/package.json": {
+    "mtime": 1796285925.2815366,
+    "seen": 1796287446.976966,
+    "ast_hash": "970d5770657a702066cb037c4ab8c976",
+    "semantic_hash": ""
+  },
+  "apps/web/src/App.vue": {
+    "mtime": 1796285915.2666833,
+    "seen": 1796287446.9769664,
+    "ast_hash": "751439c0fa737dd57e6adaa15d98d218",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/HelloWorld.vue": {
+    "mtime": 1796285915.2330458,
+    "seen": 1796287446.976967,
+    "ast_hash": "ccf3aa779a8d6926a06d6f360ea76784",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/TheWelcome.vue": {
+    "mtime": 1796285915.2370625,
+    "seen": 1796287446.9769676,
+    "ast_hash": "a15cdbe3655e89d7a83a77f954515650",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/WelcomeItem.vue": {
+    "mtime": 1796285915.240064,
+    "seen": 1796287446.9769688,
+    "ast_hash": "96a82a139d9303caeaa8ec746a1df20e",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/__tests__/HelloWorld.spec.ts": {
+    "mtime": 1796285915.2290432,
+    "seen": 1796287446.9769692,
+    "ast_hash": "f4038eed1c8453e3bb8e2c45cf57243f",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/icons/IconCommunity.vue": {
+    "mtime": 1796285915.2485726,
+    "seen": 1796287446.9769697,
+    "ast_hash": "32cf4fb777d971aca8014735d9453823",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/icons/IconDocumentation.vue": {
+    "mtime": 1796285915.2525723,
+    "seen": 1796287446.9769704,
+    "ast_hash": "68d68fd207b35e046e193dd2fe93f1ab",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/icons/IconEcosystem.vue": {
+    "mtime": 1796285915.256624,
+    "seen": 1796287446.976971,
+    "ast_hash": "9f9e035ec68b9b11ac2989ac5151221a",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/icons/IconSupport.vue": {
+    "mtime": 1796285915.26017,
+    "seen": 1796287446.9769716,
+    "ast_hash": "8854c68d3082b218d245f1ea730d69ba",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/icons/IconTooling.vue": {
+    "mtime": 1796285915.2631743,
+    "seen": 1796287446.9769723,
+    "ast_hash": "566807b38eb19307ed3410f2fbbb6357",
+    "semantic_hash": ""
+  },
+  "apps/web/src/main.ts": {
+    "mtime": 1796285915.2886927,
+    "seen": 1796287446.976973,
+    "ast_hash": "787582f2e0c8ceb362a78df92c25daaa",
+    "semantic_hash": ""
+  },
+  "apps/web/src/router/index.ts": {
+    "mtime": 1796285915.2731616,
+    "seen": 1796287446.9769735,
+    "ast_hash": "02a9178fa62f3f68233f38a3fec1a798",
+    "semantic_hash": ""
+  },
+  "apps/web/src/stores/counter.ts": {
+    "mtime": 1796285915.217055,
+    "seen": 1796287446.976974,
+    "ast_hash": "d59fe2308d4bf67b9997286fa5adedde",
+    "semantic_hash": ""
+  },
+  "apps/web/src/views/AboutView.vue": {
+    "mtime": 1796285915.2816715,
+    "seen": 1796287446.9769745,
+    "ast_hash": "baf1a059a4c306a4f5395bb1f5990e84",
+    "semantic_hash": ""
+  },
+  "apps/web/src/views/HomeView.vue": {
+    "mtime": 1796285915.2841835,
+    "seen": 1796287446.9769752,
+    "ast_hash": "00817dd749b55896de1abfa8cbdbf7e5",
+    "semantic_hash": ""
+  },
+  "apps/web/tsconfig.app.json": {
+    "mtime": 1796285915.2977703,
+    "seen": 1796287446.976976,
+    "ast_hash": "d23d3dece9cd70f4925fd79f7acc4571",
+    "semantic_hash": ""
+  },
+  "apps/web/tsconfig.json": {
+    "mtime": 1796285915.3062778,
+    "seen": 1796287446.9769764,
+    "ast_hash": "aec40fdcbdacf2e95abf0e4c2969429d",
+    "semantic_hash": ""
+  },
+  "apps/web/tsconfig.node.json": {
+    "mtime": 1796285915.30077,
+    "seen": 1796287446.9769769,
+    "ast_hash": "43498aaa29b6253e8304f6838fb63a46",
+    "semantic_hash": ""
+  },
+  "apps/web/tsconfig.vitest.json": {
+    "mtime": 1796285915.3037698,
+    "seen": 1796287446.9769773,
+    "ast_hash": "b32ecd2db2e32659eb867de590c2988b",
+    "semantic_hash": ""
+  },
+  "apps/web/vite.config.ts": {
+    "mtime": 1796285915.3151464,
+    "seen": 1796287446.9769778,
+    "ast_hash": "aad8b5799752f14676d2f39a5cd39c6a",
+    "semantic_hash": ""
+  },
+  "apps/web/vitest.config.ts": {
+    "mtime": 1796285915.2922637,
+    "seen": 1796287446.9769785,
+    "ast_hash": "dc95ed55ce43d2a5fe44fabf54d5b077",
+    "semantic_hash": ""
+  },
+  "infra/docker-compose.yml": {
+    "mtime": 1796285799.0312772,
+    "seen": 1796287446.976979,
+    "ast_hash": "e66737e8a38cb1c43a981be916d6d467",
+    "semantic_hash": ""
+  },
+  "pnpm-workspace.yaml": {
+    "mtime": 1796285799.028771,
+    "seen": 1796287446.9769795,
+    "ast_hash": "f5f68f0530f1523041e8467c1c46178d",
+    "semantic_hash": ""
+  },
+  "apps/web/README.md": {
+    "mtime": 1796285915.184275,
+    "seen": 1796287446.9769824,
+    "ast_hash": "a3f57f713e3f36a3c2015d7cb8df396d",
+    "semantic_hash": ""
+  },
+  "apps/web/index.html": {
+    "mtime": 1796285915.1822705,
+    "seen": 1796287446.9769828,
+    "ast_hash": "df655eb460551faf2825b56a9dbf49be",
+    "semantic_hash": ""
+  },
+  "infra/README.md": {
+    "mtime": 1796287195.2456563,
+    "seen": 1796287446.9769833,
+    "ast_hash": "b6b028341ad80fa6510a2ba64729d65a",
+    "semantic_hash": ""
+  },
+  "apps/web/src/assets/logo.svg": {
+    "mtime": 1796285915.203883,
+    "seen": 1796287446.9769843,
+    "ast_hash": "346e12ee28bb0e5f5600d47beb4c7a47",
+    "semantic_hash": ""
+  },
+  "pnpm-lock.yaml": {
+    "mtime": 1796286519.0622833,
+    "seen": 1796287446.9769847,
+    "ast_hash": "f8bf86e3bf15bfc0e6026d1e2d0683be",
+    "semantic_hash": ""
   }
 }
