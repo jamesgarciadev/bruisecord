@@ -1,11 +1,11 @@
 import { Room } from 'livekit-client'
 
 // LiveKit connection setup for the web client.
-// - The WS URL is returned by the API with each token (LiveKit:PublicUrl config);
-//   VITE_LIVEKIT_WS_URL remains only as a fallback if the response has no url.
+// - Signaling goes through the page origin's /livekit path (Vite dev proxy -> livekit:7880),
+//   so it works on localhost AND over Tailscale serve (wss://*.ts.net) with zero config.
+// - Media (UDP 7882 / TCP 7881) goes direct to LiveKit's tailnet IP — the server advertises
+//   it in SDP; nothing here needs to know about it.
 // - Tokens are minted by the bruisecord API; in dev the browser reaches it through the /api proxy.
-
-const FALLBACK_WS_URL = import.meta.env.VITE_LIVEKIT_WS_URL ?? 'ws://localhost:7880'
 
 export interface JoinOptions {
   room?: string
@@ -14,7 +14,6 @@ export interface JoinOptions {
 
 interface TokenResponse {
   token: string
-  url?: string
 }
 
 /** Mint a LiveKit access token from the bruisecord API (proxied at /api in dev). */
@@ -26,11 +25,17 @@ export async function fetchLivekitToken(room = 'test', identity?: string): Promi
   return (await res.json()) as TokenResponse
 }
 
+/** LiveKit signaling URL for THIS page: same-origin /livekit path, ws or wss to match the protocol. */
+function livekitUrl(): string {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${location.host}/livekit`
+}
+
 /** Connect to LiveKit and join a room. Returns the connected Room client. */
 export async function joinRoom({ room = 'test', identity }: JoinOptions): Promise<Room> {
-  const { token, url } = await fetchLivekitToken(room, identity)
+  const { token } = await fetchLivekitToken(room, identity)
   const client = new Room()
-  await client.connect(url ?? FALLBACK_WS_URL, token)
+  await client.connect(livekitUrl(), token)
   return client
 }
 

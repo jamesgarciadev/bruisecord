@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "apps/api/Program.cs": {
-    "mtime": 1796312829.3703294,
-    "seen": 1796313165.7280643,
-    "ast_hash": "21493e6d7eb3236ff9b5429ee0f8cae4",
+    "mtime": 1796315244.5808334,
+    "seen": 1796315360.3006554,
+    "ast_hash": "f24e0c2b050507741324d652ac48f5c5",
     "semantic_hash": ""
   },
   "apps/api/Properties/launchSettings.json": {
@@ -156,15 +156,15 @@
     "semantic_hash": ""
   },
   "infra/README.md": {
-    "mtime": 1796287195.2456563,
-    "seen": 1796287446.9769833,
-    "ast_hash": "b6b028341ad80fa6510a2ba64729d65a",
+    "mtime": 1796314285.1179724,
+    "seen": 1796315360.3006928,
+    "ast_hash": "4e8cd30f9fdccfd4636dfba559032dd9",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796313156.6424525,
-    "seen": 1796313165.7280924,
-    "ast_hash": "8d7b6eda3855dc02842bccbfed13b40a",
+    "mtime": 1796315328.6860557,
+    "seen": 1796315360.3006897,
+    "ast_hash": "a096d57f4e76a4ae0b983d83503b765d",
     "semantic_hash": ""
   },
   "apps/web/src/lib/livekit.ts": {

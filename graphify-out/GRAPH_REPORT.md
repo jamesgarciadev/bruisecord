@@ -1,7 +1,7 @@
-# Graph Report - bruisecord  (2026-12-03)
+# Graph Report - bruisecord  (2026-12-04)
 
 ## Corpus Check
-- 31 files · ~5,417 words
+- 31 files · ~5,482 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .css 2, .http 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `1ada6daf`
+- Built from commit: `a398be4c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 

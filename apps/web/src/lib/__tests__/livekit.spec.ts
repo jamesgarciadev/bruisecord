@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, afterEach } from 'vitest'
 
 type MockRoomInstance = { connect: ReturnType<typeof vi.fn> }
 const mockInstances: MockRoomInstance[] = []
@@ -15,18 +15,19 @@ vi.mock('livekit-client', () => ({
 
 import { fetchLivekitToken, joinRoom } from '../livekit'
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('fetchLivekitToken', () => {
   it('requests a token for the room and identity via /api/token', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ token: 'jwt-123', url: 'ws://localhost:7880' }),
+      json: async () => ({ token: 'jwt-123' }),
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(fetchLivekitToken('test', 'alice')).resolves.toEqual({
-      token: 'jwt-123',
-      url: 'ws://localhost:7880',
-    })
+    await expect(fetchLivekitToken('test', 'alice')).resolves.toEqual({ token: 'jwt-123' })
     expect(fetchMock).toHaveBeenCalledWith('/api/token?room=test&identity=alice')
   })
 
@@ -37,15 +38,29 @@ describe('fetchLivekitToken', () => {
 })
 
 describe('joinRoom', () => {
-  it('connects to the URL returned by the API with the minted token', async () => {
+  it('connects over ws to the page origin /livekit path (http pages)', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ token: 'jwt-456', url: 'ws://localhost:7880' }) }),
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ token: 'jwt-456' }) }),
     )
+    vi.stubGlobal('location', { protocol: 'http:', host: 'localhost:5173' })
 
     await joinRoom({ room: 'test', identity: 'bob' })
 
     expect(mockInstances).toHaveLength(1)
-    expect(mockInstances[0].connect).toHaveBeenCalledWith('ws://localhost:7880', 'jwt-456')
+    expect(mockInstances[0].connect).toHaveBeenCalledWith('ws://localhost:5173/livekit', 'jwt-456')
+  })
+
+  it('connects over wss for https pages (Tailscale serve)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ token: 'jwt-789' }) }),
+    )
+    vi.stubGlobal('location', { protocol: 'https:', host: 'jamesam5.tail7baec.ts.net' })
+
+    await joinRoom({ room: 'test', identity: 'carol' })
+
+    expect(mockInstances).toHaveLength(2)
+    expect(mockInstances[1].connect).toHaveBeenCalledWith('wss://jamesam5.tail7baec.ts.net/livekit', 'jwt-789')
   })
 })

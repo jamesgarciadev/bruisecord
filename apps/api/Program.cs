@@ -32,9 +32,6 @@ string Cfg(string envName, string cfgKey, string fallback) =>
 
 var livekitApiKey = Cfg("LIVEKIT_API_KEY", "LiveKit:ApiKey", "devkey");
 var livekitApiSecret = Cfg("LIVEKIT_API_SECRET", "LiveKit:ApiSecret", "secret");
-// URL the BROWSER uses to reach LiveKit (published on the host); returned with every token.
-var livekitPublicUrl = Cfg("LIVEKIT_PUBLIC_URL", "LiveKit:PublicUrl", "ws://localhost:7880");
-
 // The .NET SDK refuses secrets shorter than 256 bits, but LiveKit's built-in dev credentials
 // (devkey/secret) are exactly that. For those we sign HS256 manually — the server validates them
 // fine. With real keys (>=256-bit secret) the SDK path is used instead.
@@ -94,7 +91,7 @@ app.MapGet("/api/token", (string? room, string? identity) =>
             })
             .ToJwt()
         : MintDevToken(participantId, roomId);
-    return Results.Ok(new { room = roomId, identity = participantId, token, url = livekitPublicUrl });
+    return Results.Ok(new { room = roomId, identity = participantId, token });
 });
 
 // ---------- Room registry (Postgres) ----------
