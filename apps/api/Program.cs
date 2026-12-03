@@ -1,8 +1,11 @@
+using Livekit.Server.Sdk.Dotnet;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.AddHealthChecks();
 
 var app = builder.Build();
 
@@ -14,28 +17,30 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-var summaries = new[]
-{
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+app.MapHealthChecks("/api/health");
 
-app.MapGet("/weatherforecast", () =>
+// Mint a LiveKit access token for a room participant.
+// Dev keys come from appsettings.Development.json (gitignored); defaults are LiveKit's public dev credentials.
+var livekitApiKey = builder.Configuration["LiveKit:ApiKey"] ?? "devkey";
+var livekitApiSecret = builder.Configuration["LiveKit:ApiSecret"] ?? "devsecret";
+
+app.MapGet("/api/token", (string? room, string? identity) =>
 {
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+    var roomId = string.IsNullOrWhiteSpace(room) ? "test" : room;
+    var participantId = string.IsNullOrWhiteSpace(identity) ? Guid.NewGuid().ToString("N") : identity;
+    var token = new AccessToken(livekitApiKey, livekitApiSecret)
+        .WithIdentity(participantId)
+        .WithName(participantId)
+        .WithExpiration(DateTimeOffset.UtcNow.AddHours(1))
+        .WithGrants(new VideoGrants
+        {
+            RoomJoin = true,
+            Room = roomId,
+            CanPublish = true,
+            CanSubscribe = true,
+        })
+        .ToJwt();
+    return Results.Ok(new { room = roomId, identity = participantId, token });
+});
 
 app.Run();
-
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
