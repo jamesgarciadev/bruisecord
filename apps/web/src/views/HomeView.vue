@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { RoomEvent, Track, attachToElement } from 'livekit-client'
 import type { LocalParticipant, RemoteParticipant } from 'livekit-client'
-import { joinRoom, publishLocalTracks } from '@/lib/livekit'
+import { joinRoom, publishLocalMic, setCamera } from '@/lib/livekit'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
 
@@ -28,6 +28,11 @@ const status = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
 const errorMsg = ref('')
 const warnMsg = ref('')
 const micMuted = ref(false)
+// Camera is OFF by default — the user opts in per session via the "Turn camera on" button.
+const cameraOn = ref(false)
+// True when the browser's autoplay policy blocked remote audio (common on fresh mobile
+// sessions). The banner offers a tap-to-unlock; play() inside that gesture always succeeds.
+const soundLocked = ref(false)
 const currentRoomName = ref('')
 const participants = ref<AnyParticipant[]>([])
 // Speaking highlight (server-side voice activity) + mic-mute icon state.
@@ -52,6 +57,30 @@ const remoteViews = computed(() => participantViews.value.filter((v) => !v.isYou
 
 let room: AnyRoom | null = null
 const videoEls = new Map<string, HTMLVideoElement>()
+// trackSid -> attached <audio> element, so we can retry play() after an unlock tap.
+const audioEls = new Map<string, HTMLAudioElement>()
+
+// Unlock the page's audio policy during a user gesture (Join click / Enter). If it works,
+// later programmatic play() calls go through; if not, soundLocked + the banner is the fallback.
+let unlockCtx: AudioContext | null = null
+async function unlockAudio(): Promise<void> {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!Ctx) return
+    unlockCtx ??= new Ctx()
+    await unlockCtx.resume()
+  } catch {
+    /* non-fatal — the tap-to-enable banner covers it */
+  }
+}
+
+async function enableSound() {
+  await unlockAudio()
+  for (const el of audioEls.values()) {
+    void el.play().catch(() => undefined)
+  }
+  soundLocked.value = false
+}
 
 const inRoom = computed(() => status.value === 'connecting' || status.value === 'connected')
 
@@ -114,10 +143,15 @@ function attachCameraTrack(participant: AnyParticipant) {
 }
 
 async function join(name?: string) {
+  // Called from a user gesture — unlock audio policy NOW while transient activation is valid.
+  void unlockAudio()
   const target = (name ?? manualRoom.value).trim() || 'test'
   errorMsg.value = ''
   warnMsg.value = ''
   micMuted.value = false
+  cameraOn.value = false
+  soundLocked.value = false
+  audioEls.clear()
   currentRoomName.value = target
   status.value = 'connecting'
   try {
@@ -129,12 +163,21 @@ async function join(name?: string) {
       videoEls.delete(p.identity)
       refreshParticipants()
     })
-    r.on(RoomEvent.TrackSubscribed, (track, _publication, p) => {
+    r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
       if (track.kind === Track.Kind.Video && track.source === Track.Source.Camera) attachCameraTrack(p)
-      // v2 does NOT auto-play remote audio — attach() creates and plays an <audio> element.
-      else if (track.kind === Track.Kind.Audio) track.attach()
+      else if (track.kind === Track.Kind.Audio) {
+        // v2 does NOT auto-play remote audio — attach() creates an <audio> element. Play it
+        // explicitly: on fresh mobile sessions the autoplay policy rejects play(), in which
+        // case we surface a tap-to-enable banner instead of failing silently.
+        const el = track.attach() as HTMLAudioElement
+        audioEls.set(publication.trackSid, el)
+        void el.play().catch((e: unknown) => {
+          if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true
+        })
+      }
     })
-    r.on(RoomEvent.TrackUnsubscribed, (track) => {
+    r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
+      audioEls.delete(publication.trackSid)
       track.detach() // recycles the SDK-created element when a participant leaves or unshares
     })
     // Server-side voice activity -> green highlight on whoever is talking.
@@ -157,6 +200,7 @@ async function join(name?: string) {
       participants.value = []
       activeSpeakers.value = new Set()
       videoEls.clear()
+      audioEls.clear()
       room = null
       void loadRooms()
     })
@@ -164,13 +208,9 @@ async function join(name?: string) {
     status.value = 'connected'
     await nextTick()
     for (const p of r.remoteParticipants.values()) attachCameraTrack(p)
-    try {
-      const pub = await publishLocalTracks(r)
-      if (!pub.audio && !pub.video) warnMsg.value = 'Mic and camera unavailable — you are in the room but publishing nothing.'
-      else if (!pub.video) warnMsg.value = 'Camera not available — audio only.'
-    } catch {
-      warnMsg.value = 'Mic/camera permission denied — you are in the room but publishing nothing.'
-    }
+    // Mic on, camera OFF by default (user opts in via "Turn camera on").
+    const micOk = await publishLocalMic(r)
+    if (!micOk) warnMsg.value = 'Mic unavailable or permission denied — you are in the room but publishing no audio.'
   } catch (e) {
     status.value = 'error'
     errorMsg.value = errMsg(e)
@@ -187,6 +227,18 @@ async function toggleMic() {
     await lp.setMicrophoneEnabled(!micMuted.value)
   } catch {
     micMuted.value = !micMuted.value
+  }
+}
+
+async function toggleCamera() {
+  const r = room
+  if (!r) return
+  const next = !cameraOn.value
+  try {
+    await setCamera(r, next)
+    cameraOn.value = next
+  } catch (e) {
+    console.warn('toggle camera failed:', e)
   }
 }
 
@@ -285,10 +337,17 @@ onBeforeUnmount(() => {
           <button :class="{ muted: micMuted }" @click="toggleMic">
             {{ micMuted ? 'Unmute mic' : 'Mute mic' }}
           </button>
+          <button :class="{ on: cameraOn }" @click="toggleCamera">
+            {{ cameraOn ? 'Turn camera off' : 'Turn camera on' }}
+          </button>
           <button @click="leave">Leave</button>
         </div>
       </div>
       <p v-if="warnMsg" class="warn">{{ warnMsg }}</p>
+      <div v-if="soundLocked" class="banner sound-lock">
+        <span>&#128263; Your browser blocked the room audio (autoplay policy).</span>
+        <button @click="enableSound">Tap to enable sound</button>
+      </div>
       <ul class="participants">
         <li v-for="v in participantViews" :key="v.sid" :class="{ speaking: v.speaking }">
           {{ v.name }}<span v-if="v.isYou"> (you)</span>
@@ -484,6 +543,16 @@ button.ghost.danger:hover {
 button.muted {
   border-color: #d29922;
   background: rgba(210, 153, 34, 0.15);
+}
+
+/* camera is ON — filled like the primary button */
+.head-actions button.on {
+  border-color: #238636;
+  background: #238636;
+}
+
+.sound-lock {
+  margin-top: 0.75rem;
 }
 
 .participants {

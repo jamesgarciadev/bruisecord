@@ -1,6 +1,41 @@
-# Voice debugging notes (LiveKit) — paused Dec 4, ~02:35 UTC
+# Voice debugging notes (LiveKit) — Dec 4 session 2: mute fix verified; camera controls + mobile audio unlock implemented, awaiting retest
 
-Symptoms reported by James while testing web + mobile in room "BruiseMaker's Crib":
+## RESOLVED (Dec 4, session 2)
+
+- Mute button / duplicate mic track: FIXED in commit 21e81ab. Verified server-side via lkdiag —
+  both devices now publish exactly ONE MICROPHONE-tagged audio track each; mute state is
+  reflected correctly on the server.
+- Speaking indicator: works BOTH directions per James ("back and forth indicators work").
+  ActiveSpeakersChanged DOES include local participants (his own name lights up when he speaks).
+
+## IMPLEMENTED, AWAITING RETEST (Dec 4 session 2)
+
+- Mobile can't hear web: server-side evidence shows his mic reaches the room (VAD fires from
+  the phone's perspective), so this is a mobile PLAYBACK issue — almost certainly iOS/Android
+  autoplay policy blocking play() on fresh sessions (desktop works because user activation /
+  media-engagement has accumulated over long use). Fix in HomeView:
+    * unlockAudio() runs during the Join click (user gesture) — resumes an AudioContext.
+    * TrackSubscribed now calls el.play() explicitly; NotAllowedError -> soundLocked banner
+      "Tap to enable sound" -> enableSound() retries play() on all attached tracks inside the
+      tap's activation window (play() inside a user gesture always succeeds).
+- Camera OFF by default + independent controls (James's explicit request): join publishes mic
+  only; new "Turn camera on/off" button uses setTrackEnabled(Track.Source.Camera, ...); mute is
+  fully independent — setMicrophoneEnabled(false) = complete silence to others.
+
+## NEXT STEPS
+
+1. James: refresh BOTH devices and rejoin. On the phone: if a speaker-off banner appears, tap
+   it; also check the phone's media volume. Then test web -> mobile audio.
+2. Verify mute + camera toggle on both devices (lkdiag shows track state: muted flag / CAMERA
+   track presence).
+3. If mobile still silent after unlock: check phone output device/volume; next suspect would be
+   codec negotiation — but lkdiag shows both sides on audio/red, so unlikely.
+
+---
+
+## History — session 1 (Dec 3-4, ~02:35 UTC)
+
+Symptoms originally reported by James while testing web + mobile in room "BruiseMaker's Crib":
 1. Mobile can't hear anything from the web device.
 2. Mute button "not working" on both devices.
 3. Green speaking indicator "not working to say the least" (his own name never lights up;

@@ -44,28 +44,32 @@ export async function joinRoom({ room = 'test', identity }: JoinOptions): Promis
   return client
 }
 
-/** Publish local mic + camera tracks to the room. Falls back to audio-only when the camera is denied. */
-export async function publishLocalTracks(client: Room): Promise<{ audio: boolean; video: boolean }> {
+/** Publish the local mic to the room. Camera is OFF by design — enable it via setCamera(). */
+export async function publishLocalMic(client: Room): Promise<boolean> {
   const participant = client.localParticipant
   if (!participant) throw new Error('not connected to a room')
-  // Use the SDK's own enable methods instead of raw getUserMedia + publishTrack: they tag
-  // publications with source=MICROPHONE / CAMERA, which the mute button (setMicrophoneEnabled)
-  // and micIsMuted() rely on. Raw tracks publish as UNDEFINED — muting was a no-op and
-  // "unmuting" spawned duplicate mic tracks (see docs/voice-debugging-notes.md).
-  let audio = false
+  // Use the SDK's own enable method instead of raw getUserMedia + publishTrack: it tags the
+  // publication with source=MICROPHONE, which the mute button (setMicrophoneEnabled) and
+  // micIsMuted() rely on. Raw tracks publish as UNDEFINED — muting was a no-op and "unmuting"
+  // spawned duplicate mic tracks (see docs/voice-debugging-notes.md).
   try {
     await participant.setMicrophoneEnabled(true)
-    audio = true
+    return true
   } catch (e) {
     console.warn('mic unavailable:', e)
+    return false
   }
-  let video = false
+}
+
+/** Turn the local camera on or off. On = acquire + publish with source=CAMERA; off = stop sharing video. */
+export async function setCamera(client: Room, enabled: boolean): Promise<boolean> {
+  const participant = client.localParticipant
+  if (!participant) throw new Error('not connected to a room')
   try {
-    await participant.setTrackEnabled(Track.Source.Camera, true)
-    video = true
+    await participant.setTrackEnabled(Track.Source.Camera, enabled)
+    return true
   } catch (e) {
-    console.warn('camera unavailable:', e)
+    console.warn(`camera ${enabled ? 'on' : 'off'} failed:`, e)
+    return false
   }
-  if (!audio && !video) throw new Error('mic and camera unavailable')
-  return { audio, video }
 }
