@@ -131,6 +131,11 @@ async function join(name?: string) {
     })
     r.on(RoomEvent.TrackSubscribed, (track, _publication, p) => {
       if (track.kind === Track.Kind.Video && track.source === Track.Source.Camera) attachCameraTrack(p)
+      // v2 does NOT auto-play remote audio — attach() creates and plays an <audio> element.
+      else if (track.kind === Track.Kind.Audio) track.attach()
+    })
+    r.on(RoomEvent.TrackUnsubscribed, (track) => {
+      track.detach() // recycles the SDK-created element when a participant leaves or unshares
     })
     // Server-side voice activity -> green highlight on whoever is talking.
     r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {

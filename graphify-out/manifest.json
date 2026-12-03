@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/views/HomeView.vue": {
-    "mtime": 1796312829.3018672,
-    "seen": 1796313165.7280834,
-    "ast_hash": "ab2f794ea22e721d7858f86656e6f49f",
+    "mtime": 1796320034.3042777,
+    "seen": 1796320108.1275816,
+    "ast_hash": "d3d0248c8fb092cb568548dc1f975832",
     "semantic_hash": ""
   },
   "apps/web/tsconfig.app.json": {
@@ -174,9 +174,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/__tests__/livekit.spec.ts": {
-    "mtime": 1796318029.5215092,
-    "seen": 1796318876.8712451,
-    "ast_hash": "69a98ee800b19a833483955a85e0e547",
+    "mtime": 1796319879.1854618,
+    "seen": 1796320108.1275685,
+    "ast_hash": "e5d11bbc8e97343c86f6f80dd3858056",
     "semantic_hash": ""
   },
   "apps/web/src/lib/__tests__/rooms.spec.ts": {
@@ -195,6 +195,18 @@
     "mtime": 1796318029.5064433,
     "seen": 1796318876.8712335,
     "ast_hash": "690ed5df8e2bcda40b90c32fe3847092",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/__tests__/participants.spec.ts": {
+    "mtime": 1796319879.1797836,
+    "seen": 1796320108.1275702,
+    "ast_hash": "c0dbf9954cc2888ccafa0d91642ec5e7",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/participants.ts": {
+    "mtime": 1796320034.2991555,
+    "seen": 1796320108.1275754,
+    "ast_hash": "49dd6166fdf68eb534407ff1e63baf3e",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
