@@ -1,4 +1,4 @@
-import { Room } from 'livekit-client'
+import { Room, Track } from 'livekit-client'
 
 // LiveKit connection setup for the web client.
 // - LOCAL mode: signaling goes through the page origin's /livekit path (Vite dev proxy ->
@@ -48,15 +48,24 @@ export async function joinRoom({ room = 'test', identity }: JoinOptions): Promis
 export async function publishLocalTracks(client: Room): Promise<{ audio: boolean; video: boolean }> {
   const participant = client.localParticipant
   if (!participant) throw new Error('not connected to a room')
-  let stream: MediaStream
+  // Use the SDK's own enable methods instead of raw getUserMedia + publishTrack: they tag
+  // publications with source=MICROPHONE / CAMERA, which the mute button (setMicrophoneEnabled)
+  // and micIsMuted() rely on. Raw tracks publish as UNDEFINED — muting was a no-op and
+  // "unmuting" spawned duplicate mic tracks (see docs/voice-debugging-notes.md).
+  let audio = false
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
-  } catch {
-    // Partial permission (e.g. camera denied): fall back to mic-only so the user still joins with audio.
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    await participant.setMicrophoneEnabled(true)
+    audio = true
+  } catch (e) {
+    console.warn('mic unavailable:', e)
   }
-  for (const track of stream.getTracks()) {
-    await participant.publishTrack(track)
+  let video = false
+  try {
+    await participant.setTrackEnabled(Track.Source.Camera, true)
+    video = true
+  } catch (e) {
+    console.warn('camera unavailable:', e)
   }
-  return { audio: stream.getAudioTracks().length > 0, video: stream.getVideoTracks().length > 0 }
+  if (!audio && !video) throw new Error('mic and camera unavailable')
+  return { audio, video }
 }
