@@ -54,3 +54,4 @@ Thumbs.db
 
 # local dev artifacts
 .smoke-tokens.txt
+graphify-out/.rebuild.lock
