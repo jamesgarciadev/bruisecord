@@ -1,7 +1,7 @@
 # Graph Report - bruisecord  (2026-12-03)
 
 ## Corpus Check
-- 31 files · ~5,295 words
+- 31 files · ~5,417 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 6, .css 2, .http 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `348ef77c`
+- Built from commit: `1ada6daf`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -44,7 +44,7 @@
 6. `http` - 6 edges
 7. `https` - 6 edges
 8. `vue-web` - 6 edges
-9. `joinRoom()` - 5 edges
+9. `createRoom()` - 5 edges
 10. `fetchRooms()` - 5 edges
 
 ## Surprising Connections (you probably didn't know these)
@@ -52,11 +52,11 @@
   apps/web/src/views/HomeView.vue → apps/web/src/lib/livekit.ts
 - `join()` --calls--> `publishLocalTracks()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/livekit.ts
-- `loadRooms()` --calls--> `fetchRooms()`  [EXTRACTED]
-  apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
 - `handleCreate()` --calls--> `createRoom()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
 - `handleDelete()` --calls--> `deleteRoom()`  [EXTRACTED]
+  apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
+- `loadRooms()` --calls--> `fetchRooms()`  [EXTRACTED]
   apps/web/src/views/HomeView.vue → apps/web/src/lib/rooms.ts
 
 ## Import Cycles
@@ -121,7 +121,7 @@ Cohesion: 0.08
 Nodes (33): publishLocalTracks(), createRoom(), deleteRoom(), fetchRooms(), parse(), Room, AnyParticipant, AnyRoom (+25 more)
 
 ## Knowledge Gaps
-- **6 isolated node(s):** `net10.0`, `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Npgsql (11.0.0)`, `Microsoft.NET.Sdk.Web` (+1 more)
+- **6 isolated node(s):** `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Npgsql (11.0.0)`, `net10.0`, `Microsoft.NET.Sdk.Web` (+1 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 132 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -130,7 +130,7 @@ _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `livekit-client` connect `livekit.ts` to `package.json`, `HomeView.vue`?**
   _High betweenness centrality (0.051) - this node is a cross-community bridge._
-- **What connects `net10.0`, `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)` to the rest of the system?**
+- **What connects `Livekit.Server.Sdk.Dotnet (1.2.7)`, `Microsoft.AspNetCore.OpenApi (10.0.15)`, `Npgsql (11.0.0)` to the rest of the system?**
   _6 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `package.json` be split into smaller, more focused modules?**
   _Cohesion score 0.05384150030248034 - nodes in this community are weakly interconnected._

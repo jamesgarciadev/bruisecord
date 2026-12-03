@@ -162,9 +162,9 @@ app.MapPost("/api/rooms", async (CreateRoomRequest req) =>
     try
     {
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT INTO rooms (name, is_private) VALUES ($1, $2) RETURNING created_at";
-        cmd.Parameters.AddWithValue("$1", name);
-        cmd.Parameters.AddWithValue("$2", req.IsPrivate);
+        cmd.CommandText = "INSERT INTO rooms (name, is_private) VALUES (@name, @isPrivate) RETURNING created_at";
+        cmd.Parameters.AddWithValue("@name", name);
+        cmd.Parameters.AddWithValue("@isPrivate", req.IsPrivate);
         var createdAt = (DateTime)(await cmd.ExecuteScalarAsync())!;
         return Results.Created($"/api/rooms/{Uri.EscapeDataString(name)}", new RoomDto(name, req.IsPrivate, createdAt));
     }
@@ -179,8 +179,8 @@ app.MapDelete("/api/rooms/{name}", async (string name) =>
     if (!dbAvailable) return RegistryUnavailable();
     await using var conn = await dataSource.OpenConnectionAsync();
     await using var cmd = conn.CreateCommand();
-    cmd.CommandText = "DELETE FROM rooms WHERE name = $1";
-    cmd.Parameters.AddWithValue("$1", name);
+    cmd.CommandText = "DELETE FROM rooms WHERE name = @name";
+    cmd.Parameters.AddWithValue("@name", name);
     var deleted = await cmd.ExecuteNonQueryAsync();
     return deleted > 0 ? Results.NoContent() : Results.NotFound(new { error = $"room '{name}' not found" });
 });

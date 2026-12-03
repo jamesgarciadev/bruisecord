@@ -17,6 +17,8 @@ cd apps/api && ASPNETCORE_URLS=http://0.0.0.0:8080 ASPNETCORE_ENVIRONMENT=Develo
 
 The API runs in Development under `dotnet watch` so edits hot-reload (polling watcher, since the bind mount has no inotify) and `UseHttpsRedirection()` is skipped — it only applies outside Development.
 
+**Gateway container note:** appsettings.Development.json points at `Host=localhost` (correct on a machine where Postgres ports are published). Inside the gateway container there is no local Postgres — set `ConnectionStrings__Db=Host=postgres;Port=5432;Database=voice;Username=voice;Password=*** before starting, or the registry degrades to 503.
+
 LiveKit runs as its own Docker container `livekit` on the host docker network (dev mode). Do NOT start livekit-server inside the gateway container — from inside it is reachable at `http://livekit:7880`. The API mints tokens against it using env vars set on the gateway: `LIVEKIT_URL=http://livekit:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=*** (LiveKit's built-in dev credentials).
 
 Note: the .NET SDK refuses secrets shorter than 256 bits, so with the built-in dev credentials the API falls back to its own HS256 signer (see Program.cs); with a real key pair it uses the SDK automatically.

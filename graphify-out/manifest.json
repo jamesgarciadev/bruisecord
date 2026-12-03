@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "apps/api/Program.cs": {
-    "mtime": 1796312252.9597998,
-    "seen": 1796312309.7771263,
-    "ast_hash": "ae9db60595513275e7b620cf552b521a",
+    "mtime": 1796312829.3703294,
+    "seen": 1796313165.7280643,
+    "ast_hash": "21493e6d7eb3236ff9b5429ee0f8cae4",
     "semantic_hash": ""
   },
   "apps/api/Properties/launchSettings.json": {
@@ -90,8 +90,8 @@
     "semantic_hash": ""
   },
   "apps/web/src/views/HomeView.vue": {
-    "mtime": 1796311444.5640483,
-    "seen": 1796312309.7771444,
+    "mtime": 1796312829.3018672,
+    "seen": 1796313165.7280834,
     "ast_hash": "ab2f794ea22e721d7858f86656e6f49f",
     "semantic_hash": ""
   },
@@ -120,9 +120,9 @@
     "semantic_hash": ""
   },
   "apps/web/vite.config.ts": {
-    "mtime": 1796304942.733971,
-    "seen": 1796305332.7684393,
-    "ast_hash": "429d7520bd9f9c7c9b8bf15a069eae52",
+    "mtime": 1796312749.3450952,
+    "seen": 1796313165.728088,
+    "ast_hash": "4e55fe82dbb3b01ffcd550a66c75391c",
     "semantic_hash": ""
   },
   "apps/web/vitest.config.ts": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796312304.9873445,
-    "seen": 1796312309.777154,
-    "ast_hash": "d87fc351815bb32eb20ad434b5687313",
+    "mtime": 1796313156.6424525,
+    "seen": 1796313165.7280924,
+    "ast_hash": "8d7b6eda3855dc02842bccbfed13b40a",
     "semantic_hash": ""
   },
   "apps/web/src/lib/livekit.ts": {
