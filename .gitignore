@@ -1,0 +1,50 @@
+# Project glossary — local reference only, never committed
+Voice App Glossary and Environment Setup.md
+
+# --- Node / pnpm (apps/web, apps/desktop, packages/*) ---
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.pnp.*
+.vite/
+coverage/
+.npm/
+pnpm-debug.log*
+
+# --- .NET (apps/api) ---
+bin/
+obj/
+*.user
+*.suo
+.vs/
+appsettings.Development.json
+*.DotSettings.user
+
+# --- Flutter / Dart (apps/mobile, later phase) ---
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/flutter/
+android/.gradle/
+ios/Pods/
+
+# --- Infrastructure / local services ---
+infra/data/
+pgdata/
+miniodata/
+.env
+.env.*
+!.env.example
+
+# --- graphify (keep the graph, ignore caches) ---
+graphify-out/cache/
+graphify-out/memory/
+.graphifyrc.local
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
