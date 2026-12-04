@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/views/HomeView.vue": {
-    "mtime": 1796320834.9229162,
-    "seen": 1796320848.2190523,
-    "ast_hash": "4c4537b228a6fc95a360974f91264c71",
+    "mtime": 1796338936.0655284,
+    "seen": 1796338969.5191789,
+    "ast_hash": "4ce22f182938cf01ffe814291420eba8",
     "semantic_hash": ""
   },
   "apps/web/tsconfig.app.json": {
@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/livekit.ts": {
-    "mtime": 1796318029.5151918,
-    "seen": 1796318876.8712475,
-    "ast_hash": "10ba083e8de58cb8d03c6a253537fd0c",
+    "mtime": 1796335968.0666382,
+    "seen": 1796336181.1329865,
+    "ast_hash": "66079e8c99a891b022072da38841d9af",
     "semantic_hash": ""
   },
   "apps/web/src/lib/__tests__/livekit.spec.ts": {
@@ -207,6 +207,24 @@
     "mtime": 1796320034.2991555,
     "seen": 1796320108.1275754,
     "ast_hash": "49dd6166fdf68eb534407ff1e63baf3e",
+    "semantic_hash": ""
+  },
+  "tools/lkdiag/Program.cs": {
+    "mtime": 1796322490.7686167,
+    "seen": 1796322550.5831172,
+    "ast_hash": "c178313bff2a1f3785ea67a766e948a4",
+    "semantic_hash": ""
+  },
+  "tools/lkdiag/lkdiag.csproj": {
+    "mtime": 1796322490.7640426,
+    "seen": 1796322550.5831187,
+    "ast_hash": "e92b6b047b2ac341b1799b7d7be5f48e",
+    "semantic_hash": ""
+  },
+  "docs/voice-debugging-notes.md": {
+    "mtime": 1796336177.1454947,
+    "seen": 1796336181.1330044,
+    "ast_hash": "a3bc36035132fcdfba4e84fc86410b19",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
