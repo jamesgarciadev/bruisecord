@@ -99,3 +99,35 @@ never matches because our mics publish as UNDEFINED. Fixed automatically by the 
    mute button on both devices; verify exactly ONE mic track per device via lkdiag.
 2. Two-device green-indicator test (see OPEN above); determine self-inclusion behavior.
 3. If mobile RX still silent -> autoplay-policy fix in HomeView.
+
+## 2026-12-04 session: audio settings suite + mobile mic fix (committed)
+
+Built and committed this session:
+- /settings page + in-room AudioSettingsPanel: input/output device mapping, input gain (0-200%),
+  master volume, per-participant volumes. Persisted PER BROWSER in localStorage
+  (key bruisecord.audioSettings.v1). Changes apply live while in a room (no rejoin needed).
+- /mic-test standalone input-device tester for digital-silence mics.
+- lib/mic.ts: default = SDK capture path; gain != 1 routes through a WebAudio GainNode using the
+  gesture-unlocked AudioContext passed from HomeView (unlockCtx); if no running context is
+  available it falls back to SDK capture instead of publishing silence (mobile autoplay policy).
+- tools/lklisten: Python room listener, per-participant RMS/peak + ACTIVE-SPEAKERS lines.
+
+Verified in live two-device test rounds (listener-measured):
+- Web TX: healthy continuous speech (RMS 0.01-0.05) - OK all rounds.
+- Mobile TX: dead silence with peak pinned at 1.0 before fix; after full phone reload + settings
+  reset, strong continuous speech (RMS up to 0.125, clipping hot - lower phone input gain if it
+  sounds distorted) - FIXED.
+- Web -> Mobile RX: works after phone full-reload + Main volume check - FIXED.
+
+OPEN on resume (one remaining direction):
+- Mobile -> Desktop RX was silent in the last round while Mobile TX measured strong. Prime suspect:
+  desktop browser's persisted Main volume = 0. The test tone has a gain floor of 0.05 so it stays
+  audible at master 0 - that is why "tone works" kept misleading us; a UI note was added under the
+  slider. Per-participant volume for identity "Mobile" also persists and could be 0.
+- Resume step: on desktop, Audio settings -> Main volume to ~100%, per-participant slider next to
+  "Mobile" in room view to full (both apply live), talk from phone, confirm audio. If still silent:
+  the N/M tracks-playing counter in the room header distinguishes paused element (autoplay) vs
+  playing-at-zero-volume; route remote elements through the unlocked AudioContext via
+  createMediaElementSource as the next fix candidate.
+
+Procedures + pitfalls for this class of bug: skill `livekit-audio-debug`.

@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RoomEvent, Track, attachToElement } from 'livekit-client'
 import type { LocalParticipant, RemoteParticipant } from 'livekit-client'
-import { joinRoom, publishLocalMic, setCamera } from '@/lib/livekit'
+import { joinRoom, setCamera } from '@/lib/livekit'
+import { startMic, stopMic } from '@/lib/mic'
+import type { MicHandle } from '@/lib/mic'
+import {
+  audioSettings,
+  effectiveVolume,
+  forgetParticipantVolume,
+  participantVolume,
+  setParticipantVolume,
+} from '@/lib/audioSettings'
+import AudioSettingsPanel from '@/components/AudioSettingsPanel.vue'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
 
@@ -42,7 +52,7 @@ function updateAudioState() {
     audioState.value = 'no remote audio yet'
     return
   }
-  const playing = els.filter((el) => !el.paused).length
+  const playing = els.filter((v) => !v.el.paused).length
   audioState.value = `${playing}/${els.length} remote audio track(s) playing`
 }
 const currentRoomName = ref('')
@@ -69,8 +79,9 @@ const remoteViews = computed(() => participantViews.value.filter((v) => !v.isYou
 
 let room: AnyRoom | null = null
 const videoEls = new Map<string, HTMLVideoElement>()
-// trackSid -> attached <audio> element, so we can retry play() after an unlock tap.
-const audioEls = new Map<string, HTMLAudioElement>()
+// trackSid -> attached <audio> element (+ owner identity), so we can retry play() after
+// an unlock tap and re-apply output routing / per-participant volumes live.
+const audioEls = new Map<string, { el: HTMLAudioElement; identity: string }>()
 
 // Unlock the page's audio policy during a user gesture (Join click / Enter). If it works,
 // later programmatic play() calls go through; if not, soundLocked + the banner is the fallback.
@@ -88,10 +99,66 @@ async function unlockAudio(): Promise<void> {
 
 async function enableSound() {
   await unlockAudio()
-  for (const el of audioEls.values()) {
-    void el.play().catch(() => undefined)
+  for (const v of audioEls.values()) {
+    void v.el.play().catch(() => undefined)
   }
   soundLocked.value = false
+}
+
+// ---------- audio settings: live application ----------
+let micHandle: MicHandle | null = null
+const showAudioSettings = ref(false)
+
+function applyOutputTo(el: HTMLAudioElement, identity: string): void {
+  el.volume = effectiveVolume(identity)
+  if (audioSettings.outputDeviceId && 'setSinkId' in el) {
+    const sinkEl = el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }
+    void sinkEl.setSinkId(audioSettings.outputDeviceId).catch(() => undefined)
+  }
+}
+
+function applyOutputToAll(): void {
+  for (const v of audioEls.values()) applyOutputTo(v.el, v.identity)
+}
+
+// Input gain: live on the custom pipeline (no republish needed); no-op on the SDK path.
+watch(
+  () => audioSettings.inputGain,
+  (g) => micHandle?.setGain(g),
+)
+
+// Input device change mid-session: rebuild the mic pipeline, preserving mute state.
+watch(
+  () => audioSettings.inputDeviceId,
+  async () => {
+    const r = room
+    if (!r || !inRoom.value) return
+    const keepMuted = micMuted.value
+    await stopMic()
+    micHandle = null
+    micHandle = await startMic(r, {
+      deviceId: audioSettings.inputDeviceId || undefined,
+      gain: audioSettings.inputGain,
+    })
+    if (keepMuted && r.localParticipant) {
+      await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+    }
+  },
+)
+
+// Output routing + master / per-participant volumes apply live to attached elements.
+watch(
+  [() => audioSettings.outputDeviceId, () => audioSettings.masterVolume, () => audioSettings.participantVolumes],
+  () => applyOutputToAll(),
+  { deep: true },
+)
+
+function participantVolPct(identity: string): number {
+  return Math.round(participantVolume(identity) * 100)
+}
+
+function setParticipantVol(identity: string, e: Event): void {
+  setParticipantVolume(identity, Number((e.target as HTMLInputElement).value) / 100)
 }
 
 const inRoom = computed(() => status.value === 'connecting' || status.value === 'connected')
@@ -174,6 +241,7 @@ async function join(name?: string) {
     r.on(RoomEvent.ParticipantConnected, refreshParticipants)
     r.on(RoomEvent.ParticipantDisconnected, (p) => {
       videoEls.delete(p.identity)
+      forgetParticipantVolume(p.identity)
       refreshParticipants()
     })
     r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
@@ -183,7 +251,8 @@ async function join(name?: string) {
         // explicitly: on fresh mobile sessions the autoplay policy rejects play(), in which
         // case we surface a tap-to-enable banner instead of failing silently.
         const el = track.attach() as HTMLAudioElement
-        audioEls.set(publication.trackSid, el)
+        audioEls.set(publication.trackSid, { el, identity: p.identity })
+        applyOutputTo(el, p.identity)
         el.addEventListener('playing', () => {
           soundLocked.value = false
           updateAudioState()
@@ -217,6 +286,8 @@ async function join(name?: string) {
         const t = pub.track?.mediaStreamTrack
         if (t) t.stop()
       }
+      void stopMic()
+      micHandle = null
       status.value = 'idle'
       participants.value = []
       activeSpeakers.value = new Set()
@@ -231,8 +302,16 @@ async function join(name?: string) {
     await nextTick()
     for (const p of r.remoteParticipants.values()) attachCameraTrack(p)
     // Mic on, camera OFF by default (user opts in via "Turn camera on").
-    const micOk = await publishLocalMic(r)
-    if (!micOk) warnMsg.value = 'Mic unavailable or permission denied — you are in the room but publishing no audio.'
+    // The mic goes through the settings-driven pipeline: pinned input device + optional gain.
+    // Pass the gesture-unlocked context so the gain pipeline can run on mobile; mic.ts
+    // falls back to SDK capture if it is not 'running' there.
+    const handle = await startMic(r, {
+      deviceId: audioSettings.inputDeviceId || undefined,
+      gain: audioSettings.inputGain,
+      audioContext: unlockCtx,
+    })
+    if (!handle) warnMsg.value = 'Mic unavailable or permission denied — you are in the room but publishing no audio.'
+    else micHandle = handle
   } catch (e) {
     status.value = 'error'
     errorMsg.value = errMsg(e)
@@ -269,6 +348,7 @@ function leave() {
 }
 
 onBeforeUnmount(() => {
+  void stopMic()
   void room?.disconnect()
 })
 </script>
@@ -277,6 +357,8 @@ onBeforeUnmount(() => {
   <main class="room">
     <h1>bruisecord</h1>
     <p class="sub">Self-hosted voice rooms &mdash; LiveKit smoke test</p>
+    <p class="mic-link"><a href="/mic-test">&#127908; Mic diagnostic (input device tester)</a></p>
+    <p class="mic-link"><a href="/settings">&#9881;&#65039; Audio settings (devices &amp; volumes)</a></p>
 
     <!-- ============ LOBBY ============ -->
     <template v-if="!inRoom">
@@ -362,6 +444,7 @@ onBeforeUnmount(() => {
           <button :class="{ on: cameraOn }" @click="toggleCamera">
             {{ cameraOn ? 'Turn camera off' : 'Turn camera on' }}
           </button>
+          <button class="ghost" :class="{ on: showAudioSettings }" @click="showAudioSettings = !showAudioSettings">&#9881; Audio settings</button>
           <button @click="leave">Leave</button>
         </div>
       </div>
@@ -371,9 +454,23 @@ onBeforeUnmount(() => {
         <button @click="enableSound">Tap to enable sound</button>
       </div>
       <p class="audio-state">{{ audioState }}</p>
+      <div v-if="showAudioSettings" class="audio-settings-wrap">
+        <AudioSettingsPanel />
+      </div>
       <ul class="participants">
         <li v-for="v in participantViews" :key="v.sid" :class="{ speaking: v.speaking }">
           {{ v.name }}<span v-if="v.isYou"> (you)</span>
+          <input
+            v-if="!v.isYou"
+            class="pvol"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            :value="participantVolPct(v.identity)"
+            @input="setParticipantVol(v.identity, $event)"
+            :title="'volume for ' + v.name"
+          />
           <svg
             v-if="v.micMuted"
             class="mic-off"
@@ -601,6 +698,22 @@ button.muted {
   background: rgba(63, 185, 80, 0.1);
   border-radius: 6px;
   box-shadow: inset 0 0 0 2px #3fb950;
+}
+
+.participants li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pvol {
+  width: 72px;
+  margin-left: auto;
+  accent-color: #2d6cdf;
+}
+
+.audio-settings-wrap {
+  margin-bottom: 1rem;
 }
 
 .mic-off {
