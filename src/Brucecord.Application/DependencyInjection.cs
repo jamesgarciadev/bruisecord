@@ -1,0 +1,25 @@
+using Brucecord.Application.Auth;
+using Brucecord.Application.Guilds;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Brucecord.Application;
+
+public static class DependencyInjection
+{
+    /// <summary>Registers auth use cases. AuthPolicy reuses the "App" section (RegistrationMode lives there per §6.1).</summary>
+    public static IServiceCollection AddBrucecordApplication(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.Configure<JwtishOptions>(configuration.GetSection(JwtishOptions.SectionName));
+        services.Configure<AuthPolicyOptions>(configuration.GetSection("App"));
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddScoped<AuthService>();
+        services.AddScoped<AccountService>();
+        services.AddScoped<GuildService>();
+        services.AddScoped<ChannelService>();
+        services.AddScoped<InviteService>();
+        services.AddSingleton<PresenceService>();
+        services.AddScoped<ReadyService>();
+        return services;
+    }
+}

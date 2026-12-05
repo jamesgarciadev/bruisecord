@@ -1,0 +1,56 @@
+using Brucecord.Domain;
+
+namespace Brucecord.Application.Guilds;
+
+/// <summary>Persistence seam for guilds/channels/invites/members — EF implementation in Infrastructure.</summary>
+public interface IGuildsRepository
+{
+    Task<User?> FindUserAsync(Guid id, CancellationToken ct = default);
+    Task<List<Guild>> ListGuildsForUserAsync(Guid userId, CancellationToken ct = default);
+    Task<Guild?> FindGuildAsync(Guid id, CancellationToken ct = default);
+    Task AddGuildAsync(Guild guild, CancellationToken ct = default);
+    void RemoveGuild(Guild guild);
+    Task<GuildMember?> FindMembershipAsync(Guid guildId, Guid userId, CancellationToken ct = default);
+    Task<List<GuildMember>> ListMembersAsync(Guid guildId, CancellationToken ct = default);          // includes User
+    Task<List<GuildMember>> ListMembersForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default);
+    Task<int> CountMembersAsync(Guid guildId, CancellationToken ct = default);
+    Task AddMembershipAsync(GuildMember member, CancellationToken ct = default);
+    void RemoveMembership(GuildMember member);
+    Task<List<Channel>> ListChannelsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default);
+    Task<List<Channel>> ListChannelsForGuildAsync(Guid guildId, CancellationToken ct = default);
+    Task<Channel?> FindChannelAsync(Guid id, CancellationToken ct = default);
+    Task AddChannelAsync(Channel channel, CancellationToken ct = default);
+    void RemoveChannel(Channel channel);
+    Task<Invite?> FindInviteByCodeAsync(string code, CancellationToken ct = default);                 // includes Guild
+    Task<bool> InviteCodeExistsAsync(string code, CancellationToken ct = default);
+    Task AddInviteAsync(Invite invite, CancellationToken ct = default);
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+}
+
+/// <summary>Ephemeral presence store (§5.8/§6.9). In-memory for now; Redis implementation per ADR-006 comes with voice.</summary>
+public interface IPresenceStore
+{
+    Task ConnectAsync(Guid userId, CancellationToken ct = default);
+    Task<bool> DisconnectAsync(Guid userId, CancellationToken ct = default);   // true when user went fully offline
+    Task SetStatusAsync(Guid userId, UserStatus status, string? customStatusText, CancellationToken ct = default);
+    Task<PresenceSnapshot?> GetAsync(Guid userId, CancellationToken ct = default);
+    Task<List<PresenceSnapshot>> GetManyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default);
+}
+
+public record PresenceSnapshot(Guid UserId, bool Connected, UserStatus Status, string? CustomStatusText);
+
+/// <summary>Server→client realtime events (§8.2). SignalR implementation in Api.</summary>
+public interface IRealtimeGateway
+{
+    Task GuildCreatedAsync(GuildDto guild);
+    Task GuildUpdatedAsync(GuildDto guild);
+    Task GuildDeletedAsync(Guid guildId);
+    Task MemberAddedAsync(Guid guildId, MemberDto member);
+    Task MemberUpdatedAsync(Guid guildId, MemberDto member);
+    Task MemberRemovedAsync(Guid guildId, MemberDto member);
+    Task ChannelCreatedAsync(ChannelDto channel);
+    Task ChannelUpdatedAsync(ChannelDto channel);
+    Task ChannelDeletedAsync(Guid guildId, Guid channelId);
+    Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence);
+    Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload);
+}

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Brucecord.Api/Brucecord.Api.csproj" />
+    <Project Path="src/Brucecord.Application/Brucecord.Application.csproj" />
+    <Project Path="src/Brucecord.Domain/Brucecord.Domain.csproj" />
+    <Project Path="src/Brucecord.Infrastructure/Brucecord.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Brucecord.Domain.Tests/Brucecord.Domain.Tests.csproj" />
+  </Folder>
+</Solution>

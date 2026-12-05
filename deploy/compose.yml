@@ -1,0 +1,117 @@
+# Production stack (Phase 5) — single Linode VPS. Fill deploy/.env first.
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d
+name: bruisecord
+
+services:
+  caddy:
+    image: caddy:2
+    container_name: bruisecord-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [api, web]
+    networks: [bruisecord_net]
+
+  web:
+    build:
+      context: ../src/bruisecord-web
+      dockerfile: Dockerfile
+    image: bruisecord-web:latest
+    container_name: bruisecord-web
+    restart: unless-stopped
+    expose: ["80"]
+    networks: [bruisecord_net]
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: bruisecord-api:latest
+    container_name: bruisecord-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-bruisecord};Username=${POSTGRES_USER:-bruisecord};Password=${POSTGRES_PASSWORD}"
+      Redis__ConnectionString: "redis:6379"
+      LiveKit__Url: "http://livekit:7880"
+      Storage__Endpoint: "http://minio:9000"
+    expose: ["8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [bruisecord_net]
+
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: bruisecord-livekit
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7880:7880"                # signaling WSS (via Caddy or direct)
+      - "7881:7881"                # RTC TCP
+      - "50000-60000:50000-60000/udp"  # RTC UDP range — open in Linode Cloud Firewall
+      - "3478:3478/udp"            # TURN
+      - "5349:5349/tcp"            # TURNS
+    networks: [bruisecord_net]
+
+  postgres:
+    image: postgres:17
+    container_name: bruisecord-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bruisecord}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-bruisecord}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bruisecord} -d ${POSTGRES_DB:-bruisecord}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [bruisecord_net]
+
+  redis:
+    image: redis:7
+    container_name: bruisecord-redis
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [bruisecord_net]
+
+  minio:
+    image: minio/minio
+    container_name: bruisecord-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${Storage__AccessKey}
+      MINIO_ROOT_PASSWORD: ${Storage__SecretKey}
+    volumes:
+      - miniodata:/data
+    networks: [bruisecord_net]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  caddydata:
+  caddyconfig:
+
+networks:
+  bruisecord_net:
+    name: bruisecord_net

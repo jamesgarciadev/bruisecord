@@ -1,0 +1,98 @@
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+
+import { api, setAccessToken, type PublicUser } from '@/lib/api'
+import { disconnectGateway } from '@/lib/gateway'
+
+export const useAuthStore = defineStore('auth', () => {
+  const user = ref<PublicUser | null>(null)
+  const initialized = ref(false)
+  const busy = ref(false)
+  const error = ref<string | null>(null)
+
+  const isAuthenticated = computed(() => user.value !== null)
+
+  function setError(err: unknown, fallback: string): void {
+    const anyErr = err as { status?: number; message?: string; detail?: { errors?: Record<string, string[]> } }
+    if (anyErr?.detail?.errors) {
+      // RFC7807 validation payload: flatten first message per field
+      error.value = Object.values(anyErr.detail.errors).flat().join(' ')
+    } else if (anyErr?.status === 429) {
+      error.value = 'Too many attempts — please wait a moment.'
+    } else {
+      error.value = anyErr?.message ?? fallback
+    }
+  }
+
+  /** Called once at app start: try the httpOnly refresh cookie to restore a session. */
+  async function bootstrap(): Promise<void> {
+    if (initialized.value) return
+    initialized.value = true
+    try {
+      const result = await api.post<{ user: PublicUser; accessToken: string; expiresAt: string }>(
+        '/api/auth/refresh',
+      )
+      setAccessToken(result.accessToken)
+      user.value = result.user
+    } catch {
+      setAccessToken(null)
+      user.value = null
+    }
+  }
+
+  async function login(identifier: string, password: string): Promise<void> {
+    busy.value = true
+    error.value = null
+    try {
+      const result = await api.login(identifier, password)
+      setAccessToken(result.accessToken)
+      user.value = result.user
+      // NOTE: the gateway is connected by the guilds store (handlers must be
+      // subscribed before the `ready` event fires), not here.
+    } catch (err) {
+      setError(err, 'Login failed.')
+      throw err
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function register(body: {
+    email: string
+    username: string
+    displayName?: string | null
+    password: string
+    dateOfBirth: string
+    agreeTerms: boolean
+    inviteCode?: string | null
+  }): Promise<void> {
+    busy.value = true
+    error.value = null
+    try {
+      const result = await api.register(body)
+      setAccessToken(result.accessToken)
+      user.value = result.user
+    } catch (err) {
+      setError(err, 'Registration failed.')
+      throw err
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function logout(): Promise<void> {
+    try {
+      await api.logout()
+    } catch {
+      /* cookie may already be gone — still clear local state */
+    }
+    await disconnectGateway()
+    setAccessToken(null)
+    user.value = null
+  }
+
+  /** Replace the cached user (e.g. after a profile edit returns the fresh PublicUser). */
+  function setUser(u: PublicUser): void { user.value = u }
+
+  return { user, initialized, busy, error, isAuthenticated, bootstrap, login, register, logout, setUser }
+})

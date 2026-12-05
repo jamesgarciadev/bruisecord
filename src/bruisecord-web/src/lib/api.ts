@@ -1,0 +1,170 @@
+// Typed API client (bible §9). Access token lives in memory ONLY (§6.1) —
+// the refresh token rides an httpOnly cookie scoped to /api/auth, so every
+// request sends credentials. A 401 triggers exactly one refresh+retry.
+
+export interface PublicUser {
+  id: string
+  username: string
+  displayName: string | null
+  email: string
+  status: string
+  avatarKey: string | null
+  customStatusText: string | null
+}
+
+// Flat shape returned by login/register/refresh — the refresh token itself is
+// never in the body, only the httpOnly cookie (bible §6.1).
+export interface AuthResult {
+  user: PublicUser
+  accessToken: string
+  expiresAt: string
+}
+
+export interface GuildDto { id: string; name: string; iconKey: string | null; ownerId: string }
+
+export interface ChannelDto {
+  id: string; guildId: string; parentId: string | null; type: string; name: string
+  position: number; userLimit: number | null; bitrate: number; isLocked: boolean
+  videoEnabled: boolean; streamingEnabled: boolean; soundboardEnabled: boolean
+  requirePushToTalk: boolean; slowModeSeconds: number; isReadOnly: boolean
+}
+
+export interface MemberDto {
+  userId: string; username: string; displayName: string | null; nickname: string | null
+  role: string; presence: string; avatarKey: string | null; joinedAt: string
+}
+
+export interface PresenceDto { userId: string; presence: string; customStatusText: string | null }
+
+export interface InvitePreviewDto { code: string; guildName: string; guildIconKey: string | null; memberCount: number }
+
+/** Response of POST /api/invites/{code}/accept — guildId for immediate navigation. */
+export interface InviteAcceptedDto { guildId: string; member: MemberDto }
+
+/** §8.2 guild.joined — personal realtime event: the joined guild + its channels. */
+export interface GuildJoinedPayload { guild: GuildDto; channels: ChannelDto[] }
+
+export interface InviteDto {
+  id: string; code: string; guildId: string; maxUses: number | null
+  uses: number; expiresAt: string | null; createdAt: string
+}
+
+export interface ReadyDto {
+  user: PublicUser
+  guilds: GuildDto[]
+  channels: ChannelDto[]
+  voiceStates: unknown[]
+  presences: PresenceDto[]
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public detail?: unknown) {
+    super(message)
+  }
+}
+
+let accessToken: string | null = null
+
+export function setAccessToken(token: string | null): void { accessToken = token }
+export function getAccessToken(): string | null { return accessToken }
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+
+async function rawRequest<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'include',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  const parsed = text ? JSON.parse(text) : null
+  if (!res.ok) {
+    // RFC 7807 ProblemDetails: { title, status, detail?, errors? }
+    const detail = parsed?.detail ?? parsed?.title ?? res.statusText
+    throw new ApiError(res.status, String(detail), parsed)
+  }
+  return parsed as T
+}
+
+let refreshPromise: Promise<boolean> | null = null
+
+/** One in-flight refresh at a time; resolves true when a new token was stored. */
+async function tryRefresh(): Promise<boolean> {
+  refreshPromise ??= (async () => {
+    try {
+      const result = await rawRequest<AuthResult>('POST', '/api/auth/refresh')
+      setAccessToken(result.accessToken)
+      return true
+    } catch {
+      setAccessToken(null)
+      return false
+    } finally {
+      // allow a fresh attempt after this settles
+      setTimeout(() => { refreshPromise = null }, 0)
+    }
+  })()
+  return refreshPromise
+}
+
+async function request<T>(method: Method, path: string, body?: unknown, retry = true): Promise<T> {
+  try {
+    return await rawRequest<T>(method, path, body)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401 && retry && !path.startsWith('/api/auth/')) {
+      if (await tryRefresh()) return request<T>(method, path, body, false)
+    }
+    throw err
+  }
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+
+  // ---- auth ----
+  login: (identifier: string, password: string) =>
+    request<AuthResult>('POST', '/api/auth/login', { identifier, password }, false),
+  register: (body: {
+    email: string; username: string; displayName?: string | null; password: string
+    dateOfBirth: string; agreeTerms: boolean; inviteCode?: string | null
+  }) => request<AuthResult>('POST', '/api/auth/register', body, false),
+  logout: () => request<void>('POST', '/api/auth/logout'),
+  usernameAvailable: (username: string) =>
+    request<{ available: boolean }>('GET', `/api/auth/username-available?u=${encodeURIComponent(username)}`, undefined, false),
+
+  // ---- guilds ----
+  listGuilds: () => request<GuildDto[]>('GET', '/api/guilds'),
+  createGuild: (name: string) => request<GuildDto>('POST', '/api/guilds', { name }),
+  renameGuild: (guildId: string, name: string) => request<GuildDto>('PATCH', `/api/guilds/${guildId}`, { name }),
+  deleteGuild: (guildId: string) => request<void>('DELETE', `/api/guilds/${guildId}`),
+  disableAccount: () => request<void>('POST', '/api/users/@me/disable'),
+  deleteAccount: () => request<void>('DELETE', '/api/users/@me'),
+  updateProfile: (displayName: string | null) =>
+    request<PublicUser>('PATCH', '/api/users/@me', { displayName }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>('POST', '/api/auth/change-password', { currentPassword, newPassword }),
+  listChannels: (guildId: string) => request<ChannelDto[]>('GET', `/api/guilds/${guildId}/channels`),
+  createChannel: (guildId: string, body: { name: string; type: string; parentId?: string | null }) =>
+    request<ChannelDto>('POST', `/api/guilds/${guildId}/channels`, body),
+  // Channel mutate routes are Discord-style: no guild segment (bible §7.2)
+  renameChannel: (channelId: string, name: string) =>
+    request<ChannelDto>('PATCH', `/api/channels/${channelId}`, { name }),
+  deleteChannel: (channelId: string) =>
+    request<void>('DELETE', `/api/channels/${channelId}`),
+  listMembers: (guildId: string) => request<MemberDto[]>('GET', `/api/guilds/${guildId}/members`),
+  updateMember: (guildId: string, userId: string, body: { nickname?: string | null; role?: string | null; serverMuted?: boolean | null; serverDeafened?: boolean | null }) =>
+    request<MemberDto>('PATCH', `/api/guilds/${guildId}/members/${userId}`, body),
+  leaveGuild: (guildId: string) => request<void>('DELETE', `/api/guilds/${guildId}/members/@me`),
+
+  // ---- invites ----
+  createInvite: (guildId: string, body: { maxUses?: number | null; expiresInDays?: number | null } = {}) =>
+    request<InviteDto>('POST', `/api/guilds/${guildId}/invites`, body),
+  invitePreview: (code: string) => request<InvitePreviewDto>('GET', `/api/invites/${code}`, undefined, false),
+  acceptInvite: (code: string) => request<InviteAcceptedDto>('POST', `/api/invites/${code}/accept`, {}),
+}

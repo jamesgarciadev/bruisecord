@@ -1,0 +1,119 @@
+using Brucecord.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Brucecord.Infrastructure;
+
+/// <summary>Durable data context (PostgreSQL). VoiceState is ephemeral — Redis, not here (bible §5.8, ADR-006).</summary>
+public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
+    : DbContext(options)
+{
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Guild> Guilds => Set<Guild>();
+    public DbSet<GuildMember> GuildMembers => Set<GuildMember>();
+    public DbSet<Channel> Channels => Set<Channel>();
+    public DbSet<Invite> Invites => Set<Invite>();
+    public DbSet<Message> Messages => Set<Message>();
+    public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampEntities();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampEntities();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void StampEntities()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var entry in ChangeTracker.Entries<IEntity>())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    if (entry.Entity.Id == Guid.Empty) entry.Entity.Id = Uuid7.NewGuid();
+                    entry.Entity.CreatedAt = now;
+                    entry.Entity.UpdatedAt = now;
+                    break;
+                case EntityState.Modified:
+                    entry.Entity.UpdatedAt = now;
+                    break;
+            }
+        }
+    }
+
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<User>(e =>
+        {
+            e.HasIndex(u => u.Username).IsUnique();
+            e.HasIndex(u => u.Email).IsUnique();
+            e.Property(u => u.Username).HasMaxLength(32);
+            e.Property(u => u.Email).HasMaxLength(254);
+        });
+
+        mb.Entity<Guild>(e =>
+        {
+            e.Property(g => g.Name).HasMaxLength(100);
+            e.HasOne(g => g.Owner).WithMany().HasForeignKey(g => g.OwnerId)
+             .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        mb.Entity<GuildMember>(e =>
+        {
+            e.HasKey(gm => new { gm.GuildId, gm.UserId });   // composite PK (§5.3)
+            e.HasOne(gm => gm.Guild).WithMany(g => g.Members).HasForeignKey(gm => gm.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(gm => gm.User).WithMany(u => u.GuildMemberships).HasForeignKey(gm => gm.UserId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<Channel>(e =>
+        {
+            e.Property(c => c.Name).HasMaxLength(100);
+            e.HasOne(c => c.Guild).WithMany(g => g.Channels).HasForeignKey(c => c.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(c => c.Parent).WithMany(c => c.Children).HasForeignKey(c => c.ParentId)
+             .OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(c => new { c.GuildId, c.ParentId, c.Position });
+        });
+
+        mb.Entity<Invite>(e =>
+        {
+            e.HasIndex(i => i.Code).IsUnique();
+            e.Property(i => i.Code).HasMaxLength(8);
+            e.HasOne(i => i.Guild).WithMany(g => g.Invites).HasForeignKey(i => i.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<Message>(e =>
+        {
+            e.Property(m => m.Content).HasMaxLength(2000);
+            e.HasOne(m => m.Channel).WithMany(c => c.Messages).HasForeignKey(m => m.ChannelId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(m => new { m.ChannelId, m.Id });    // history pagination (§2.3)
+        });
+
+        mb.Entity<SoundboardSound>(e =>
+        {
+            e.Property(s => s.Name).HasMaxLength(32);
+            e.Property(s => s.Volume).HasPrecision(3, 2);
+            e.HasOne(s => s.Guild).WithMany(g => g.SoundboardSounds).HasForeignKey(s => s.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<RefreshToken>(e =>
+        {
+            e.Property(t => t.TokenHash).HasMaxLength(128);
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasIndex(t => t.FamilyId);
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+}

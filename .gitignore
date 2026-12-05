@@ -1,43 +1,23 @@
-# Project glossary — local reference only, never committed
-Voice App Glossary and Environment Setup.md
-
-# --- Node / pnpm (apps/web, apps/desktop, packages/*) ---
-# bare names: on this WSL mount node_modules may be a symlink to ext4,
-# and git with core.symlinks=false sees symlinks as files — "dir/" won't match
+# --- Node / pnpm (src/bruisecord-web) ---
 node_modules
 dist/
-build/
 *.tsbuildinfo
 .pnp.*
 .vite/
 coverage/
-.npm/
 pnpm-debug.log*
 
-# --- .NET (apps/api) ---
-# bare names: obj/bin are symlinked to ext4 on this WSL mount (see above)
-bin
-obj
+# --- .NET (src/*, tests/*) ---
+bin/
+obj/
 *.user
 *.suo
 .vs/
-appsettings.Development.json
-apps/api/appsettings.Local.json
+src/Bruisecord.Api/appsettings.Local.json
 *.DotSettings.user
 
-# --- Flutter / Dart (apps/mobile, later phase) ---
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.packages
-build/flutter/
-android/.gradle/
-ios/Pods/
-
 # --- Infrastructure / local services ---
-infra/data/
-pgdata/
-miniodata/
+deploy/data/
 .env
 .env.*
 !.env.example
@@ -47,12 +27,22 @@ graphify-out/cache/
 graphify-out/memory/
 .graphifyrc.local
 
+# --- Local toolchain / scratch (regenerable, never commit) ---
+AppData/
+node/
+NuGet/
+Microsoft/
+npm-cache/
+pnpm-cache/
+pnpm-state/
+unsloth-tmp/
+Docker/log/
+dev-web.log
+
 # --- OS / editor ---
 .DS_Store
 Thumbs.db
 .idea/
 *.swp
 
-# local dev artifacts
-.smoke-tokens.txt
-graphify-out/.rebuild.lock
+party-voice-plaza

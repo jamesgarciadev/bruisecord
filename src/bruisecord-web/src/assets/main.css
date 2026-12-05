@@ -1,0 +1,114 @@
+@import 'tailwindcss';
+
+/*
+ * Bruisecord visual tokens — bible §7.3 (our own values, Discord-inspired).
+ * Token architecture follows design-references/party-voice-plaza/src/styles.css:
+ * semantic surface tokens + @theme inline mapping to Tailwind utilities
+ * (bg-rail, text-muted, border-subtle, ...). Values stay ours; only the
+ * structure mirrors the reference. Never copy Discord's gg sans or assets (§0.2.7).
+ */
+
+/* Map tokens to Tailwind utility classes (Tailwind v4 CSS-first config). */
+@theme inline {
+  --font-sans: 'Noto Sans', 'Inter', system-ui, sans-serif;
+  --color-rail: var(--bg-tertiary);
+  --color-sidebar: var(--bg-secondary);
+  --color-main: var(--bg-primary);
+  --color-floating: var(--bg-floating);
+  --color-composer: var(--bg-composer);
+  --color-hover: var(--bg-modifier-hover);
+  --color-active: var(--bg-modifier-selected);
+  --color-body: var(--text-normal);
+  --color-muted: var(--text-muted);
+  --color-header: var(--header-primary);
+  --color-brand: var(--brand);
+  --color-danger: var(--danger);
+  --color-speaking: var(--speaking-ring);
+  --color-status-online: var(--status-online);
+  --color-status-idle: var(--status-idle);
+  --color-status-dnd: var(--status-dnd);
+  --color-status-offline: var(--status-offline);
+  --color-role-admin: var(--role-admin);
+  --color-role-mod: var(--role-mod);
+  --color-role-vip: var(--role-vip);
+  --color-server-accent-1: var(--server-accent-1);
+  --color-server-accent-2: var(--server-accent-2);
+  --color-server-accent-3: var(--server-accent-3);
+  --color-server-accent-4: var(--server-accent-4);
+}
+
+:root {
+  --bg-tertiary: #1e1f22;   /* guild rail, user panel */
+  --bg-secondary: #2b2d31;  /* channel sidebar, member list */
+  --bg-primary: #313338;    /* main content */
+  --bg-floating: #111214;   /* menus, tooltips */
+  --bg-modifier-hover: rgba(78, 80, 88, 0.3);
+  --bg-modifier-selected: rgba(78, 80, 88, 0.6);
+  --text-normal: #dbdee1;
+  --text-muted: #949ba4;
+  --header-primary: #f2f3f5;
+  --interactive-normal: #b5bac1;
+  --interactive-hover: #dbdee1;
+  --bg-composer: #383a40;   /* message input bar (from reference surface tokens) */
+  --brand: #5865f2;         /* swap to our own accent if desired */
+  --status-online: #23a55a;
+  --status-idle: #f0b232;
+  --status-dnd: #f23f43;
+  --status-offline: #80848e;
+  --danger: #da373c;
+  --speaking-ring: #23a55a;
+  /* Role + per-server accent colors (reference-derived hues, our palette). */
+  --role-admin: #ff7076;
+  --role-mod: #21cea3;
+  --role-vip: #f2bb3b;
+  --server-accent-1: #3f6df9;
+  --server-accent-2: #00a358;
+  --server-accent-3: #ef5b36;
+  --server-accent-4: #00a3cc;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --font-body: 'Noto Sans', 'Inter', system-ui, sans-serif; /* NOT gg sans */
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-primary);
+  color: var(--text-normal);
+  font-family: var(--font-body);
+  font-size: 16px;
+}
+
+/* Thin Discord-like scrollbars (from reference) — apply to scrollable panes. */
+.discord-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-floating) transparent;
+}
+
+.discord-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.discord-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.discord-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--bg-floating);
+  border-radius: 9999px;
+}
+
+/* Guild rail: hide scrollbar entirely (reference .discord-rail-scroll). */
+.discord-rail-scroll {
+  scrollbar-width: none;
+}
+
+.discord-rail-scroll::-webkit-scrollbar {
+  display: none;
+}

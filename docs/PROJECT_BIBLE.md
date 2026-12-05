@@ -1,0 +1,922 @@
+# Project Bible — Self-Hosted Discord-like Voice & Video App
+
+> **Codename:** `Hearth` (placeholder — rename freely; update §0.3 when you do)
+> **Owner:** James Garcia
+> **Status:** Planning → Phase 0 (setup)
+> **Last updated:** 2026-12-05
+> **Doc version:** 1.0
+
+---
+
+## 0. How to Use This Document (READ FIRST — humans and AI models)
+
+### 0.1 Purpose
+This file is the **single source of truth** for the project. Every AI model, agent, or coding assistant working on this codebase must read it before writing code, and must follow it when it conflicts with its own defaults or habits.
+
+### 0.2 Rules for AI models / agents
+1. **Use the glossary terms exactly** (§14). Do not invent synonyms. If the bible says `Guild`, do not write `Server`, `Workspace`, or `Community` in code.
+2. **Respect scope** (§2). Do not build features listed under *Out of Scope* unless a human explicitly asks.
+3. **Follow the decisions in §4 (ADRs).** If you believe a decision is wrong, say so and propose a change — do not silently deviate.
+4. **Event names, API routes, and entity fields** in §6, §8, §9 are contracts. Change them only by updating this document first.
+5. **Never put secrets in code** (LiveKit API secret, JWT signing key, DB passwords). Use environment variables (§12).
+6. **When something is undefined here**, check §15 *Open Questions*. If it's not there, make the smallest reasonable choice, mark it with `// DECISION-NEEDED:` in code, and report it.
+7. **Discord-like ≠ Discord.** Mimic layout and UX patterns; never copy Discord's name, logo, mascot, proprietary font (gg sans), sound files, or icons. Use our own assets.
+8. Keep changes **small and phase-aligned** (§13). Don't scaffold Phase 4 while Phase 1 is unfinished.
+
+### 0.3 Naming
+| Thing | Value |
+|---|---|
+| Product name (UI) | Brucecord *(renamed from placeholder "Hearth" — 2026-12-06)* |
+| Repo / solution prefix | `Brucecord` (e.g. `Brucecord.Api`, `bruisecord-web`) |
+| DB name | `bruisecord` |
+| Docker network | `bruisecord_net` |
+
+---
+
+## 1. Product Vision
+
+A **self-hosted, private Discord-like app** for a small group (friends, team, homelab users) that nails the fundamentals:
+
+- Join a **voice channel** with one click and talk with low latency.
+- Turn on **camera**, **share screen**, **mute/deafen**, and tune **input/output devices and volumes**.
+- Fire off **soundboard** clips.
+- Organize people into **guilds** (servers) with **channels**.
+- Secure **registration and login**.
+- A **UI that feels like Discord** — anyone who's used Discord should know where everything is.
+
+**Target scale (v1):** ≤ 50 registered users, ≤ 25 concurrent participants in one voice channel, ≤ 10 concurrent video publishers per channel. Single VPS (Linode).
+
+---
+
+## 2. Scope
+
+### 2.1 In Scope (v1)
+| Area | Features |
+|---|---|
+| **Auth** | Register, login, logout, refresh session, unique username + display name, avatar upload |
+| **Guilds** | Create guild, invite via link/code, join, leave, guild icon, owner can delete |
+| **Channels** | Categories, voice channels, text channels (basic), create/rename/reorder/delete |
+| **Voice** | Join/leave voice channel, speaking indicator, voice connection status, reconnect |
+| **Mute/Deafen** | Self mute, self deafen, guild (server) mute/deafen by moderators |
+| **Audio controls** | Input device, output device, input volume, output volume, per-user volume (0–200%), input sensitivity / VAD, push-to-talk, noise suppression / echo cancellation / AGC toggles, mic test |
+| **Camera** | Toggle camera, camera device select, video grid, focus/spotlight a tile |
+| **Screen share** | Share screen/window/tab, optional tab/system audio, watch stream, fullscreen |
+| **Soundboard** | Upload clips per guild, play clip into voice, per-user soundboard volume, cooldown |
+| **Presence** | Online / idle / DND / invisible, who is in which voice channel |
+| **UI** | Discord-like 4-column layout, dark theme, user settings modal, guild settings modal |
+
+### 2.2 Out of Scope (v1) — do not build unless asked
+DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · mobile native apps · message search · federation · stickers/custom emoji · voice recording · push notifications.
+
+### 2.3 Text Channels — scope note
+Text channels exist so the guild structure feels complete. v1 supports: send message, show history (paginated), edit/delete own message, simple markdown. Nothing more.
+
+---
+
+## 3. Architecture Overview
+
+```
+┌────────────────────────── Browser (Vue 3 SPA) ──────────────────────────┐
+│  UI (Pinia stores)   │  Gateway client (SignalR)  │  Media client (LiveKit SDK) │
+└──────────┬────────────────────────┬─────────────────────────┬────────────┘
+           │ HTTPS (REST)           │ WSS (events)            │ WSS signaling + UDP/TCP media (WebRTC)
+           ▼                        ▼                         ▼
+   ┌──────────────── Hearth.Api (ASP.NET Core) ───────────┐   ┌─────────────────────┐
+   │ REST controllers │ SignalR Gateway hub │ LiveKit token │──▶│  LiveKit Server     │
+   │ Auth (Identity)  │ Presence/VoiceState │ + webhooks    │◀──│  (SFU + TURN)       │
+   └──────┬───────────────────┬──────────────────┬────────┘   └─────────────────────┘
+          ▼                   ▼                  ▼
+     PostgreSQL            Redis            MinIO (S3)
+   (durable data)   (presence, voice state,  (avatars, guild icons,
+                     SignalR backplane)        soundboard clips)
+
+   Caddy (reverse proxy, automatic HTTPS) in front of web, api, livekit
+```
+
+### 3.1 Why an SFU (not peer-to-peer mesh)
+In a mesh, each participant uploads one stream **per other participant**; with 8 people on camera that's 7 uploads each — unusable. An **SFU** (Selective Forwarding Unit) receives one upload per track and forwards it to everyone else, supporting **simulcast** (multiple qualities) so each viewer gets what their bandwidth allows. LiveKit is our SFU.
+
+### 3.2 Responsibility split
+| Concern | Owner |
+|---|---|
+| Who is allowed into which voice channel | **Hearth.Api** (mints LiveKit token after permission check) |
+| Moving audio/video bytes | **LiveKit** |
+| Mute/deafen/camera/stream **state** shown in UI | **Hearth.Api** gateway (`VoiceState`) — source of truth for the sidebar |
+| Actual track mute | **Client** via LiveKit SDK; server-enforced mute via LiveKit server API |
+| Device selection, volumes, VAD, PTT | **Client only** (stored in localStorage) |
+| Guilds, channels, users, messages, clips | **Hearth.Api** + PostgreSQL |
+
+---
+
+## 4. Architecture Decision Records (ADRs)
+
+| # | Decision | Rationale | Alternatives considered |
+|---|---|---|---|
+| ADR-001 | **Backend: ASP.NET Core (.NET 10 LTS), C#** | Owner's strongest stack; first-class real-time via SignalR | Node/TS, Go |
+| ADR-002 | **Media: self-hosted LiveKit server** (Apache-2.0) | Production-grade SFU, simulcast, built-in TURN, server API for force-mute, good JS SDK, Docker-friendly | mediasoup (more DIY), Janus, Jitsi (too opinionated), raw mesh WebRTC (doesn't scale) |
+| ADR-003 | **Gateway: SignalR** over WebSockets with Redis backplane | Native to .NET, groups map cleanly to guilds/channels | Raw WebSocket, Socket.IO |
+| ADR-004 | **Frontend: Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS** | Owner knows Vue; Pinia fits real-time store updates | React/Next.js |
+| ADR-005 | **DB: PostgreSQL 16+ via EF Core (Npgsql)** | Free, light on a VPS, great EF Core support | SQL Server (licensing/RAM on Linode) |
+| ADR-006 | **Ephemeral state in Redis** (presence, voice states) | Fast, TTL-based cleanup, survives API restarts | In-memory (lost on restart) |
+| ADR-007 | **Object storage: MinIO** (S3 API) | Self-hosted, swap for Linode Object Storage later with no code change | Local disk |
+| ADR-008 | **Auth: ASP.NET Core Identity + JWT access token (15 min) + rotating refresh token in httpOnly cookie** | Standard, secure, SPA-friendly | Keycloak (heavier), sessions only |
+| ADR-009 | **Soundboard = separate published audio track** (`source: soundboard`), not mixed into the mic | Lets each listener set soundboard volume separately and mute it independently; plays even when mic is noise-gated | Mix into mic via Web Audio; broadcast "play" event and play locally |
+| ADR-010 | **Reverse proxy: Caddy** | Automatic Let's Encrypt, tiny config | Nginx + certbot, Traefik |
+| ADR-011 | **Deployment: Docker Compose on a single Linode VPS** | Simple for v1 scale | Kubernetes (overkill) |
+| ADR-012 | **IDs: UUIDv7** for all entities | Sortable by time, safe to expose, no enumeration | Snowflake IDs, int identity |
+
+---
+
+## 5. Domain Model
+
+> All entities: `Id` (UUIDv7), `CreatedAt` (UTC), `UpdatedAt` (UTC). Soft delete only where noted.
+
+### 5.1 User
+| Field | Type | Notes |
+|---|---|---|
+| `Username` | string(2–32) | Unique, lowercase, `[a-z0-9_.]`, no consecutive dots |
+| `DisplayName` | string(1–32)? | Shown in UI; falls back to `Username` |
+| `Email` | string | Unique, private |
+| `PasswordHash` | string | Identity (PBKDF2) or Argon2id |
+| `AvatarKey` | string? | MinIO object key |
+| `Status` | enum `UserStatus` | User-chosen; actual presence computed (§7.9) |
+| `CustomStatusText` | string(0–128)? | |
+
+### 5.2 Guild (UI: "Server")
+| Field | Type | Notes |
+|---|---|---|
+| `Name` | string(2–100) | |
+| `IconKey` | string? | |
+| `OwnerId` | FK User | |
+
+### 5.3 GuildMember
+| Field | Type | Notes |
+|---|---|---|
+| `GuildId`, `UserId` | composite PK | |
+| `Nickname` | string(1–32)? | Guild-specific display name |
+| `Role` | enum `GuildRole` | `Owner`, `Admin`, `Moderator`, `Member` (v1 = fixed roles, no custom roles) |
+| `IsServerMuted` | bool | Set by moderators |
+| `IsServerDeafened` | bool | Set by moderators |
+| `JoinedAt` | datetime | |
+
+### 5.4 Channel
+| Field | Type | Notes |
+|---|---|---|
+| `GuildId` | FK | |
+| `ParentId` | FK Channel? | Points to a `Category` |
+| `Type` | enum `ChannelType` | `Category`, `Text`, `Voice` |
+| `Name` | string(1–100) | Text channels: lowercase-kebab (`general-chat`); voice: free text |
+| `Position` | int | Order within parent |
+| `UserLimit` | int? | Voice only, 0/null = unlimited, max 99 |
+| `Bitrate` | int | Voice only, default 64000, range 8000–128000 |
+| `IsPrivate` | bool | Hidden unless allowed by overrides (§10.5) |
+| `IsLocked` | bool | Voice: Members can't join (§10.3) |
+| `VideoEnabled` / `StreamingEnabled` / `SoundboardEnabled` | bool | Voice toggles, default true |
+| `RequirePushToTalk` | bool | Voice, default false |
+| `SlowModeSeconds` | int | Text, default 0 |
+| `IsReadOnly` | bool | Text announcement mode |
+| `PermissionsSynced` | bool | Inherits category overrides when true |
+
+### 5.4a ChannelModerator · ChannelPermissionOverride · AuditLogEntry
+Defined in §10.4, §10.5, §10.7 respectively (Postgres tables).
+
+### 5.5 Invite
+| Field | Type | Notes |
+|---|---|---|
+| `Code` | string(8) | Unique, URL-safe |
+| `GuildId`, `CreatedById` | FK | |
+| `MaxUses` | int? | null = unlimited |
+| `Uses` | int | |
+| `ExpiresAt` | datetime? | default 7 days |
+
+### 5.6 Message (text channels)
+| Field | Type | Notes |
+|---|---|---|
+| `ChannelId`, `AuthorId` | FK | |
+| `Content` | string(1–2000) | |
+| `EditedAt` | datetime? | |
+| `IsDeleted` | bool | Soft delete |
+
+### 5.7 SoundboardSound
+| Field | Type | Notes |
+|---|---|---|
+| `GuildId` | FK | |
+| `Name` | string(2–32) | |
+| `Emoji` | string? | Unicode emoji only |
+| `FileKey` | string | MinIO key, stored as `.ogg` (Opus) after server-side transcode |
+| `DurationMs` | int | ≤ 5000 |
+| `Volume` | decimal 0.0–1.0 | Default clip volume |
+| `UploadedById` | FK User | |
+
+### 5.8 VoiceState (ephemeral — Redis, not Postgres)
+| Field | Type | Notes |
+|---|---|---|
+| `UserId` | | Key |
+| `GuildId`, `ChannelId` | | Null when not in voice |
+| `SessionId` | string | One per connected client tab |
+| `SelfMute`, `SelfDeaf` | bool | |
+| `ServerMute`, `ServerDeaf` | bool | Mirrors GuildMember flags |
+| `SelfVideo` | bool | Camera on |
+| `SelfStream` | bool | Screen share on |
+| `Speaking` | — | **Not stored.** Derived client-side from LiveKit `ActiveSpeakers` |
+| `JoinedAt` | datetime | |
+
+### 5.9 Enums (canonical)
+```csharp
+enum ChannelType   { Category = 0, Text = 1, Voice = 2 }
+enum GuildRole     { Member = 0, Moderator = 1, Admin = 2, Owner = 3 }
+enum UserStatus    { Online = 0, Idle = 1, DoNotDisturb = 2, Invisible = 3 }
+enum Presence      { Offline = 0, Online = 1, Idle = 2, DoNotDisturb = 3 }   // computed, what others see
+enum VoiceConnectionState { Disconnected, Connecting, Connected, Reconnecting, Failed }
+enum TrackSource   { Microphone, Camera, ScreenShare, ScreenShareAudio, Soundboard }  // matches LiveKit Track.Source + our Soundboard
+```
+
+### 5.10 Relationships
+```
+User 1─* GuildMember *─1 Guild 1─* Channel (self-ref Category → children)
+Guild 1─* Invite     Guild 1─* SoundboardSound     Channel(Text) 1─* Message
+User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voice channel at a time
+```
+
+---
+
+## 6. Feature Specifications
+
+### 6.1 Auth & Registration
+**Register** — fields: email, username, display name (optional), password, date of birth (age gate ≥ 13, configurable), "I agree" checkbox.
+- Password (project standard, 2026-12): **min 10 chars, ≥1 capital letter, ≥1 digit, ≥1 symbol**; rejected if in a common-password list. (`Password1!` is the canonical sample.) Dev accounts can be seeded with `deploy/seed_dev_users.py` until email verification exists.
+- Username availability checked live (debounced 400 ms) via `GET /api/auth/username-available`.
+- On success → auto-login → land on Home (no guilds yet → empty state with "Create a Server / Join a Server").
+
+**Login** — email (or username) + password. "Forgot password" is **Phase 4** (needs SMTP); until then, admin CLI reset.
+
+**Session**
+- Access token (JWT, 15 min) in memory only — never localStorage.
+- Refresh token (30 days, rotating, reuse detection revokes family) in `httpOnly; Secure; SameSite=Strict` cookie.
+- SignalR connects with `accessTokenFactory`; on 401, refresh then reconnect.
+- Logout revokes refresh token and disconnects voice.
+
+**Rate limits** — login: 5/min/IP; register: 3/hour/IP.
+
+**Optional bootstrap mode** — `REGISTRATION_MODE=open | invite_only | closed` (env). Default `invite_only` for self-hosting: registering requires a valid guild invite code.
+
+### 6.2 Guilds & Channels
+- Create guild → creator becomes `Owner`; seeded with category **Text Channels** → `#general`, category **Voice Channels** → `General` (voice).
+- Join via `/invite/{code}` link or "Join a Server" modal.
+- Channel management (Admin+): create, rename, delete, drag-reorder (updates `Position`), move into/out of category, set voice `UserLimit`/`Bitrate`.
+- Deleting a voice channel disconnects everyone in it (`voice.disconnected` with reason `channel_deleted`).
+- Leaving a guild: Owner must transfer ownership or delete the guild first.
+
+### 6.3 Voice Channels
+**Join flow**
+1. User clicks a voice channel in the sidebar.
+2. If already in another voice channel → leave it first (one voice channel per user, across all guilds).
+3. Client → `POST /api/voice/{channelId}/token` → API checks membership, `UserLimit`, bans → returns `{ livekitUrl, token }`. Token grants: `roomJoin`, `room = channelId`, `canPublish`, `canSubscribe`, `canPublishData`, `identity = userId`, metadata `{ displayName, avatarUrl }`.
+4. Client connects LiveKit `Room` with `adaptiveStream: true, dynacast: true`.
+5. Client publishes microphone track (respecting saved self-mute).
+6. Client sends `voice.state.update` over the gateway → API stores `VoiceState` → broadcasts `voice.state.updated` to the guild.
+7. Play **join sound** locally; other participants play join sound when they receive the event.
+
+**Leave** — "Disconnect" button (phone icon) in the voice panel, joining another channel, closing tab, or logout. API also cleans up from LiveKit webhook `participant_left` and a Redis TTL heartbeat (30 s) so ghosts never stick in the sidebar.
+
+**Speaking indicator** — green ring on avatar driven by LiveKit `ActiveSpeakersChanged` + `isSpeaking`; local user's ring driven by our own VAD (§6.5).
+
+**Connection panel** (above user panel) shows: `Voice Connected` (green) / `Connecting…` / `RTC Connecting` / `Reconnecting`, channel + guild name, ping (ms) from `RTCStatsReport` round-trip time, and buttons: camera, screen share, soundboard, disconnect.
+
+**Reconnect** — on network drop LiveKit auto-reconnects; UI shows `Reconnecting`. After 30 s → `Failed` with "Retry" button.
+
+### 6.4 Mute / Deafen
+| Action | Who | Effect | Icon state |
+|---|---|---|---|
+| **Self Mute** | self | Mic track muted (`track.mute()`, stops sending audio). Others see crossed-mic icon. | Mic slashed red |
+| **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores the previous mute state. | Headphones slashed red |
+| **Server Mute** | Moderator+ | API calls LiveKit `MutePublishedTrack` (mic) and sets `ServerMute`; client cannot unmute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
+| **Server Deafen** | Moderator+ | Like self deafen, enforced; also implies server mute | Headphones slashed red with lock |
+| **Local mute (user)** | self, on someone else | Right-click user → "Mute" → that person's audio set to 0 *for me only*; not broadcast | Small mic-slash icon next to them, only on my screen |
+
+**Hotkeys (default, rebindable):** `Ctrl+Shift+M` mute toggle, `Ctrl+Shift+D` deafen toggle. Push-to-talk key: unbound by default.
+
+**Sounds:** mute / unmute / deafen / undeafen / join / leave / stream start / stream stop — our own short `.ogg` files, togglable in settings.
+
+**Invariant:** `SelfDeaf ⇒ effectively muted`. `ServerDeaf ⇒ ServerMute`.
+
+### 6.5 Audio Settings (Voice & Video settings page)
+All stored client-side in `localStorage` key `hearth.audio.v1`.
+
+| Setting | Implementation | Default |
+|---|---|---|
+| **Input Device** | `navigator.mediaDevices.enumerateDevices()` → `room.switchActiveDevice('audioinput', id)` | Default |
+| **Output Device** | `room.switchActiveDevice('audiooutput', id)` / `HTMLMediaElement.setSinkId()`. Not supported in all browsers (Firefox limited, Safari no) → hide dropdown and show note | Default |
+| **Input Volume** | Web Audio `GainNode` in a processed mic pipeline, 0–200% | 100% |
+| **Output Volume** | Master multiplier applied to all remote audio, 0–200% (values > 100% via Web Audio gain, since `<audio>.volume` caps at 1.0) | 100% |
+| **Per-user volume** | Right-click user → slider 0–200% → `RemoteParticipant.setVolume()`; persisted per `userId` | 100% |
+| **Input Mode** | `VoiceActivity` or `PushToTalk` | VoiceActivity |
+| **Input Sensitivity** | Toggle "Automatically determine" (VAD) or manual threshold slider in dBFS (−100 to 0) with live level meter; below threshold → gate (silence) mic | Auto |
+| **Push-to-Talk key + release delay** | Keydown → unmute mic track; keyup + delay (default 20 ms, max 2000 ms) → mute. Note: browser PTT only works while tab is focused | — |
+| **Echo Cancellation** | `getUserMedia` constraint `echoCancellation` | On |
+| **Noise Suppression** | `noiseSuppression` constraint (optional RNNoise via AudioWorklet in Phase 4) | On |
+| **Automatic Gain Control** | `autoGainControl` constraint | On |
+| **Mic Test** | "Let's Check" button: plays mic back through output device + shows level meter, without joining voice | — |
+| **Attenuation** (Phase 4) | Lower others' volume while someone speaks | Off |
+
+**Mic pipeline (when custom processing is on):**
+```
+getUserMedia → MediaStreamSource → GainNode(input volume) → AnalyserNode(level/VAD) → Gate → MediaStreamDestination → LiveKit LocalAudioTrack
+```
+
+### 6.6 Camera (Video)
+- Toggle "Turn On Camera" button in voice panel and in video view.
+- Camera device select + live preview in settings.
+- Capture default 720p@30; publish with **simulcast** layers (180p/360p/720p).
+- Video grid in the channel's **Voice View** (main area): tiles for everyone; participants without camera show avatar tile; speaking = green border.
+- Click a tile → **Focus** (spotlight) layout; others shrink to a strip.
+- Mirror own preview (local only). "Hide non-video participants" toggle.
+- Camera off ⇒ unpublish or `mute()` the camera track (prefer `mute()` for quick toggling).
+
+### 6.7 Screen Share ("Go Live")
+- `getDisplayMedia({ video: true, audio: true })` via LiveKit `setScreenShareEnabled(true, { audio: true })`.
+- Quality presets: 720p30 (default), 1080p30, 1080p60 (Phase 4), with `contentHint: 'detail'` for text or `'motion'` for games.
+- Audio capture: tab audio (Chromium), system audio (Chromium on Windows). Show note when unsupported.
+- One active screen share per user. Multiple users may stream simultaneously.
+- Sidebar shows red **LIVE** badge next to streaming users.
+- Viewers must click **"Watch Stream"** to subscribe (saves bandwidth; subscribe on demand via `RemoteTrackPublication.setSubscribed(true)`).
+- Viewer controls: fullscreen, pop-out (Picture-in-Picture), stream volume (for `ScreenShareAudio`), stop watching.
+- Browser's own "Stop sharing" bar must sync our state (listen to `track.ended`).
+
+### 6.8 Soundboard
+- Opened from soundboard button (in voice panel), shows grid of guild's clips: emoji + name, hover to preview locally.
+- **Upload (Moderator+):** mp3/ogg/wav, ≤ 512 KB, ≤ 5 s; server transcodes to Opus `.ogg` (ffmpeg), normalizes loudness, stores in MinIO. Max 24 sounds per guild.
+- **Play:** client fetches clip (cached), decodes with Web Audio, routes into a dedicated `MediaStreamDestination` published as a LiveKit track with source `Soundboard` (published lazily on first play, unpublished after 30 s idle). Also emits `soundboard.played` so others see who played what (small sound icon over avatar).
+- **Rules:** cannot play while self-deafened, server-muted, or server-deafened. Cooldown 2 s per user. Overlapping plays allowed (max 3 concurrent).
+- **Listener controls:** "Soundboard Volume" slider in Voice settings (0–100%) applies to all `Soundboard` tracks; per-user volume also applies.
+- Self-muting the mic does **not** block soundboard (matches Discord behavior).
+
+### 6.9 Presence
+- Computed presence: `Offline` if no gateway session; otherwise `UserStatus` (Invisible → shown as Offline to others).
+- Auto-idle after 10 min of no input (client reports).
+- Member list groups: **Online — N**, **Offline — N**, sorted by display name.
+
+---
+
+## 7. UI Specification (Discord-like)
+
+### 7.1 Layout (desktop, ≥ 1024 px)
+```
+┌──────┬──────────────────┬──────────────────────────────────────────┬──────────────────┐
+│ 72px │      240px       │                 flex                     │      240px       │
+│Guild │  Guild header    │  Channel header (48px): # name | icons   │  Member list     │
+│ rail │  (48px, name ▾)  ├──────────────────────────────────────────┤  (Online — 3)    │
+│      ├──────────────────┤                                          │   ● avatar name  │
+│ Home │ ▾ TEXT CHANNELS  │   Text: message list + composer          │                  │
+│ ──── │   # general      │   Voice: video grid / focus / streams    │  (Offline — 5)   │
+│ (G1) │ ▾ VOICE CHANNELS │                                          │                  │
+│ (G2) │   🔊 General     │                                          │                  │
+│      │     ◉ James 🎙̸  │                                          │                  │
+│  ＋  │     ◉ Ana LIVE   │                                          │                  │
+│  🧭  ├──────────────────┤                                          │                  │
+│      │ Voice panel      │  (only when connected)                   │                  │
+│      ├──────────────────┤                                          │                  │
+│      │ User panel 52px  │                                          │                  │
+│      │ avatar name 🎙 🎧 ⚙│                                        │                  │
+└──────┴──────────────────┴──────────────────────────────────────────┴──────────────────┘
+```
+
+### 7.2 Components (canonical names — use these in code)
+| Component | Description |
+|---|---|
+| `GuildRail` | Left 72 px bar: Home button, separator, guild icons (48 px circle → rounded square on hover/active, left pill indicator), Add Server `+`, Join/Explore |
+| `GuildSidebar` | Guild header dropdown (Invite People, Server Settings, Create Channel, Leave Server) + `ChannelList` |
+| `ChannelList` | Collapsible categories, `ChannelItem`s; voice channels show `VoiceParticipantList` underneath |
+| `VoiceParticipantList` | Avatars (24 px) with speaking ring, mute/deaf icons, LIVE badge, camera icon |
+| `VoiceConnectionPanel` | Status, ping, channel name, camera / screen / soundboard / disconnect buttons |
+| `UserPanel` | Bottom-left: avatar + status dot, display name + username, mute, deafen, settings buttons |
+| `ChannelHeader` | Channel icon + name + topic; for voice: layout toggle, member list toggle |
+| `VoiceView` | Video grid, focus mode, stream tiles, bottom control bar (camera, share, activities-free, soundboard, mute, disconnect) |
+| `VideoTile` | Video or avatar, name tag bottom-left, mute icon, speaking border |
+| `StreamTile` | Screen share preview with "Watch Stream" overlay |
+| `MessageList` / `MessageComposer` | Text channel area; messages grouped by author within 7 min |
+| `MemberList` | Right column grouped by presence |
+| `UserContextMenu` | Right-click on user: Profile, Mention, per-user volume slider, Mute (local), Server Mute/Deafen (mods), Disconnect (mods), Move to (mods) |
+| `SettingsModal` | Fullscreen overlay, left nav: **User Settings** (My Account, Profile), **App Settings** (Voice & Video, Keybinds, Appearance, Notifications sounds), Log Out; ESC to close |
+| `GuildSettingsModal` | Overview, Channels, Soundboard, Members, Invites, Delete Server |
+| `SoundboardPopover` | Clip grid, search, volume preview |
+| `AuthPages` | `/login`, `/register` — centered card on a background image/gradient |
+
+### 7.3 Visual Tokens (dark theme — our own values, Discord-inspired)
+```css
+--bg-tertiary:   #1e1f22;  /* guild rail, user panel */
+--bg-secondary:  #2b2d31;  /* channel sidebar, member list */
+--bg-primary:    #313338;  /* main content */
+--bg-floating:   #111214;  /* menus, tooltips */
+--bg-modifier-hover:    rgba(78,80,88,0.3);
+--bg-modifier-selected: rgba(78,80,88,0.6);
+--text-normal:   #dbdee1;
+--text-muted:    #949ba4;
+--header-primary:#f2f3f5;
+--interactive-normal: #b5bac1;
+--interactive-hover:  #dbdee1;
+--brand:         #5865f2;  /* swap to our own accent if desired */
+--status-online: #23a55a;
+--status-idle:   #f0b232;
+--status-dnd:    #f23f43;
+--status-offline:#80848e;
+--danger:        #da373c;
+--speaking-ring: #23a55a;
+--radius-sm: 4px;  --radius-md: 8px;
+--font-body: "Noto Sans", "Inter", system-ui, sans-serif;  /* NOT gg sans */
+```
+- Font sizes: body 16 px, channel names 16 px/500, category labels 12 px/700 uppercase, timestamps 12 px.
+- Icons: **Lucide** (or Phosphor) — never Discord's icon set.
+- Animations: 150–200 ms ease; guild icon border-radius 50% → 16 px on hover.
+- Light theme: Phase 4.
+
+### 7.4 Responsive
+- < 1024 px: member list hidden (toggle in header).
+- < 768 px: guild rail + channel sidebar become a slide-out drawer; voice controls move to a bottom bar.
+
+### 7.5 Accessibility
+All icon buttons have `aria-label` + tooltip. Focus rings visible. Keyboard: `Ctrl+K` quick switcher (Phase 3), ESC closes modals. Speaking indicator not color-only (also subtle scale pulse).
+
+---
+
+## 8. Real-time Gateway Contract (SignalR)
+
+**Hub:** `/hubs/gateway` · **Naming:** `domain.entity.action`, lowercase, past tense for server→client events.
+
+### 8.1 Client → Server (hub methods)
+| Method | Payload | Notes |
+|---|---|---|
+| `voice.state.update` | `{ channelId \| null, selfMute, selfDeaf, selfVideo, selfStream }` | `channelId: null` = leave |
+| `presence.update` | `{ status, customStatusText? }` | |
+| `presence.activity` | `{ idle: bool }` | Auto-idle |
+| `typing.start` | `{ channelId }` | Text only, throttled 8 s |
+| `soundboard.play` | `{ soundId }` | Validated server-side (rules §6.8) |
+| `heartbeat` | `{}` | Every 15 s |
+
+### 8.2 Server → Client (events)
+| Event | Payload | Audience |
+|---|---|---|
+| `ready` | `{ user, guilds[], channels[], voiceStates[], presences[] }` | Connecting client |
+| `guild.created` / `guild.updated` / `guild.deleted` | Guild | Members |
+| `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member | Guild |
+| `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
+| `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
+| `voice.disconnected` | `{ reason: 'kicked' \| 'channel_deleted' \| 'moved' \| 'other_session' }` | Target user |
+| `voice.moved` | `{ toChannelId, token, livekitUrl }` | Target user |
+| `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
+| `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
+| `typing.started` | `{ channelId, userId }` | Channel |
+| `soundboard.played` | `{ userId, soundId, channelId }` | Voice channel |
+| `soundboard.sound.created` / `.deleted` | Sound | Guild |
+| `channel.permissions.updated` | `{ channelId, overrides[], moderators[] }` | Guild |
+| `channel.moderation.applied` | `{ channelId, action: 'mute_all' \| 'unmute_all' \| 'move_all' \| 'clear' \| 'lock' \| 'unlock', actorId }` | Channel participants |
+| `voice.track.stopped` | `{ source: 'camera' \| 'screen_share', byUserId }` | Target user |
+| `audit.entry.created` | AuditLogEntry | Moderator+ in guild |
+
+**SignalR groups:** `guild:{guildId}`, `channel:{channelId}`, `user:{userId}`.
+
+---
+
+## 9. REST API (v1)
+
+Base: `/api` · JSON · camelCase · errors as RFC 7807 Problem Details.
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/auth/register` | Create account |
+| POST | `/auth/login` | Get access token + set refresh cookie |
+| POST | `/auth/refresh` | Rotate tokens |
+| POST | `/auth/logout` | Revoke |
+| GET | `/auth/username-available?u=` | Availability |
+| GET / PATCH | `/users/@me` | Profile |
+| PUT | `/users/@me/avatar` | Upload avatar (multipart, ≤ 4 MB, resized to 256 px webp) |
+| GET / POST | `/guilds` | List mine / create |
+| GET / PATCH / DELETE | `/guilds/{id}` | |
+| PUT | `/guilds/{id}/icon` | |
+| GET | `/guilds/{id}/members` | |
+| PATCH | `/guilds/{id}/members/{userId}` | Nickname, role, serverMute, serverDeaf |
+| DELETE | `/guilds/{id}/members/@me` | Leave |
+| DELETE | `/guilds/{id}/members/{userId}` | Kick |
+| POST | `/guilds/{id}/members/{userId}/voice/disconnect` | Mod disconnect |
+| POST | `/guilds/{id}/members/{userId}/voice/move` | `{ channelId }` |
+| GET / POST | `/guilds/{id}/channels` | |
+| PATCH / DELETE | `/channels/{id}` | |
+| PATCH | `/guilds/{id}/channels/positions` | Bulk reorder `[{id, position, parentId}]` |
+| POST | `/guilds/{id}/invites` | Create |
+| GET | `/invites/{code}` | Preview (guild name, icon, member count) |
+| POST | `/invites/{code}/accept` | Join |
+| GET / POST | `/channels/{id}/messages?before=&limit=50` | Text history / send |
+| PATCH / DELETE | `/channels/{id}/messages/{msgId}` | |
+| POST | `/voice/{channelId}/token` | LiveKit join token |
+| GET / POST | `/guilds/{id}/soundboard` | List / upload |
+| DELETE | `/guilds/{id}/soundboard/{soundId}` | |
+| POST | `/webhooks/livekit` | LiveKit webhook receiver (signature verified) |
+| POST | `/channels/{id}/lock` · `/channels/{id}/unlock` | Moderator+ |
+| POST | `/channels/{id}/voice/mute-all` · `/unmute-all` | Moderator+ |
+| POST | `/channels/{id}/voice/move-all` | `{ toChannelId }` |
+| POST | `/channels/{id}/voice/clear` | Disconnect all below actor |
+| POST | `/channels/{id}/voice/members/{userId}/stop-track` | `{ source }` |
+| GET / PUT | `/channels/{id}/permissions` | Overrides list / replace (Admin+) |
+| PUT / DELETE | `/channels/{id}/permissions/{targetType}/{targetId}` | One override |
+| POST | `/channels/{id}/permissions/sync` | Re-sync with category |
+| GET / POST | `/channels/{id}/moderators` | Channel moderators (Admin+) |
+| DELETE | `/channels/{id}/moderators/{userId}` | |
+| GET | `/guilds/{id}/audit-log?actor=&action=&channelId=&before=` | Moderator+ |
+
+All moderation endpoints accept an optional `X-Audit-Reason` header (≤ 512 chars).
+
+---
+
+## 10. Roles, Permissions & Channel Controls
+
+### 10.1 Role hierarchy (v1 fixed roles)
+```
+Owner (3)  >  Admin (2)  >  Moderator (1)  >  Member (0)
+```
+| Role | Purpose | How assigned |
+|---|---|---|
+| **Owner** | Guild creator; full control; exactly one per guild | Automatic on create; transfer only |
+| **Admin** | Runs the guild: structure, channels, roles, members | Owner promotes |
+| **Moderator** | Keeps voice/text channels orderly: mute, move, disconnect, clean up | Owner or Admin promotes |
+| **Member** | Normal participant | Default on join |
+
+**Hierarchy rules (enforced server-side, every action):**
+1. You can only act on a member whose role is **strictly lower** than yours. Owner can act on everyone.
+2. You can only grant a role **lower** than your own (Admin → Moderator/Member; Owner → any).
+3. Nobody can act on the Owner, and the Owner cannot be server-muted/deafened/disconnected by others.
+4. Channel-scoped moderators (§10.4) are bound by the same rules, but only inside their channels.
+
+### 10.2 Guild-level permission matrix
+| Action | Member | Moderator | Admin | Owner |
+|---|:-:|:-:|:-:|:-:|
+| View channels, join voice, speak, video, stream | ✅ | ✅ | ✅ | ✅ |
+| Send messages, play soundboard | ✅ | ✅ | ✅ | ✅ |
+| Create invite | ✅ | ✅ | ✅ | ✅ |
+| Join a **locked** or **full** voice channel | | ✅ | ✅ | ✅ |
+| Server mute/deafen, disconnect, move members | | ✅ | ✅ | ✅ |
+| Delete others' messages, set slow mode | | ✅ | ✅ | ✅ |
+| Lock/unlock channels, mute-all / move-all / clear channel | | ✅ | ✅ | ✅ |
+| Toggle soundboard / video / streaming per channel | | ✅ | ✅ | ✅ |
+| Upload/delete soundboard sounds | | ✅ | ✅ | ✅ |
+| Timeout members (Phase 4) | | ✅ | ✅ | ✅ |
+| Kick members | | | ✅ | ✅ |
+| Create / rename / reorder / delete channels & categories | | | ✅ | ✅ |
+| Edit channel permission overrides (§10.5) | | | ✅ | ✅ |
+| Assign channel moderators (§10.4) | | | ✅ | ✅ |
+| Promote/demote Moderator | | | ✅ | ✅ |
+| Promote/demote Admin | | | | ✅ |
+| Edit guild name/icon, manage invites | | | ✅ | ✅ |
+| View audit log | | ✅ (own actions + voice) | ✅ | ✅ |
+| Delete guild, transfer ownership | | | | ✅ |
+
+### 10.3 Channel controls (the toolkit)
+Controls available to Moderator+ (or a channel moderator in their channel), surfaced in `ChannelContextMenu`, `ChannelSettingsModal`, `VoiceView` control bar ("Moderation" dropdown), and `UserContextMenu`.
+
+**Voice channel controls**
+| Control | Effect | Stored where |
+|---|---|---|
+| **Lock channel** | Members can't join; people already inside stay. Lock icon on channel. | `Channel.IsLocked` |
+| **User limit** | Max participants (0 = unlimited). Mods bypass. | `Channel.UserLimit` |
+| **Bitrate** | Audio quality for the channel | `Channel.Bitrate` (Admin only) |
+| **Allow video** | If off, camera tracks are refused (token `canPublishSources` excludes `camera`) | `Channel.VideoEnabled` |
+| **Allow screen share** | If off, `screen_share` / `screen_share_audio` refused | `Channel.StreamingEnabled` |
+| **Allow soundboard** | If off, `soundboard.play` rejected + track source refused | `Channel.SoundboardEnabled` |
+| **Push-to-talk required** | Members must use PTT in this channel (client enforces, VAD disabled) | `Channel.RequirePushToTalk` |
+| **Server mute / unmute user** | §6.4; LiveKit `MutePublishedTrack` | `GuildMember.IsServerMuted` |
+| **Server deafen / undeafen user** | §6.4 | `GuildMember.IsServerDeafened` |
+| **Stop user's camera / stream** | Server unpublishes that track via LiveKit API | — (one-shot) |
+| **Disconnect user** | LiveKit `RemoveParticipant` + `voice.disconnected { reason: 'kicked' }` | — |
+| **Move user** | Disconnect from current room, issue token for target channel (`voice.moved`) | — |
+| **Mute all** | Server-mute every participant below the actor's rank (e.g. during announcements) | Per member flags |
+| **Unmute all** | Lift server mutes applied by "Mute all" in this channel | Per member flags |
+| **Move all** | Move everyone below actor's rank to another voice channel | — |
+| **Clear channel** | Disconnect everyone below actor's rank | — |
+
+**Text channel controls**
+| Control | Effect | Stored where |
+|---|---|---|
+| **Slow mode** | Members wait N seconds between messages (0, 5, 10, 30, 60, 300, 900 s). Mods bypass. | `Channel.SlowModeSeconds` |
+| **Read-only (announcement mode)** | Only Moderator+ can post | `Channel.IsReadOnly` |
+| **Delete message** | Soft delete any message | `Message.IsDeleted` |
+| **Purge** (Phase 4) | Delete last N (≤ 100) messages | — |
+
+**Visibility**
+| Control | Effect |
+|---|---|
+| **Private channel** | Hidden from everyone except roles/users allowed via overrides (§10.5). Admin+ always see it. |
+
+### 10.4 Channel Moderators (channel-scoped)
+An Admin can assign a **Member** as moderator of specific channels only (e.g. a "Gaming" voice channel host).
+- Gets the §10.3 controls **only in those channels** — no guild-wide powers, no kick, no channel delete.
+- Cannot moderate guild Moderators/Admins/Owner.
+- Shown with a small shield badge next to their name while in that channel.
+- Stored in `ChannelModerator { ChannelId, UserId, AssignedById, AssignedAt }`.
+
+### 10.5 Channel permission overrides
+Lets Admins fine-tune one channel (or a whole category; channels inherit the category's overrides unless they have their own = "synced").
+
+`ChannelPermissionOverride { ChannelId, TargetType: Role|User, TargetRole?, TargetUserId?, Allow: ChannelPermission, Deny: ChannelPermission }`
+
+```csharp
+[Flags] enum ChannelPermission : long {
+  None            = 0,
+  ViewChannel     = 1 << 0,
+  Connect         = 1 << 1,   // join voice
+  Speak           = 1 << 2,
+  Video           = 1 << 3,
+  Stream          = 1 << 4,
+  UseSoundboard   = 1 << 5,
+  UseVoiceActivity= 1 << 6,   // if denied → PTT required
+  SendMessages    = 1 << 7,
+  MuteMembers     = 1 << 8,
+  DeafenMembers   = 1 << 9,
+  MoveMembers     = 1 << 10,  // move + disconnect
+  ManageMessages  = 1 << 11,
+  ManageChannel   = 1 << 12   // edit name/limit/lock/toggles (not delete)
+}
+```
+
+**Resolution order (most specific wins):**
+1. Owner / Admin → everything allowed (overrides cannot restrict them).
+2. Start with the role's base permissions (§10.2).
+3. Apply category override for the role, then channel override for the role (`Deny` first, then `Allow`).
+4. Apply user-specific override (`Deny`, then `Allow`).
+5. Add channel-moderator grants (§10.4) if applicable.
+6. Channel toggles (§10.3: `VideoEnabled`, `IsLocked`, etc.) apply on top to **Members only**.
+
+The computed set is used both by the API (every action) and when minting the LiveKit token (`canPublish`, `canPublishSources`, `canSubscribe`).
+
+### 10.6 Enforcement principles
+- **Server is the source of truth.** UI hides buttons the user can't use, but the API rejects them anyway (403 + Problem Details `type: permission_denied`).
+- Permission changes take effect live: on override/role change the API re-evaluates everyone connected in affected voice channels; if someone lost `Connect` they're disconnected, if they lost `Video`/`Stream` the track is unpublished server-side, and the gateway sends `channel.permissions.updated` so UIs refresh.
+- Every moderation action writes an **AuditLogEntry** (§10.7).
+
+### 10.7 Audit log
+`AuditLogEntry { GuildId, ActorId, Action, TargetUserId?, ChannelId?, Reason?, Changes (jsonb), CreatedAt }`
+
+`Action` values: `member.server_mute`, `member.server_unmute`, `member.server_deafen`, `member.server_undeafen`, `member.voice_disconnect`, `member.voice_move`, `member.kick`, `member.role_update`, `channel.create`, `channel.update`, `channel.delete`, `channel.lock`, `channel.unlock`, `channel.override_update`, `channel.moderator_add`, `channel.moderator_remove`, `channel.mute_all`, `channel.move_all`, `channel.clear`, `message.delete`, `soundboard.sound_create`, `soundboard.sound_delete`.
+
+Viewable in **Server Settings → Audit Log** with filters by actor, action, channel. Retention 90 days.
+
+### 10.8 Moderation UI
+- **UserContextMenu** (right-click a user in voice): Server Mute · Server Deafen · Stop Camera · Stop Stream · Move To ▸ (channel list) · Disconnect · Kick (Admin+) · Roles ▸ (Admin+). Items the actor can't use are hidden, not disabled.
+- **ChannelContextMenu** (right-click channel): Lock/Unlock · Mute All · Unmute All · Move All To ▸ · Clear Channel · Edit Channel · Delete Channel (Admin+).
+- **ChannelSettingsModal** tabs: *Overview* (name, user limit, bitrate, slow mode, toggles), *Permissions* (role/user overrides grid with ✓ / / ✗ tri-state per permission, "Sync with category" button), *Moderators* (channel moderators list).
+- **Guild Settings → Members**: role dropdown per member, server mute/deafen state, kick.
+- Destructive or bulk actions (Clear Channel, Move All, Kick, Delete Channel) require a confirm dialog with optional **Reason** (saved to audit log).
+- Role badges: Admin and Moderator show a colored role tag in the member list and on hover cards; members list groups **Admins**, **Moderators**, **Online**, **Offline**.
+
+---
+
+## 11. State Machines
+
+### 11.1 Voice connection (client)
+```
+Disconnected ──join()──▶ Connecting ──token ok + room connected──▶ Connected
+     ▲                       │ error                                   │ network loss
+     │                       ▼                                         ▼
+     └──────leave()───── Failed ◀──── 30 s timeout ──────────── Reconnecting
+                             │ retry()                                  │ recovered
+                             └──────────▶ Connecting                    └──▶ Connected
+```
+
+### 11.2 Local mic state (client)
+```
+effectiveMicOn = !selfMute && !selfDeaf && !serverMute && !serverDeaf
+                 && (inputMode == VoiceActivity ? vadOpen : pttHeld)
+```
+The mic track is `unmuted` only when `effectiveMicOn` is true (VAD/PTT gating may use the gate node instead of track mute to avoid renegotiation churn).
+
+---
+
+## 12. Infrastructure & Deployment
+
+### 12.1 Docker Compose services
+| Service | Image | Ports (public) |
+|---|---|---|
+| `caddy` | caddy:2 | 80, 443 |
+| `web` | hearth-web (Nginx serving Vite build) | internal |
+| `api` | hearth-api | internal |
+| `livekit` | livekit/livekit-server | 7880 (via Caddy, WSS), **7881/tcp**, **50000–60000/udp** (or narrower range), TURN 3478/udp + 5349/tcp (TLS) |
+| `postgres` | postgres:16 | internal |
+| `redis` | redis:7 | internal |
+| `minio` | minio/minio | internal (presigned URLs via Caddy) |
+
+### 12.2 Domains (example)
+`app.example.com` (web + `/api` + `/hubs`), `rtc.example.com` (LiveKit signaling), `turn.example.com` (TURN/TLS).
+
+### 12.3 Linode sizing
+Start: 4 GB RAM / 2 vCPU shared. Video-heavy use → dedicated CPU 4 GB. Bandwidth is the real cost driver: one 720p simulcast publisher ≈ 1.5–2.5 Mbps up to the SFU; each subscriber pulls a layer. Open the UDP range in the Linode Cloud Firewall.
+
+### 12.4 Environment variables
+```
+ASPNETCORE_ENVIRONMENT, ConnectionStrings__Postgres, Redis__ConnectionString,
+Jwt__SigningKey, Jwt__Issuer, Jwt__Audience,
+LiveKit__Url, LiveKit__ApiKey, LiveKit__ApiSecret, LiveKit__WebhookKey,
+Storage__Endpoint, Storage__AccessKey, Storage__SecretKey, Storage__Bucket,
+App__RegistrationMode, App__PublicBaseUrl
+```
+
+### 12.5 Local dev
+`docker compose -f compose.dev.yml up` (postgres, redis, minio, livekit `--dev`); run API with `dotnet watch`, web with `vite`. WebRTC on LAN devices needs HTTPS — use `mkcert` or test via `localhost` only.
+
+### 12.6 Repo structure
+```
+bruisecord/
+├─ docs/                    ← this bible lives here as PROJECT_BIBLE.md
+├─ src/
+│  ├─ Brucecord.Api/           ← controllers, hubs, webhooks, Program.cs
+│  ├─ Brucecord.Application/← use cases, DTOs, validators
+│  ├─ Brucecord.Domain/     ← entities, enums, domain rules
+│  ├─ Brucecord.Infrastructure/ ← EF Core, Redis, MinIO, LiveKit client
+│  └─ bruisecord-web/       ← Vue 3 app
+│     └─ src/{components,views,stores,services/{api,gateway,media},composables,assets}
+├─ tests/
+├─ deploy/ (compose.yml, Caddyfile, livekit.yaml)
+└─ .github/workflows/
+```
+
+---
+
+## 13. Roadmap / Milestones
+
+| Phase | Goal | Done when… |
+|---|---|---|
+| **0 — Foundations** | Repo, compose.dev, CI, DB migrations, Vue shell with empty 4-column layout | `docker compose up` shows the layout skeleton |
+| **1 — Auth & Guilds** | Register/login/refresh, guild CRUD, invites, channels + categories, gateway `ready`, presence | Two users in different browsers see each other in the same guild |
+| **2 — Voice core** | LiveKit token, join/leave, speaking ring, self mute/deafen, voice states in sidebar, device selection, input/output volume, per-user volume, join/leave sounds | 5 people talk smoothly for 30 min; sidebar always accurate |
+| **3 — Video, Screen & Moderation** | Camera, grid/focus, screen share + audio, Watch Stream, LIVE badge; Admin/Moderator tools from §10 (server mute/deafen, disconnect, move, lock, mute/move/clear all, channel toggles, overrides, channel moderators, audit log) | Two cameras + one stream work on a 4G hotspot; a Moderator can run a 10-person channel without Admin help |
+| **4 — Soundboard & polish** | Soundboard upload/play/volume, PTT, VAD sensitivity, mic test, keybinds, text channels, settings modals complete | Feature list in §2.1 fully checked |
+| **5 — Production** | Linode deploy, TURN/TLS, backups (pg_dump + MinIO), monitoring (LiveKit Prometheus + Grafana), password reset via SMTP | Friends use it daily for a week without you touching the server |
+
+---
+
+## 14. Glossary
+
+> **Canonical term** = what we write in code and docs. **UI label** = what users see.
+
+| Canonical term | UI label | Definition |
+|---|---|---|
+| **AGC (Automatic Gain Control)** | Automatic Gain Control | Browser processing that auto-levels mic loudness. |
+| **Active Speaker** | — | Participant LiveKit currently detects as talking; drives the speaking ring. |
+| **Adaptive Stream** | — | LiveKit feature that subscribes to the video layer matching the tile's on-screen size. |
+| **Attenuation** | Attenuation | Lowering other apps'/participants' volume while someone speaks (Phase 4). |
+| **Admin** | Admin | `GuildRole.Admin`; manages guild structure, channels, overrides, and Moderators. |
+| **Audit Log** | Audit Log | Record of every moderation/admin action with actor, target and reason. |
+| **Avatar** | Avatar | User's profile image. |
+| **Channel Moderator** | Channel Moderator | A Member granted moderation powers in specific channels only. |
+| **Channel Permission Override** | Permissions | Per-channel allow/deny rules for a role or user. |
+| **Clear Channel** | Clear Channel | Disconnect everyone below the actor's rank from a voice channel. |
+| **Hierarchy** | — | Owner > Admin > Moderator > Member; you only act on lower ranks. |
+| **Lock (Channel)** | Lock Channel | Members cannot join; current participants stay. |
+| **Moderator** | Moderator | `GuildRole.Moderator`; guild-wide voice/text moderation powers. |
+| **Move All** | Move All | Move everyone below actor's rank to another voice channel. |
+| **Mute All** | Mute All | Server-mute everyone below actor's rank in a channel. |
+| **Owner** | Owner | `GuildRole.Owner`; the single guild owner. |
+| **Private Channel** | Private Channel | Visible only to roles/users allowed by overrides. |
+| **Slow Mode** | Slow Mode | Minimum seconds between a Member's messages in a text channel. |
+| **Synced (Permissions)** | Synced | Channel inherits its category's overrides. |
+| **Bitrate** | Bitrate | Audio bits/second for a voice channel; higher = better quality, more bandwidth. |
+| **Category** | Category | `ChannelType.Category`; a collapsible folder grouping channels. |
+| **Channel** | Channel | A text or voice space inside a guild. |
+| **Codec** | — | Audio/video compression format. Audio: **Opus**. Video: **VP8** default (H.264/VP9/AV1 optional). |
+| **Deafen (Self)** | Deafen | Silence all incoming audio for yourself; implies muting your mic. |
+| **Display Name** | Display Name | Friendly name shown in UI; not unique. |
+| **Dynacast** | — | LiveKit feature that pauses encoding of video layers nobody is watching (saves CPU/upload). |
+| **Echo Cancellation (AEC)** | Echo Cancellation | Removes your speakers' audio from your mic signal. |
+| **Gateway** | — | The SignalR WebSocket connection carrying real-time app events (not media). |
+| **Go Live** | Share Your Screen | Starting a screen share. |
+| **Guild** | Server | Top-level community containing members and channels. *(When James says "room" in the sense of a community, this is it.)* |
+| **Guild Rail** | — | Leftmost vertical bar of guild icons. |
+| **Heartbeat** | — | Periodic gateway ping proving the client is alive; missing heartbeats clean up presence/voice. |
+| **ICE** | — | WebRTC procedure for finding a network path between client and SFU (host, STUN, TURN candidates). |
+| **Input Device** | Input Device | Microphone. |
+| **Input Sensitivity** | Input Sensitivity | Threshold (dB) above which the mic transmits in Voice Activity mode. |
+| **Input Volume** | Input Volume | Gain applied to your mic before sending. |
+| **Invite** | Invite | Shareable code/link to join a guild. |
+| **Jitter Buffer** | — | Receiver-side buffer smoothing uneven packet arrival; affects latency. |
+| **LiveKit** | — | Open-source WebRTC SFU we self-host for all media. |
+| **LiveKit Room** | — | LiveKit's media session. **Always 1:1 with a voice `Channel`, named by `channelId`.** Never call a guild a "room" in code — this term is reserved for LiveKit. |
+| **Local Mute** | Mute (on another user) | Muting someone only on your own client. |
+| **Local Track / Remote Track** | — | A media track you publish / one you receive. |
+| **Member** | Member | `GuildMember`: a user's membership in a specific guild. |
+| **Member List** | Member List | Right column listing guild members by presence. |
+| **Mute (Self)** | Mute | Stop sending your mic audio. |
+| **Nickname** | Server Nickname | Guild-specific display name override. |
+| **Noise Gate** | — | Silences mic when level is below Input Sensitivity. |
+| **Noise Suppression** | Noise Suppression | Removes background noise (fans, keyboard) from mic. |
+| **Opus** | — | Low-latency audio codec used for voice, streams, and soundboard files. |
+| **Output Device** | Output Device | Speakers/headphones. |
+| **Output Volume** | Output Volume | Master volume for everything you hear. |
+| **Participant** | — | A connected user inside a LiveKit Room (Local or Remote). |
+| **Per-User Volume** | User Volume | Volume you set for one specific person (0–200%), local only. |
+| **Presence** | Status | Computed Online/Idle/DND/Offline visible to others. |
+| **Publish / Subscribe** | — | Sending a track to the SFU / receiving a track from it. |
+| **Push-to-Talk (PTT)** | Push to Talk | Mic transmits only while a key is held. |
+| **PTT Release Delay** | Push to Talk Release Delay | Time mic stays open after releasing the PTT key. |
+| **Refresh Token** | — | Long-lived httpOnly cookie used to get new access tokens. |
+| **Access Token** | — | Short-lived JWT proving identity to API and gateway. |
+| **Server Mute / Server Deafen** | Server Mute / Server Deafen | Moderator-enforced mute/deafen the user cannot undo. |
+| **Session** | — | One logged-in client connection (one tab = one gateway session). |
+| **SFU (Selective Forwarding Unit)** | — | Media server that receives each stream once and forwards it to subscribers. |
+| **Signaling** | — | Exchange of connection metadata (SDP offers/answers, ICE candidates) to set up WebRTC. LiveKit does its own; our gateway does not carry SDP. |
+| **Simulcast** | — | Publishing the same video at several resolutions so each viewer gets an appropriate one. |
+| **Soundboard** | Soundboard | Guild library of short clips users can play into voice. |
+| **Soundboard Sound** | Sound | One clip (≤ 5 s) with name and emoji. |
+| **Soundboard Volume** | Soundboard Volume | Listener-side volume for all soundboard playback. |
+| **Speaking Indicator** | — | Green ring around an avatar while that user talks. |
+| **Spotlight / Focus** | Focus | Enlarging one video tile. |
+| **Stream** | Stream | A screen share as seen by viewers. |
+| **STUN** | — | Server helping clients discover their public IP for ICE. |
+| **Track** | — | A single audio or video media stream (mic, camera, screen, screen audio, soundboard). |
+| **Track Source** | — | `TrackSource` enum identifying what a track is. |
+| **TURN** | — | Relay server for clients behind strict NAT/firewalls; LiveKit's embedded TURN on 3478/udp and 5349/tls. |
+| **User** | User | An account. |
+| **User Panel** | — | Bottom-left bar with your avatar, mute, deafen, settings. |
+| **Username** | Username | Unique handle (`@james.garcia`). |
+| **VAD (Voice Activity Detection)** | Voice Activity | Automatically transmitting when speech is detected. |
+| **Video Grid** | — | Tiled layout of participants in Voice View. |
+| **Voice Channel** | Voice Channel | `ChannelType.Voice`; joining it connects you to its LiveKit Room. |
+| **Voice Connection Panel** | — | Panel above User Panel shown while connected to voice. |
+| **Voice State** | — | Ephemeral record of a user's voice channel and mute/deaf/video/stream flags. |
+| **Voice View** | — | Main-area view for a voice channel (grid/focus/streams). |
+| **Watch Stream** | Watch Stream | Opting in to subscribe to someone's screen share. |
+| **Webhook (LiveKit)** | — | HTTP callback from LiveKit to our API (participant joined/left, room finished). |
+| **WebRTC** | — | Browser standard for real-time audio/video over UDP. |
+
+---
+
+## 15. Open Questions / Decisions Pending
+
+| # | Question | Default until decided |
+|---|---|---|
+| Q1 | Final product name & accent color | `Hearth`, `#5865f2` |
+| Q2 | Allow open registration or invite-only? | `invite_only` |
+| Q3 | Desktop wrapper (Tauri/Electron) for global push-to-talk hotkeys? | No — browser only in v1 |
+| Q4 | Custom roles/permissions system (Discord-style) | Fixed 4 roles in v1 |
+| Q5 | RNNoise / Krisp-like noise suppression | Browser built-in only |
+| Q6 | Video codec: VP8 vs H.264 (hardware encode) vs AV1 | VP8 + simulcast |
+| Q7 | Do we keep text channels in v1 at all? | Yes, minimal (§2.3) |
+| Q8 | SMTP provider for password reset / email verification | Phase 5 |
+| Q9 | Recording of voice sessions | Out of scope |
+
+---
+
+## 16. Definition of Done (per feature)
+- [ ] Matches the spec section and uses glossary names.
+- [ ] Gateway events/API routes match §8/§9 (or the bible was updated first).
+- [ ] Works in latest Chrome, Edge, and Firefox (note Safari gaps).
+- [ ] Handles reconnect / tab close without ghost voice states.
+- [ ] Permission checks server-side (never trust client).
+- [ ] Unit tests for domain rules; at least one integration test for API endpoints.
+- [ ] No secrets in code; config via env.
+- [ ] UI has hover/active/disabled states and tooltips on icon buttons.
+
+---
+
+## 17. Change Log
+| Date | Version | Change |
+|---|---|---|
+| 2026-12-05 | 1.0 | Initial bible: scope, ADRs, domain model, feature specs, UI spec, contracts, glossary |
+| 2026-12-05 | 1.1 | Added §10 Admin/Moderator roles and channel controls: hierarchy rules, channel toolkit, channel moderators, permission overrides, audit log, moderation UI, related API/events/glossary |
+
+### 2026-12-06 — v1.5 (dev accounts, password standard, guild management UI)
+- **Naming**: user-facing product name is **Brucecord** everywhere; `Brucecord`-style spelling stays only in file/folder/project names.
+- **Password standard** (§6.1): ≥10 chars, ≥1 capital, ≥1 digit, ≥1 symbol (sample `Password1!`). Enforced in `AuthService` + RegisterView live checklist. `deploy/seed_dev_users.py` seeds admin/mod/james @bruisecord.com (idempotent, `--reset` re-hashes).
+- Router: `/` now `requiresAuth` — anonymous visitors land on `/login` (previously the lobby had no sign-in entry point).
+- **GuildView management UI** (backend endpoints already existed from 1b; this closes the gap):
+  - Create channel (+ in sidebar header; Admin+) — text/voice/category with optional parent.
+  - Delete channel/category (hover ×; Admin+, confirm).
+  - 🔗 Invite people → creates invite, shows + copies `origin/invite/{code}` (any member, §6.4).
+  - 🗑 Delete server (Owner only; type-server-name confirmation modal → `DELETE /api/guilds/{id}` → back to lobby).
+- **Discoverability**: HomeView gained "Join a server" (paste invite code or full link → `/invite/{code}`). Ready-made invites for the two "Bruisemaker's Crib" guilds generated via API.
+- Default channels on guild creation were already seeded server-side (§6.2: Text Channels → #general, Voice Channels → General) — confirmed present in both Crib guilds.
+
+### 2026-12-06 — v1.4 (Phase 1b: guilds/invites/presence + Phase 1c: web UI)
+**Backend (1b) — all curl + SignalR-client verified:**
+- REST: guild CRUD w/ hierarchy permissions, §6.2 default-channel seeding, invites (create/preview/accept, 8-char codes), member list/update, leave/kick — 12/12 smoke PASS incl. 403/404 edge cases.
+- SignalR `GatewayHub`: `ready` (guilds+channels+presences), all §8.2 guild/channel/member/presence events, `PresenceUpdate`/`PresenceActivity`/`Heartbeat` invokers, per-guild groups, disconnect → `Offline` — 12/12 PASS (`unsloth-tmp/smoke-signalr.cjs`).
+- **Incident worth remembering**: a 404 "missing routes" bug was a stale binary — the API held a lock on its own DLLs, so `dotnet build` silently kept the old `Brucecord.Api.dll`. Lesson: kill the API process *before* rebuilding; verify with an unauth POST (404 = old binary, 401 = routes live).
+- Known limitation (§8.2 member events): member payloads carry no `guildId`. Server broadcasts to guild groups; clients can only upsert known members, else refresh the active guild.
+
+**Frontend (1c) — vue-tsc clean, vitest green:**
+- `lib/api.ts` typed client (in-memory access token, httpOnly refresh cookie, single-flight 401→refresh→retry, RFC 7807 errors). `lib/gateway.ts` SignalR wrapper (`/hubs/gateway`, accessTokenFactory, auto-reconnect, typed §8.2 events).
+- Pinia stores: `auth` (bootstrap/login/register/logout), `guilds` (hydrated from `ready`, live event updates, channel tree, lazy per-guild members, presence overlay).
+- Views: Login/Register (validation mirrors server, 13+ gate), Home lobby (guild list + create), `GuildView` (rail/sidebar/members/user panel, live), `InviteView` (anonymous preview + join). Router guards: session bootstrap on first navigation, `requiresAuth`/`guestOnly`.
+- `AppShell` became slot-driven (stays testable without Pinia). Vite proxy gained `/hubs` (`ws: true`) alongside `/api` and `/livekit`.
+- **Next**: two-browser presence check (done-when for Phase 1), then Phase 2 (messages).
+
+### 2026-12-06 — v1.3 (Phase 1a: auth)
+- Auth backend live and curl-verified: register (validation, age gate, common-password deny list, invite-only mode), login, refresh rotation with family reuse detection (theft → whole family revoked), logout, username-available. RFC 7807 errors. Rate limits: login 5/min/IP, register 3/hour/IP (verified 429). Refresh cookie httpOnly/Secure/SameSite=Strict; JWT HS256 15 min. New `RefreshTokens` table (migration `AddRefreshTokens`); `RegistrationMode: Open` in dev appsettings only.
+
+### 2026-12-06 — v1.1
+- Codename renamed: `Hearth` → `Brucecord` (§0.3, §12.6 updated). Repo folder: `bruisecord2` (will replace `bruisecord` after Phase 0–4 land).
+- Phase 0 scaffold created: solution `Brucecord.sln` (Domain/Application/Infrastructure/Api + Domain.Tests), `bruisecord-web` Vue 3 shell, `deploy/` compose stacks.
+
+### 2026-12-06 — v1.2 (first full local run)
+- Dev stack boots end-to-end: Postgres 17 / Redis 7 / MinIO / LiveKit via `deploy/compose.dev.yml`; API healthy on :5080, Vite on :5173.
+- **Postgres host port 5432 → 5433** (5432 is taken by another local project); container port unchanged. `appsettings.Development.json` + design-time factory updated.
+- **MinIO image replaced**: official `minio/minio` was deleted from Docker Hub (Sept 2026); dev stack now uses `bitnamilegacy/minio` (same server, `user: root` for volume perms). Revisit storage choice before Phase 4 (soundboard) / production.
+- Build fixes: `Uuid7.cs` missing crypto using + **version-nibble bug** (`0x70 & 0xF0` = 0; also .NET `Guid(byte[])` little-endian placement — version byte lives at index 7); `BruisecordDbContext` typo; added `Microsoft.Extensions.Options.ConfigurationExtensions` + `Microsoft.EntityFrameworkCore.Design` packages.
+- **EF migration `InitialCreate` created and applied** — all 7 tables (Users, Guilds, GuildMembers, Channels, Invites, Messages, SoundboardSounds) exist in dev DB.
+- **Design-token architecture adopted from `design-references/party-voice-plaza`**: Tailwind v4 `@theme inline` mapping (`bg-rail`, `bg-sidebar`, `bg-main`, `text-muted`, `bg-brand`, status/role/server-accent tokens) in `main.css`; AppShell/HomeView switched from inline styles to utilities; added `.discord-scroll` / `.discord-rail-scroll` scrollbar utilities. Values remain ours (§7.3); reference supplies structure only.

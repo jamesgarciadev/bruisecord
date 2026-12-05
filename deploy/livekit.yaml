@@ -1,0 +1,24 @@
+# LiveKit server config (production template).
+# NOTE: livekit does NOT expand env vars in this file — replace the placeholders
+# with values from deploy/.env before `docker compose up` (or use an envsubst step).
+port: 7880
+
+rtc:
+  tcp_port: 7881
+  udp_port: 50000-60000        # open this range in the Linode Cloud Firewall
+  use_external_ip: true
+  node_ip: ${LIVEKIT_NODE_IP}  # public IP / domain this server advertises in SDP
+  # node_ip: 100.x.y.z         # or pin the Tailscale IP for tailnet-only testing
+
+turn:
+  enabled: true
+  udp_port: 3478
+  tls_port: 5349
+  domain: turn.example.com
+  # certificate/certificate_path only if not terminating TLS elsewhere
+
+keys:
+  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+
+# Optional: Prometheus metrics for Phase 5 monitoring (Grafana).
+# prometheus_port: 9090

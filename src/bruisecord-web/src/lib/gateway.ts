@@ -1,0 +1,75 @@
+// SignalR gateway wrapper (bible §8). One connection per browser tab; the
+// access token comes from the in-memory store via accessTokenFactory so the
+// 15-min JWT is refreshed on every reconnect/negotiation. The hub path is
+// proxied by Vite (dev) and the reverse proxy (prod) — never hardcode ports.
+
+import {
+  HubConnection,
+  HubConnectionBuilder,
+  HubConnectionState,
+  LogLevel,
+} from '@microsoft/signalr'
+
+import { getAccessToken } from '@/lib/api'
+import type { ReadyDto } from '@/lib/api'
+
+export type GatewayEvents = {
+  ready: ReadyDto
+  'guild.created': { id: string; name: string; iconKey: string | null; ownerId: string }
+  'guild.updated': { id: string; name: string; iconKey: string | null; ownerId: string }
+  'guild.deleted': { id: string }
+  'guild.joined': import('@/lib/api').GuildJoinedPayload
+  'guild.member.added': import('@/lib/api').MemberDto
+  'guild.member.updated': import('@/lib/api').MemberDto
+  'guild.member.removed': import('@/lib/api').MemberDto
+  'channel.created': import('@/lib/api').ChannelDto
+  'channel.updated': import('@/lib/api').ChannelDto
+  'channel.deleted': { id: string; guildId: string }
+  'presence.updated': { userId: string; presence: string; customStatusText: string | null }
+}
+
+type Handler<K extends keyof GatewayEvents> = (payload: GatewayEvents[K]) => void
+
+let connection: HubConnection | null = null
+
+export function gatewayState(): HubConnectionState | 'none' {
+  return connection?.state ?? 'none'
+}
+
+export async function connectGateway(): Promise<HubConnection> {
+  if (connection && connection.state !== HubConnectionState.Disconnected) return connection
+  connection = new HubConnectionBuilder()
+    .withUrl('/hubs/gateway', {
+      accessTokenFactory: () => getAccessToken() ?? '',
+    })
+    .withAutomaticReconnect()
+    .configureLogging(LogLevel.Warning)
+    .build()
+  await connection.start()
+  return connection
+}
+
+export async function disconnectGateway(): Promise<void> {
+  if (connection) {
+    await connection.stop()
+    connection = null
+  }
+}
+
+/** Subscribe to a §8.2 event. Returns an unsubscribe function. */
+export function onGatewayEvent<K extends keyof GatewayEvents>(
+  event: K,
+  handler: Handler<K>,
+): () => void {
+  if (!connection) throw new Error('gateway not connected')
+  connection.on(event, handler as (payload: unknown) => void)
+  return () => connection?.off(event, handler as (payload: unknown) => void)
+}
+
+/** §8.1 client→server methods (Phase 1 subset). */
+export const gateway = {
+  presenceUpdate: (status: string, customStatusText?: string | null) =>
+    connection?.invoke('PresenceUpdate', status, customStatusText ?? null),
+  presenceActivity: (idle: boolean) => connection?.invoke('PresenceActivity', idle),
+  heartbeat: () => connection?.invoke('Heartbeat'),
+}

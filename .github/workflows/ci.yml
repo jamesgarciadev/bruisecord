@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  web:
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.changed_files, 'src/bruisecord-web') || true }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/bruisecord-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install (workspace root)
+        run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm run type-check
+      - run: pnpm run lint
+      - run: pnpm run test:unit -- --run
+      - run: pnpm run build-only
+
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore Brucecord.sln
+      - run: dotnet build Brucecord.sln --no-restore -c Release
+      - run: dotnet test tests/Bruisecord.Domain.Tests --no-build -c Release
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp deploy/.env.example deploy/.env
+      - run: docker compose -f deploy/compose.dev.yml config --quiet
+      - run: docker compose -f deploy/compose.yml config --quiet

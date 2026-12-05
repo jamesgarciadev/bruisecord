@@ -1,0 +1,25 @@
+# Brucecord reverse proxy (ADR-010). Domains come from deploy/.env.
+# Local dev does NOT use Caddy — vite proxies /api and /livekit instead.
+
+{$APP_DOMAIN:localhost} {
+    # REST API
+    handle /api/* {
+        reverse_proxy api:8080
+    }
+    # SignalR gateway
+    handle /hubs/* {
+        reverse_proxy api:8080
+    }
+    # Vue SPA (history-mode fallback)
+    handle {
+        reverse_proxy web:80
+        encode zstd gzip
+    }
+}
+
+# LiveKit signaling — dedicated subdomain so WSS origin matches an isolated cert.
+{$RTC_DOMAIN:rtc.localhost} {
+    # Caddy obtains a Let's Encrypt cert automatically for the public domain.
+    # For tailnet/local testing use `tailscale serve` or Caddy's internal CA instead.
+    reverse_proxy livekit:7880
+}

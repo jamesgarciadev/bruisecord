@@ -1,0 +1,17 @@
+# Build context = repo root: docker build -f deploy/Dockerfile.api ..
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY src/Bruisecord.Domain/Bruisecord.Domain.csproj src/Bruisecord.Domain/
+COPY src/Bruisecord.Application/Bruisecord.Application.csproj src/Bruisecord.Application/
+COPY src/Bruisecord.Infrastructure/Bruisecord.Infrastructure.csproj src/Bruisecord.Infrastructure/
+COPY src/Bruisecord.Api/Bruisecord.Api.csproj src/Bruisecord.Api/
+RUN dotnet restore src/Bruisecord.Api/Bruisecord.Api.csproj
+COPY src/ src/
+RUN dotnet publish src/Bruisecord.Api/Bruisecord.Api.csproj -c Release -o /app/publish
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /app/publish .
+EXPOSE 8080
+ENV ASPNETCORE_URLS=http://+:8080
+ENTRYPOINT ["dotnet", "Brucecord.Api.dll"]

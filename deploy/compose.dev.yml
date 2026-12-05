@@ -1,0 +1,80 @@
+# Local development stack — run from the repo root:
+#   docker compose -f deploy/compose.dev.yml --env-file deploy/.env up -d
+# API and web run on the host (dotnet watch / vite); containers only provide services.
+name: bruisecord
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: bruisecord-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bruisecord}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bruisecord}
+      POSTGRES_DB: ${POSTGRES_DB:-bruisecord}
+    ports:
+      # Host 5433 (5432 is taken by webfunnelspa-db on this machine); container stays 5432.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bruisecord} -d ${POSTGRES_DB:-bruisecord}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [bruisecord_net]
+
+  redis:
+    image: redis:7
+    container_name: bruisecord-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [bruisecord_net]
+
+  minio:
+    # NOTE: official minio/minio was deleted from Docker Hub (Sept 2026); quay.io now needs an account.
+    # bitnamilegacy/minio is the same MinIO server, legacy Bitnami packaging. Revisit if MinIO returns.
+    image: bitnamilegacy/minio:latest
+    container_name: bruisecord-minio
+    # Bitnami image defaults to uid 1001; named volume is root-owned -> "file access denied". Run as root locally.
+    user: root
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${Storage__AccessKey:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${Storage__SecretKey:-minioadmin}
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [bruisecord_net]
+
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: bruisecord-livekit
+    command: --dev --bind 0.0.0.0
+    ports:
+      - "7880:7880"       # signaling (HTTP/WSS)
+      - "7881:7881"       # RTC TCP
+      - "7882:7882/udp"   # RTC UDP
+    networks: [bruisecord_net]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+
+networks:
+  bruisecord_net:
+    name: bruisecord_net

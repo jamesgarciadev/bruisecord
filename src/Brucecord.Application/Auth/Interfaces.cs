@@ -1,0 +1,38 @@
+using Brucecord.Domain;
+
+namespace Brucecord.Application.Auth;
+
+public interface IPasswordHasher
+{
+    string Hash(string password);
+    bool Verify(string password, string storedHash);
+}
+
+public interface IAccessTokenProvider
+{
+    (string Token, DateTime ExpiresAt) Create(User user);
+}
+
+/// <summary>Persistence seam — implemented by Infrastructure (EF Core). Application never touches DbContext.</summary>
+public interface IAuthRepository
+{
+    Task<User?> FindByIdentifierAsync(string identifier, CancellationToken ct = default);   // email OR username
+    Task<User?> FindByIdAsync(Guid id, CancellationToken ct = default);
+    Task<bool> ExistsUsernameAsync(string username, CancellationToken ct = default);
+    Task<bool> ExistsEmailAsync(string email, CancellationToken ct = default);
+    Task AddUserAsync(User user, CancellationToken ct = default);
+    Task<Invite?> FindInviteByCodeAsync(string code, CancellationToken ct = default);
+    Task AddRefreshTokenAsync(RefreshToken token, CancellationToken ct = default);
+    Task<RefreshToken?> FindRefreshTokenByHashAsync(string hash, CancellationToken ct = default);
+    Task RevokeFamilyAsync(Guid familyId, DateTime utcNow, CancellationToken ct = default);
+    Task<int> SaveChangesAsync(CancellationToken ct = default);
+
+    // --- Account lifecycle (disable / delete) ---
+    Task<List<Guild>> ListOwnedGuildsAsync(Guid userId, CancellationToken ct = default);
+    Task<List<GuildMember>> ListMembershipsForUserAsync(Guid userId, CancellationToken ct = default);   // includes Guild
+    Task<List<GuildMember>> ListGuildMembersAsync(Guid guildId, CancellationToken ct = default);         // includes User
+    Task RevokeUserTokensAsync(Guid userId, DateTime utcNow, CancellationToken ct = default);
+    Task RevokeOtherFamiliesAsync(Guid userId, Guid? exceptFamilyId, DateTime utcNow, CancellationToken ct = default);
+    Task DeleteGuildAsync(Guid guildId, CancellationToken ct = default);   // DB cascades channels/members/invites
+    Task DeleteUserAsync(Guid userId, CancellationToken ct = default);     // DB cascades memberships/messages/invites/uploads/tokens
+}

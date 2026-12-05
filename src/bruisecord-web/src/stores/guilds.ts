@@ -1,0 +1,225 @@
+// Guild workspace state (bible §7). Hydrated from the gateway `ready` payload,
+// then kept live by §8.2 events. This store is the single source of truth for
+// the guild rail, channel sidebar, member list, and presence dots.
+
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+
+import {
+  api,
+  type ChannelDto,
+  type GuildDto,
+  type MemberDto,
+  type PresenceDto,
+  type ReadyDto,
+} from '@/lib/api'
+import { connectGateway, onGatewayEvent } from '@/lib/gateway'
+
+export interface GuildWorkspace {
+  guild: GuildDto
+  channels: ChannelDto[]
+  members: MemberDto[]
+  membersLoaded: boolean
+}
+
+export const useGuildsStore = defineStore('guilds', () => {
+  const guilds = ref<GuildDto[]>([])
+  const channels = ref<ChannelDto[]>([])
+  const members = ref<Record<string, MemberDto[]>>({})
+  const membersLoaded = ref<Record<string, boolean>>({})
+  const presence = ref<Record<string, PresenceDto>>({})
+  const activeGuildId = ref<string | null>(null)
+  const connected = ref(false)
+
+  let unsubscribe: (() => void) | null = null
+
+  // ---- derived -------------------------------------------------------------
+
+  const workspace = computed<GuildWorkspace | null>(() => {
+    if (!activeGuildId.value) return null
+    const guild = guilds.value.find((g) => g.id === activeGuildId.value)
+    if (!guild) return null
+    return {
+      guild,
+      channels: channelsByGuild(guild.id),
+      members: membersWithPresence(guild.id),
+      membersLoaded: membersLoaded.value[guild.id] ?? false,
+    }
+  })
+
+  function channelsByGuild(guildId: string): ChannelDto[] {
+    return channels.value
+      .filter((c) => c.guildId === guildId)
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+  }
+
+  /** Channel tree: categories with their children, then orphans. */
+  function channelTree(guildId: string) {
+    const list = channelsByGuild(guildId)
+    const categories = list.filter((c) => c.type === 'category')
+    const children = list.filter((c) => c.type !== 'category')
+    const groups = categories.map((cat) => ({
+      category: cat,
+      channels: children.filter((c) => c.parentId === cat.id),
+    }))
+    const orphaned = children.filter((c) => !c.parentId || !categories.some((cat) => cat.id === c.parentId))
+    return { groups, orphaned }
+  }
+
+  function membersWithPresence(guildId: string): MemberDto[] {
+    return (members.value[guildId] ?? []).map((m) => {
+      const p = presence.value[m.userId]
+      return p ? { ...m, presence: p.presence } : m
+    })
+  }
+
+  function memberCount(guildId: string): number {
+    return (members.value[guildId] ?? []).length
+  }
+
+  // ---- hydration -------------------------------------------------------------
+
+  function hydrate(ready: ReadyDto): void {
+    guilds.value = ready.guilds
+    channels.value = ready.channels
+    presence.value = Object.fromEntries(ready.presences.map((p) => [p.userId, p]))
+    // members are lazy-loaded per guild via REST (ready only carries their presence)
+  }
+
+  function upsertChannel(channel: ChannelDto): void {
+    const idx = channels.value.findIndex((c) => c.id === channel.id)
+    if (idx >= 0) channels.value[idx] = channel
+    else channels.value.push(channel)
+  }
+
+  function upsertMember(guildId: string, member: MemberDto): void {
+    const list = members.value[guildId] ?? (members.value[guildId] = [])
+    const idx = list.findIndex((m) => m.userId === member.userId)
+    if (idx >= 0) list[idx] = member
+    else list.push(member)
+  }
+
+  function removeMember(guildId: string, userId: string): void {
+    const list = members.value[guildId]
+    if (list) members.value[guildId] = list.filter((m) => m.userId !== userId)
+  }
+
+  // ---- gateway wiring ----------------------------------------------------------
+
+  async function start(): Promise<void> {
+    await connectGateway()
+    if (connected.value) return
+    connected.value = true
+    const offs: Array<() => void> = []
+    const on = <K extends Parameters<typeof onGatewayEvent>[0]>(
+      event: K,
+      handler: (payload: any) => void,
+    ) => offs.push(onGatewayEvent(event as any, handler as any))
+
+    on('ready', (ready) => hydrate(ready))
+    on('guild.created', (g) => {
+      if (!guilds.value.some((x) => x.id === g.id)) guilds.value.push(g)
+    })
+    // §8.2 guild.joined — personal event after accepting an invite: adds the guild
+    // and seeds its channels so the sidebar hydrates without a page refresh.
+    on('guild.joined', ({ guild, channels }) => {
+      if (!guilds.value.some((x) => x.id === guild.id)) guilds.value.push(guild)
+      channels.forEach(upsertChannel)
+    })
+    on('guild.updated', (g) => {
+      const idx = guilds.value.findIndex((x) => x.id === g.id)
+      if (idx >= 0) guilds.value[idx] = g
+    })
+    on('guild.deleted', ({ id }) => {
+      guilds.value = guilds.value.filter((g) => g.id !== id)
+      channels.value = channels.value.filter((c) => c.guildId !== id)
+      delete members.value[id]
+      if (activeGuildId.value === id) activeGuildId.value = guilds.value[0]?.id ?? null
+    })
+    on('channel.created', upsertChannel)
+    on('channel.updated', upsertChannel)
+    on('channel.deleted', ({ id, guildId }) => {
+      channels.value = channels.value.filter((c) => !(c.id === id && c.guildId === guildId))
+    })
+    // §8.2 member events carry a bare Member (no guildId). Update wherever the
+    // user is already known; for a genuinely new member we can't tell which
+    // guild it belongs to, so refresh the active guild's list instead.
+    on('guild.member.added', (m) => {
+      const known = Object.keys(members.value).some((gid) =>
+        (members.value[gid] ?? []).some((x) => x.userId === m.userId),
+      )
+      if (known) {
+        for (const gid of Object.keys(members.value)) upsertMember(gid, m)
+      } else if (activeGuildId.value) {
+        void selectGuild(activeGuildId.value)
+      }
+    })
+    on('guild.member.updated', (m) => {
+      for (const gid of Object.keys(members.value)) upsertMember(gid, m)
+    })
+    on('guild.member.removed', (m) => {
+      for (const gid of Object.keys(members.value)) removeMember(gid, m.userId)
+    })
+    on('presence.updated', (p) => {
+      presence.value[p.userId] = { userId: p.userId, presence: p.presence, customStatusText: p.customStatusText }
+    })
+
+    unsubscribe = () => offs.forEach((off) => off())
+  }
+
+  function stop(): void {
+    unsubscribe?.()
+    unsubscribe = null
+    connected.value = false
+  }
+
+  // ---- actions ------------------------------------------------------------------
+
+  async function selectGuild(guildId: string): Promise<void> {
+    activeGuildId.value = guildId
+    if (!(membersLoaded.value[guildId] ?? false)) {
+      try {
+        const list = await api.listMembers(guildId)
+        members.value[guildId] = list
+        membersLoaded.value[guildId] = true
+      } catch {
+        /* permission/network — sidebar just stays empty */
+      }
+    }
+  }
+
+  async function createGuild(name: string): Promise<GuildDto> {
+    const guild = await api.createGuild(name)
+    if (!guilds.value.some((g) => g.id === guild.id)) guilds.value.push(guild)
+    return guild
+  }
+
+  async function createChannel(guildId: string, body: { name: string; type: string; parentId?: string | null }): Promise<ChannelDto> {
+    // optimistic UI would go here; for Phase 1 the channel.created event does the job
+    return api.createChannel(guildId, body)
+  }
+
+  function displayName(member: MemberDto): string {
+    return member.nickname || member.displayName || member.username
+  }
+
+  return {
+    guilds,
+    channels,
+    presence,
+    activeGuildId,
+    connected,
+    workspace,
+    channelTree,
+    channelsByGuild,
+    membersWithPresence,
+    memberCount,
+    hydrate,
+    start,
+    stop,
+    selectGuild,
+    createGuild,
+    createChannel,
+    displayName,
+  }
+})
