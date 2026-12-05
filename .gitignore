@@ -39,6 +39,9 @@ unsloth-tmp/
 Docker/log/
 dev-web.log
 
+# --- Internal handover doc (not for the repo) ---
+handover.md
+
 # --- OS / editor ---
 .DS_Store
 Thumbs.db
