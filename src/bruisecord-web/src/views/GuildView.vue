@@ -646,10 +646,11 @@ onUnmounted(() => {
           <MicOff v-if="micButtonMuted" :size="17" />
           <Mic v-else :size="17" />
         </button>
+        <!-- Device chevrons: open User Settings → Voice & Video (the overlay defaults to it). -->
         <button
           class="-ml-1.5 rounded p-0.5 text-muted transition-colors hover:bg-hover hover:text-body"
-          title="Voice devices — arrive with Phase 2 (voice)"
-          disabled
+          title="Voice devices — open Voice &amp; video settings"
+          @click="settingsOpen = true"
         >
           <ChevronDown :size="12" />
         </button>
@@ -667,8 +668,8 @@ onUnmounted(() => {
         </button>
         <button
           class="-ml-1.5 rounded p-0.5 text-muted transition-colors hover:bg-hover hover:text-body"
-          title="Audio devices — arrive with Phase 2 (voice)"
-          disabled
+          title="Audio devices — open Voice &amp; video settings"
+          @click="settingsOpen = true"
         >
           <ChevronDown :size="12" />
         </button>

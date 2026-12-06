@@ -29,6 +29,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useVoiceStore } from '@/stores/voice'
 import { api } from '@/lib/api'
+import VoiceSettingsPane from '@/components/settings/VoiceSettingsPane.vue'
 
 const emit = defineEmits<{ close: [] }>()
 const auth = useAuthStore()
@@ -68,6 +69,11 @@ const active = ref('voice')
 const isAccountPage = computed(() => active.value === 'account' || ACCOUNT_CHILDREN.includes(active.value))
 
 const pageTitle = computed(() => {
+  // Prefer the leaf's own label (e.g. "Voice & Video") over its group heading.
+  for (const e of sections) {
+    const leaf = e.children?.find((c) => c.id === active.value)
+    if (leaf) return leaf.label
+  }
   for (const e of sections) {
     if (e.id === active.value || e.children?.some((c) => c.id === active.value)) return e.label
   }
@@ -119,7 +125,6 @@ const soonNote: Record<string, string> = {
   'data-privacy': 'Data export arrives with the privacy phase.',
   messaging: 'Per-server messaging permission defaults arrive with roles.',
   notifications: 'Notification preferences arrive with Phase 2 messaging.',
-  voice: 'Audio controls arrive with Phase 2 voice (LiveKit).',
   appearance: 'Theme controls arrive with the polish phase.',
   accessibility: 'Accessibility options arrive with the polish phase.',
   system: 'Client-level options arrive with the polish phase.',
@@ -544,6 +549,9 @@ const editBtn =
                 </div>
               </section>
             </template>
+
+            <!-- ============ Voice & Video pane (PR-2 — real settings) ============ -->
+            <VoiceSettingsPane v-else-if="active === 'voice'" />
 
             <!-- ============ Coming-soon pane ============ -->
             <div v-else class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
