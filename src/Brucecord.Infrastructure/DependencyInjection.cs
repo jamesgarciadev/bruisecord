@@ -5,8 +5,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using Brucecord.Infrastructure.Auth;
 using Brucecord.Infrastructure.Guilds;
+using Brucecord.Infrastructure.Voice;
 using StackExchange.Redis;
 
 namespace Brucecord.Infrastructure;
@@ -46,6 +48,7 @@ public static class DependencyInjection
         // Auth (Phase 1)
         services.AddScoped<IAuthRepository, EfAuthRepository>();
         services.AddScoped<IAccessTokenProvider, JwtAccessTokenProvider>();
+        services.AddScoped<IVoiceTokenProvider, LiveKitTokenProvider>();
 
         // Guilds / channels / invites / presence (Phase 1)
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();

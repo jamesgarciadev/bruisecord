@@ -1,5 +1,6 @@
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,6 +18,7 @@ public static class DependencyInjection
         services.AddScoped<AccountService>();
         services.AddScoped<GuildService>();
         services.AddScoped<ChannelService>();
+        services.AddScoped<VoiceService>();
         services.AddScoped<InviteService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();

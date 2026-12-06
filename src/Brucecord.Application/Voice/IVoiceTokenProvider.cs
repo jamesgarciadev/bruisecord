@@ -1,0 +1,21 @@
+namespace Brucecord.Application.Voice;
+
+/// <summary>
+/// Mints LiveKit access tokens for joining voice channels (bible §6.3). The implementation
+/// lives in Infrastructure; this interface keeps the Application layer free of LiveKit SDK/crypto.
+/// Mirrors the IAccessTokenProvider → JwtAccessTokenProvider precedent.
+/// </summary>
+public interface IVoiceTokenProvider
+{
+    /// <summary>
+    /// Issues an HS256 LiveKit access token scoped to <paramref name="roomId"/> for <paramref name="identity"/>.
+    /// Grants: roomJoin, canPublish, canSubscribe, canPublishData (bible §6.3).
+    /// </summary>
+    VoiceTokenResult Mint(string roomId, string identity);
+}
+
+/// <summary>
+/// <param name="Token">The signed LiveKit access token (JWT).</param>
+/// <param name="LivekitUrl">Server URL the client should connect to; <c>null</c> means "use the same-origin proxy".</param>
+/// </summary>
+public record VoiceTokenResult(string Token, string? LivekitUrl);
