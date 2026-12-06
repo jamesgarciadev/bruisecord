@@ -12,7 +12,7 @@ namespace Brucecord.Infrastructure.Voice;
 ///
 /// Ported from the proven legacy signer (reference/legacy-voice/api/Program.cs). We hand-roll
 /// HS256 rather than using the .NET LiveKit SDK on purpose: the SDK refuses API secrets shorter
-/// than 256 bits, but LiveKit's built-in dev credentials (devkey/devsecret) are short. Hand-rolled
+/// than 256 bits, but LiveKit's built-in dev credentials (devkey/secret) are short. Hand-rolled
 /// HS256 works against both the dev server and real production keys — LiveKit validates the
 /// signature, not the key length. The grants here add canPublishData per the §6.3 contract.
 /// </summary>
