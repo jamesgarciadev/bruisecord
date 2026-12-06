@@ -60,28 +60,42 @@ function captureOpts(opts: { deviceId?: string; noiseSuppression?: boolean }) {
   return o.deviceId || o.noiseSuppression !== undefined ? o : undefined
 }
 
+type StartMicOpts = {
+  deviceId?: string
+  gain: number
+  noiseSuppression?: boolean
+  audioContext?: AudioContext | null
+}
+
+/** True when the error means "that device doesn't exist here" (a stale pinned deviceId). */
+function isMissingDeviceError(e: unknown): boolean {
+  return (
+    e instanceof DOMException &&
+    (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')
+  )
+}
+
 /**
- * Start the mic pipeline for this room per settings. Returns a handle, or null when no
- * audio could be published (permission denied / device gone). Any previous pipeline is
- * torn down first — call this to rebuild after an input-device change mid-session.
+ * The actual capture pipeline, parameterised by the device to pin (`undefined` = browser
+ * default). Throws on failure; {@link startMic} decides whether a stale pin is worth
+ * retrying without. Any previous pipeline is torn down first.
  */
-export async function startMic(
-  room: LKRoom,
-  opts: { deviceId?: string; gain: number; noiseSuppression?: boolean; audioContext?: AudioContext | null },
-): Promise<MicHandle | null> {
-  const lp = room.localParticipant
-  if (!lp) return null
+async function runCapture(
+  lp: LocalParticipant,
+  opts: StartMicOpts,
+  deviceId: string | undefined,
+): Promise<MicHandle> {
   await stopMic()
 
   try {
     if (opts.gain === 1) {
       // SDK path — device pinning + capture processing via options; source tagging handled by the SDK.
-      await lp.setMicrophoneEnabled(true, captureOpts(opts))
+      await lp.setMicrophoneEnabled(true, captureOpts({ deviceId, noiseSuppression: opts.noiseSuppression }))
       active = { lp, custom: false, stream: null, ctx: null, ownsCtx: false, gainNode: null }
     } else {
       // Gain path — route capture through a WebAudio GainNode before publishing.
       const constraints: MediaTrackConstraints = {}
-      if (opts.deviceId) constraints.deviceId = { exact: opts.deviceId }
+      if (deviceId) constraints.deviceId = { exact: deviceId }
       if (opts.noiseSuppression !== undefined) constraints.noiseSuppression = opts.noiseSuppression
       const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
 
@@ -111,7 +125,7 @@ export async function startMic(
           '[mic] AudioContext not running (mobile autoplay policy?) — falling back to SDK mic path; input gain will apply after rejoin.',
         )
         stream.getTracks().forEach((t) => t.stop())
-        await lp.setMicrophoneEnabled(true, captureOpts(opts))
+        await lp.setMicrophoneEnabled(true, captureOpts({ deviceId, noiseSuppression: opts.noiseSuppression }))
         active = { lp, custom: false, stream: null, ctx: null, ownsCtx: false, gainNode: null }
       } else {
         const src = ctx.createMediaStreamSource(stream)
@@ -137,6 +151,42 @@ export async function startMic(
       },
     }
   } catch (e) {
+    await stopMic()
+    throw e
+  }
+}
+
+/**
+ * Start (or restart) the mic pipeline for this room per settings. Returns a handle, or
+ * null when no audio could be published (permission denied / device gone).
+ *
+ * A pinned `opts.deviceId` that doesn't exist on THIS browser (e.g. the desktop's mic
+ * while testing on a phone) is retried once without the pin, falling back to the browser
+ * default instead of dead-ending the join. The stored preference is left untouched.
+ */
+export async function startMic(
+  room: LKRoom,
+  opts: StartMicOpts,
+): Promise<MicHandle | null> {
+  const lp = room.localParticipant
+  if (!lp) return null
+
+  try {
+    return await runCapture(lp, opts, opts.deviceId)
+  } catch (e) {
+    if (opts.deviceId && isMissingDeviceError(e)) {
+      console.warn(
+        '[mic] pinned input device unavailable on this browser — falling back to default:',
+        e,
+      )
+      try {
+        return await runCapture(lp, opts, undefined)
+      } catch (e2) {
+        console.warn('mic start failed:', e2)
+        await stopMic()
+        return null
+      }
+    }
     console.warn('mic start failed:', e)
     await stopMic()
     return null

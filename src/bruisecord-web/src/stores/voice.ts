@@ -279,8 +279,12 @@ export const useVoiceStore = defineStore('voice', () => {
         audioContext: unlockCtx,
       })
       if (!micHandle) {
-        warnMsg.value =
-          "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+        // Distinguish "browser won't give us a mic on this origin" (plain http from a
+        // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
+        // from a genuine permission/device problem, so the banner tells the truth.
+        warnMsg.value = window.isSecureContext
+          ? "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+          : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
       } else if (opts.startMuted) {
         // Bible §6.3 step 5: respect the saved self-mute setting when joining.
         micMuted.value = true

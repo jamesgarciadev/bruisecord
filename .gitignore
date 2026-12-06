@@ -18,6 +18,7 @@ src/Bruisecord.Api/appsettings.Local.json
 
 # --- Infrastructure / local services ---
 deploy/data/
+deploy/certs/
 .env
 .env.*
 !.env.example

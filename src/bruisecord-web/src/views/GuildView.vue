@@ -18,6 +18,7 @@ import {
   Headphones,
   Hexagon,
   Info,
+  Menu,
   Mic,
   MicOff,
   Pencil,
@@ -28,6 +29,7 @@ import {
   Shield,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-vue-next'
 
@@ -44,6 +46,12 @@ const router = useRouter()
 const auth = useAuthStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
+
+// Mobile drawer state (bible §7.4): below 768px the rail + sidebar slide out from the
+// left; below 1024px the member list slides in from the right. Owned here, passed to
+// AppShell via v-model; the top bar below toggles them.
+const navOpen = ref(false)
+const membersOpen = ref(false)
 
 const guildId = computed(() => route.params.guildId as string)
 
@@ -296,6 +304,7 @@ function toggleDeafenButton(): void {
 // the autoplay unlock — don't await anything before it.
 function selectChannel(c: ChannelDto): void {
   selectedChannelId.value = c.id
+  navOpen.value = false // mobile: picking a channel dismisses the nav drawer
   if (c.type !== 'voice') return
   if (voice.channelId !== c.id)
     void voice.join(c.id, { startMuted: muted.value, startDeafened: deafened.value })
@@ -402,7 +411,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppShell>
+  <AppShell v-model:nav-open="navOpen" v-model:members-open="membersOpen">
     <!-- Guild rail -->
     <template #rail>
       <RouterLink
@@ -777,12 +786,39 @@ onUnmounted(() => {
       </div>
     </template>
 
+    <!-- Mobile top bar (bible §7.4): visible below 1024px — the member-list toggle is
+         always here; the nav-drawer toggle only below 768px, where the sidebar itself
+         collapses into a drawer. -->
+    <div class="flex h-12 shrink-0 items-center gap-1 border-b border-black/20 bg-main px-2 lg:hidden">
+      <button
+        type="button"
+        class="rounded p-2 text-muted transition-colors hover:bg-hover hover:text-body md:hidden"
+        aria-label="Open navigation menu"
+        :aria-expanded="navOpen"
+        @click="navOpen = !navOpen"
+      >
+        <Menu :size="20" />
+      </button>
+      <span class="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-body">
+        {{ activeChannel?.name ?? guilds.workspace?.guild.name ?? 'Bruisecord' }}
+      </span>
+      <button
+        type="button"
+        class="rounded p-2 text-muted transition-colors hover:bg-hover hover:text-body"
+        aria-label="Toggle member list"
+        :aria-expanded="membersOpen"
+        @click="membersOpen = !membersOpen"
+      >
+        <Users :size="20" />
+      </button>
+    </div>
+
     <!-- Main content: voice board when a voice channel is active (PR-1 step 5, ported
          from the legacy in-room view minus camera/video/audio-settings), otherwise the
          Phase 2 message placeholder. -->
     <div
       v-if="activeChannel?.type === 'voice'"
-      class="flex h-full flex-col items-center justify-center overflow-y-auto p-8 text-center"
+      class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-8 text-center"
     >
       <div class="w-full max-w-md">
         <h1 class="text-xl font-semibold text-body">🔊 {{ activeChannel.name }}</h1>
@@ -847,7 +883,7 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
-    <div v-else class="flex h-full items-center justify-center p-8 text-center text-muted">
+    <div v-else class="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-muted">
       <div v-if="guilds.workspace">
         <h1 class="text-xl font-semibold text-body">{{ guilds.workspace.guild.name }}</h1>
         <p class="mt-1 text-sm">Messages arrive in Phase 2 — pick a text channel to see the slot.</p>
@@ -857,6 +893,59 @@ onUnmounted(() => {
         <h1 class="text-xl font-semibold text-body">No server selected</h1>
         <p class="mt-1 text-sm">Pick a server from the rail, or create one on the home screen.</p>
       </div>
+    </div>
+
+    <!-- Mobile voice bar (bible §7.4): the sidebar voice panel lives inside the nav
+         drawer, so the live controls move to a bottom bar below 768px. Mirrors
+         #voice-panel: status dot + channel, mic, deafen, disconnect. -->
+    <div
+      v-if="(voice.inRoom || voice.status === 'error') && auth.user"
+      class="flex shrink-0 items-center gap-1 border-t border-black/20 bg-rail px-2 py-1.5 md:hidden"
+    >
+      <span
+        class="h-2 w-2 shrink-0 rounded-full"
+        :class="
+          voice.status === 'connected'
+            ? 'bg-status-online'
+            : voice.status === 'error'
+              ? 'bg-danger'
+              : 'animate-pulse bg-status-idle'
+        "
+      />
+      <span class="min-w-0 flex-1 truncate text-xs font-semibold text-header">
+        {{ voiceStatusText }}
+      </span>
+      <button
+        type="button"
+        class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
+        :class="micButtonMuted ? 'text-danger' : 'text-muted'"
+        :title="micButtonMuted ? 'Unmute' : 'Mute'"
+        :aria-label="micButtonMuted ? 'Unmute' : 'Mute'"
+        @click="toggleMicButton()"
+      >
+        <MicOff v-if="micButtonMuted" :size="17" />
+        <Mic v-else :size="17" />
+      </button>
+      <button
+        type="button"
+        class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
+        :class="deafenButtonOn ? 'text-danger' : 'text-muted'"
+        :title="deafenButtonOn ? 'Undeafen' : 'Deafen'"
+        :aria-label="deafenButtonOn ? 'Undeafen' : 'Deafen'"
+        @click="toggleDeafenButton()"
+      >
+        <HeadphoneOff v-if="deafenButtonOn" :size="17" />
+        <Headphones v-else :size="17" />
+      </button>
+      <button
+        type="button"
+        class="shrink-0 rounded p-1.5 text-muted transition-colors hover:bg-hover hover:text-danger"
+        title="Disconnect from voice"
+        aria-label="Disconnect from voice"
+        @click="voice.leave()"
+      >
+        <PhoneOff :size="17" />
+      </button>
     </div>
 
     <!-- Member list -->

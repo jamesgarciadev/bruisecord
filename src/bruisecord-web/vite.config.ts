@@ -1,9 +1,29 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import tailwindcss from '@tailwindcss/vite'
+
+// Local HTTPS for LAN / mobile testing: browsers refuse getUserMedia on plain http from
+// non-localhost origins, so the mic can never be granted over http://<LAN-IP>:5173. Certs
+// are generated once with mkcert into deploy/certs/ (gitignored); without them the dev
+// server stays plain http, so fresh checkouts and CI are unaffected.
+const certDir = path.join(
+  fileURLToPath(new URL('.', import.meta.url)),
+  '..',
+  '..',
+  'deploy',
+  'certs',
+)
+const keyFile = path.join(certDir, 'dev-key.pem')
+const certFile = path.join(certDir, 'dev-cert.pem')
+const https =
+  fs.existsSync(keyFile) && fs.existsSync(certFile)
+    ? { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }
+    : undefined
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -23,6 +43,7 @@ export default defineConfig({
     strictPort: true,
     // Remote testing over Tailscale serve (https://<machine>.ts.net -> localhost:5173).
     allowedHosts: ['.ts.net'],
+    https,
     proxy: {
       // Browser -> API via Vite dev proxy; never hardcode the API port in frontend code.
       '/api': {
