@@ -29,7 +29,7 @@ function livekitSignalingUrl(): string {
 }
 
 /** Connect to LiveKit and join a voice channel's room. Returns the connected Room client. */
-export async function joinVoiceChannel(channelId: string, identity: string): Promise<Room> {
+export async function joinVoiceChannel(channelId: string): Promise<Room> {
   const { livekitUrl, token } = await fetchVoiceToken(channelId)
   const client = new Room()
   // Cloud/production: the API returns a LiveKit URL to connect to directly. Local dev: no

@@ -37,9 +37,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore Brucecord.sln
-      - run: dotnet build Brucecord.sln --no-restore -c Release
-      - run: dotnet test tests/Bruisecord.Domain.Tests --no-build -c Release
+      - run: dotnet restore Brucecord.slnx
+      - run: dotnet build Brucecord.slnx --no-restore -c Release
+      - run: dotnet test tests/Brucecord.Domain.Tests --no-build -c Release
 
   infra:
     runs-on: ubuntu-latest

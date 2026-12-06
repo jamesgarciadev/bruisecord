@@ -201,8 +201,8 @@ export const useVoiceStore = defineStore('voice', () => {
     status.value = 'connecting'
     channelId.value = id
     try {
-      const identity = auth.user?.id ?? 'unknown'
-      const r = await joinVoiceChannel(id, identity)
+      // Identity comes from the token (minted server-side from the authenticated user).
+      const r = await joinVoiceChannel(id)
       room.value = r
 
       r.on(RoomEvent.ParticipantConnected, () => refreshParticipants())
@@ -310,7 +310,10 @@ export const useVoiceStore = defineStore('voice', () => {
     try {
       await lp.setMicrophoneEnabled(!nowMuted)
       // Cue only after the SDK call succeeded — a failed toggle shouldn't click.
-      if (audio.connectionSounds) (nowMuted ? playMuteTone() : playUnmuteTone())
+      if (audio.connectionSounds) {
+        if (nowMuted) playMuteTone()
+        else playUnmuteTone()
+      }
     } catch {
       micMuted.value = !nowMuted // revert the flag if the SDK call failed
     }
