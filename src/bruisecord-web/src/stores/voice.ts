@@ -9,6 +9,7 @@ import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
+import { useGuildsStore } from '@/stores/guilds'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
 // reference/legacy-voice/web/views/HomeView.vue onto the guild-scoped token endpoint:
@@ -20,6 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
+  const guilds = useGuildsStore()
 
   // ---- connection state ----
   const status = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
@@ -46,23 +48,40 @@ export const useVoiceStore = defineStore('voice', () => {
   const inRoom = computed(() => status.value === 'connecting' || status.value === 'connected')
 
   // ---- participant board ----
-  // Reads room.value (shallowRef) + roomVersion + activeSpeakers; recomputes when any changes.
+  // Reads room.value (shallowRef) + roomVersion + activeSpeakers + guild member/presence state;
+  // recomputes when any changes.
+  // DECISION (D1, docs/voice-wiring-plan.md §1): LiveKit identity is the userId, so resolve
+  // display names client-side from the guild member list — same nickname||displayName||username
+  // logic as the sidebar, and guild.member.updated keeps renames live. The guild is derived
+  // from the connected channel's id (not the route), so voice in guild A keeps correct names
+  // while browsing guild B. Unknown members render as 'Unknown member' — never a GUID.
+  // Server-side token metadata (bible §6.3) is tracked separately for non-web clients.
+  function displayNameFor(identity: string, isYou: boolean): string {
+    const voiceGuildId = guilds.channels.find((c) => c.id === channelId.value)?.guildId
+    if (voiceGuildId) {
+      const member = guilds.membersWithPresence(voiceGuildId).find((m) => m.userId === identity)
+      if (member) return guilds.displayName(member)
+    }
+    if (isYou) return auth.user?.displayName ?? auth.user?.username ?? 'You'
+    return 'Unknown member'
+  }
+
   const participants = computed<ParticipantView[]>(() => {
     void roomVersion.value
     const r = room.value
     if (!r) return []
     const all = [r.localParticipant, ...Array.from(r.remoteParticipants.values())]
-    return all.map((p) => ({
-      sid: p.sid,
-      identity: p.identity,
-      // DECISION-NEEDED: the token's `name` claim is the userId, so p.name renders as a GUID.
-      // Map identity -> friendly display name (guilds-store member lookup, or have the server
-      // set the name claim) before the GuildView voice UI ships.
-      name: p.name ?? p.identity,
-      isYou: p === r.localParticipant,
-      speaking: activeSpeakers.value.has(p.sid),
-      micMuted: micIsMuted(p),
-    }))
+    return all.map((p) => {
+      const isYou = p === r.localParticipant
+      return {
+        sid: p.sid,
+        identity: p.identity,
+        name: displayNameFor(p.identity, isYou),
+        isYou,
+        speaking: activeSpeakers.value.has(p.sid),
+        micMuted: micIsMuted(p),
+      }
+    })
   })
 
   const remoteViews = computed(() => participants.value.filter((v) => !v.isYou))
@@ -123,6 +142,19 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- join / leave ----
   async function join(id: string): Promise<void> {
+    // B1: ignore double-clicks while a join is in flight; no-op when re-joining the same room.
+    if (status.value === 'connecting') return
+    if (inRoom.value && channelId.value === id) return
+    // B1 / bible §6.3 step 2: leave the current room BEFORE joining a new one. Nulling
+    // room.value first makes the old room's Disconnected handler a no-op (stale-room guard
+    // below), so a late teardown from the replaced room can't kill the new room's mic.
+    const old = room.value
+    room.value = null
+    if (old) {
+      void stopMic()
+      micHandle = null
+      await old.disconnect().catch(() => undefined)
+    }
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     errorMsg.value = ''
     warnMsg.value = ''
@@ -138,16 +170,19 @@ export const useVoiceStore = defineStore('voice', () => {
       room.value = r
 
       r.on(RoomEvent.ParticipantConnected, () => refreshParticipants())
-      r.on(RoomEvent.ParticipantDisconnected, (p) => {
-        audio.forgetParticipantVolume(p.identity)
-        refreshParticipants()
-      })
+      // B3: identity is the stable userId — do NOT forget per-participant volume on leave;
+      // bible §6.5 persists per-user volumes across sessions.
+      r.on(RoomEvent.ParticipantDisconnected, () => refreshParticipants())
       r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
         if (track.kind !== Track.Kind.Audio) return // voice-only; video tiling is Phase 3
         const el = track.attach() as HTMLAudioElement
         audioEls.set(publication.trackSid, { el, identity: p.identity })
         applyOutputTo(el, p.identity)
-        el.addEventListener('playing', updateAudioState)
+        // B4: playback actually started — clear the tap-to-enable banner (legacy behaviour).
+        el.addEventListener('playing', () => {
+          soundLocked.value = false
+          updateAudioState()
+        })
         el.addEventListener('pause', updateAudioState)
         el.play().catch((e: unknown) => {
           if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true
@@ -166,6 +201,9 @@ export const useVoiceStore = defineStore('voice', () => {
       r.on(RoomEvent.TrackMuted, () => refreshParticipants())
       r.on(RoomEvent.TrackUnmuted, () => refreshParticipants())
       r.on(RoomEvent.Disconnected, () => {
+        // B1 stale-room guard: only tear down if THIS room is still the current one — a late
+        // Disconnected from a replaced room must not clobber the new join's state or mic.
+        if (room.value !== r) return
         void stopMic()
         micHandle = null
         status.value = 'idle'
@@ -186,7 +224,7 @@ export const useVoiceStore = defineStore('voice', () => {
       })
       if (!micHandle) {
         warnMsg.value =
-          'Microphone could not be started — check browser permissions and the selected input device.'
+          "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
       }
     } catch (e) {
       status.value = 'error'
@@ -229,26 +267,48 @@ export const useVoiceStore = defineStore('voice', () => {
   )
 
   // Input device change mid-session: rebuild the mic pipeline, preserving mute state.
-  watch(
-    () => audio.inputDeviceId,
-    async () => {
-      const r = room.value
-      if (!r || !inRoom.value) return
-      const keepMuted = micMuted.value
-      await stopMic()
-      micHandle = null
-      // DECISION-NEEDED: the legacy rebuild did NOT pass the unlocked AudioContext, so changing
-      // the input device while inputGain != 1 falls back to the SDK path (gain reapplies on rejoin).
-      // Passing `audioContext: unlockCtx` here would preserve live gain — confirm intent at runtime.
-      micHandle = await startMic(r, {
-        deviceId: audio.inputDeviceId || undefined,
-        gain: audio.inputGain,
-      })
-      if (keepMuted && r.localParticipant) {
-        await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+  // DECISION (D2, docs/voice-wiring-plan.md §1): pass the unlocked AudioContext so live input
+  // gain survives the device change; mic.ts marks caller-provided contexts ownsCtx=false, so
+  // rebuilds never close the shared context. Runtime verification: plan R6 (A/B on mobile).
+  // Serialized: two rapid device changes can't interleave two startMic calls (which would
+  // double-publish the mic track); a change during a rebuild sets a pending flag and re-runs
+  // once with the latest deviceId.
+  let micRebuildQueued = false
+  let micRebuildPending = false
+
+  async function rebuildMicPipeline(): Promise<void> {
+    const r = room.value
+    if (!r || !inRoom.value) return
+    const keepMuted = micMuted.value
+    await stopMic()
+    micHandle = null
+    micHandle = await startMic(r, {
+      deviceId: audio.inputDeviceId || undefined,
+      gain: audio.inputGain,
+      audioContext: unlockCtx,
+    })
+    if (keepMuted && r.localParticipant) {
+      await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+    }
+  }
+
+  watch(() => audio.inputDeviceId, () => {
+    if (micRebuildQueued) {
+      micRebuildPending = true
+      return
+    }
+    micRebuildQueued = true
+    void (async () => {
+      try {
+        do {
+          micRebuildPending = false
+          await rebuildMicPipeline()
+        } while (micRebuildPending)
+      } finally {
+        micRebuildQueued = false
       }
-    },
-  )
+    })()
+  })
 
   // Output routing + master / per-participant volumes apply live to attached elements.
   watch(

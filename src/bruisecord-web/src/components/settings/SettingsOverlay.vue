@@ -27,10 +27,12 @@ import {
 } from 'lucide-vue-next'
 
 import { useAuthStore } from '@/stores/auth'
+import { useVoiceStore } from '@/stores/voice'
 import { api } from '@/lib/api'
 
 const emit = defineEmits<{ close: [] }>()
 const auth = useAuthStore()
+const voice = useVoiceStore()
 const router = useRouter()
 
 // ---- nav model (mirrors the sample) ---------------------------------------
@@ -140,6 +142,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 function signOut(): void {
   emit('close')
+  // B2: leave the LiveKit room before signing out — bible §6.3 lists logout as a leave trigger.
+  voice.leave()
   void auth.logout().then(() => router.push('/login'))
 }
 
@@ -159,6 +163,7 @@ async function accountAction(kind: 'disable' | 'delete'): Promise<void> {
     if (kind === 'disable') await api.disableAccount()
     else await api.deleteAccount()
     emit('close')
+    voice.leave() // B2: same leave-trigger as signOut (account disable/delete)
     await auth.logout()
     router.push('/login')
   } catch (e) {
