@@ -1,10 +1,10 @@
 # Project Bible — Self-Hosted Discord-like Voice & Video App
 
-> **Codename:** `Hearth` (placeholder — rename freely; update §0.3 when you do)
+> **Product:** **Bruisecord** — the user-facing name. Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
 > **Owner:** James Garcia
-> **Status:** Planning → Phase 0 (setup)
-> **Last updated:** 2026-12-05
-> **Doc version:** 1.0
+> **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **foundation built and compile-verified** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer proven 6/6 unit tests) and the web voice client (LiveKit libs + audio/voice Pinia stores) all build clean. **Not yet runtime-tested, multi-user tested, or wired into the GuildView UI.** Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
+> **Last updated:** 2026-12-06
+> **Doc version:** 1.8
 
 ---
 
@@ -22,14 +22,16 @@ This file is the **single source of truth** for the project. Every AI model, age
 6. **When something is undefined here**, check §15 *Open Questions*. If it's not there, make the smallest reasonable choice, mark it with `// DECISION-NEEDED:` in code, and report it.
 7. **Discord-like ≠ Discord.** Mimic layout and UX patterns; never copy Discord's name, logo, mascot, proprietary font (gg sans), sound files, or icons. Use our own assets.
 8. Keep changes **small and phase-aligned** (§13). Don't scaffold Phase 4 while Phase 1 is unfinished.
+9. **Naming (§0.3):** anything user-facing — UI titles, labels, copy, user docs, the GitHub README — says **Bruisecord**. The spellings `Brucecord` (code: projects, classes, solution prefix) and `bruisecord` (infra: repo folder, DB, Docker network, package names) are for code/files only. Never write "Brucecord" where a user would read it.
 
 ### 0.3 Naming
-| Thing | Value |
-|---|---|
-| Product name (UI) | Brucecord *(renamed from placeholder "Hearth" — 2026-12-06)* |
-| Repo / solution prefix | `Brucecord` (e.g. `Brucecord.Api`, `bruisecord-web`) |
-| DB name | `bruisecord` |
-| Docker network | `bruisecord_net` |
+| Thing | Value | Examples |
+|---|---|---|
+| **Product name — all user-facing text** | **Bruisecord** | UI titles, labels, settings, copy, README, anything a user reads |
+| Code identifiers | `Brucecord` | `Brucecord.Api`, `Brucecord.Domain`, `Brucecord.slnx` |
+| Infra / repo / packages (lowercase) | `bruisecord` | repo `bruisecord`, folder `bruisecord2`, `bruisecord-web`, DB `bruisecord`, Docker network `bruisecord_net`, `localStorage` keys `bruisecord.*` |
+
+> **Rule:** `Brucecord`/`bruisecord` never appear in user-facing copy — that is always **Bruisecord**. *(History: the placeholder codename `Hearth` and the v1.5 decision to use "Brucecord" for UI text are both superseded by this table.)*
 
 ---
 
@@ -45,6 +47,8 @@ A **self-hosted, private Discord-like app** for a small group (friends, team, ho
 - A **UI that feels like Discord** — anyone who's used Discord should know where everything is.
 
 **Target scale (v1):** ≤ 50 registered users, ≤ 25 concurrent participants in one voice channel, ≤ 10 concurrent video publishers per channel. Single VPS (Linode).
+
+**Ambition (beyond v1):** ship a native **Windows desktop client** (`.exe`), extend to **mobile** (Android + iOS), and — at scale — own the **media plane** with a self-built **Rust SFU** (the path Discord took from Go to Rust). See §3.3 Platform strategy and ADR-013/014/015. None of this is built in v1: v1 stays browser-only on LiveKit.
 
 ---
 
@@ -64,9 +68,10 @@ A **self-hosted, private Discord-like app** for a small group (friends, team, ho
 | **Soundboard** | Upload clips per guild, play clip into voice, per-user soundboard volume, cooldown |
 | **Presence** | Online / idle / DND / invisible, who is in which voice channel |
 | **UI** | Discord-like 4-column layout, dark theme, user settings modal, guild settings modal |
+| **Desktop client** *(Phase 5)* | Native Windows `.exe` via a .NET WebView2 shell wrapping the same web app — global push-to-talk, system tray, native context menus, auto-update (ADR-013) |
 
 ### 2.2 Out of Scope (v1) — do not build unless asked
-DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · mobile native apps · message search · federation · stickers/custom emoji · voice recording · push notifications.
+DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · mobile native apps *(post-v1 direction — §3.3 / ADR-014)* · message search · federation · stickers/custom emoji · voice recording · push notifications.
 
 ### 2.3 Text Channels — scope note
 Text channels exist so the guild structure feels complete. v1 supports: send message, show history (paginated), edit/delete own message, simple markdown. Nothing more.
@@ -81,7 +86,7 @@ Text channels exist so the guild structure feels complete. v1 supports: send mes
 └──────────┬────────────────────────┬─────────────────────────┬────────────┘
            │ HTTPS (REST)           │ WSS (events)            │ WSS signaling + UDP/TCP media (WebRTC)
            ▼                        ▼                         ▼
-   ┌──────────────── Hearth.Api (ASP.NET Core) ───────────┐   ┌─────────────────────┐
+   ┌───────────── Brucecord.Api (ASP.NET Core) ───────────┐   ┌─────────────────────┐
    │ REST controllers │ SignalR Gateway hub │ LiveKit token │──▶│  LiveKit Server     │
    │ Auth (Identity)  │ Presence/VoiceState │ + webhooks    │◀──│  (SFU + TURN)       │
    └──────┬───────────────────┬──────────────────┬────────┘   └─────────────────────┘
@@ -99,12 +104,27 @@ In a mesh, each participant uploads one stream **per other participant**; with 8
 ### 3.2 Responsibility split
 | Concern | Owner |
 |---|---|
-| Who is allowed into which voice channel | **Hearth.Api** (mints LiveKit token after permission check) |
+| Who is allowed into which voice channel | **Brucecord.Api** (mints LiveKit token after permission check) |
 | Moving audio/video bytes | **LiveKit** |
-| Mute/deafen/camera/stream **state** shown in UI | **Hearth.Api** gateway (`VoiceState`) — source of truth for the sidebar |
+| Mute/deafen/camera/stream **state** shown in UI | **Brucecord.Api** gateway (`VoiceState`) — source of truth for the sidebar |
 | Actual track mute | **Client** via LiveKit SDK; server-enforced mute via LiveKit server API |
 | Device selection, volumes, VAD, PTT | **Client only** (stored in localStorage) |
-| Guilds, channels, users, messages, clips | **Hearth.Api** + PostgreSQL |
+| Guilds, channels, users, messages, clips | **Brucecord.Api** + PostgreSQL |
+
+> **Prior art — the two-plane model.** Discord splits voice the same way we do: a **signaling/state plane** (their Elixir gateway — websockets, presence, who-is-where) and a **media plane** (an SFU — originally Go, with latency-critical paths rewritten in **Rust** to escape GC pauses). Our **SignalR gateway** (ADR-003) is the state plane and **LiveKit** (ADR-002, a Go SFU) is the media plane; audio bytes never touch the .NET API, so a gateway hiccup never drops audio. We use SignalR rather than Elixir because BEAM-scale concurrency is irrelevant at v1 scale (§1), and the Rust lesson belongs to the **SFU**, not the gateway — see ADR-015.
+
+### 3.3 Platform strategy (web → desktop → mobile)
+
+The web app (Vue 3 SPA) is the **single implementation of the product**; every other platform is a shell or native client around the **same §8 gateway + §9 REST contracts**. The contracts are the foundation that makes multi-platform possible — keep them strict.
+
+| Platform | Status | Approach | Native integrations |
+|---|---|---|---|
+| **Web** | v1 (shipping) | Vue 3 SPA in the browser | Browser media APIs; push-to-talk only while the tab is focused |
+| **Desktop (Windows `.exe`)** | Phase 5 (ADR-013) | .NET **WebView2** shell wrapping the same web app | Global push-to-talk hotkey, system tray, **native context menus**, OS/file integration, auto-update |
+| **Mobile — Android** | post-v1 (ADR-014) | **React Native** | LiveKit RN SDK, background voice, call controls, push |
+| **Mobile — iOS** | post-v1 (ADR-014) | **Native Swift / SwiftUI** | LiveKit iOS SDK, CallKit, background audio, push |
+
+**Context menus** are defined once per target and rendered natively per platform (§7.6). **Media plane:** LiveKit (Go) today; a self-built **Rust SFU** is the long-term ambition at scale (ADR-015), mirroring Discord's Go→Rust evolution. Mobile and desktop consume the identical gateway/REST contracts — adding a platform needs no server changes.
 
 ---
 
@@ -124,6 +144,9 @@ In a mesh, each participant uploads one stream **per other participant**; with 8
 | ADR-010 | **Reverse proxy: Caddy** | Automatic Let's Encrypt, tiny config | Nginx + certbot, Traefik |
 | ADR-011 | **Deployment: Docker Compose on a single Linode VPS** | Simple for v1 scale | Kubernetes (overkill) |
 | ADR-012 | **IDs: UUIDv7** for all entities | Sortable by time, safe to expose, no enumeration | Snowflake IDs, int identity |
+| ADR-013 | **Desktop client: native Windows `.exe` via a .NET WebView2 shell** (Phase 5) | Reuses the C#/.NET stack and the existing Vue web app; adds global push-to-talk, system tray, native context menus, and auto-update that a browser tab cannot | Tauri v2 (Rust — new toolchain, smaller binary), Electron (heavy, JS runtime) |
+| ADR-014 | **Mobile: React Native (Android) + native Swift/SwiftUI (iOS)** (post-v1 direction) | Owner's call: React Native for Android velocity + the LiveKit RN SDK; native iOS for platform polish (CallKit, background audio). Trade-off accepted: two mobile stacks to maintain | React Native on both (one codebase, less iOS polish), Flutter (not in our stack), native Kotlin Android |
+| ADR-015 | **Media-plane ambition: self-built Rust SFU** (post-v1, at scale — *does not reverse ADR-002 for v1*) | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the long-term ceiling-raiser. **Trigger:** only when LiveKit's limits, cost, or control bite — v1 stays on LiveKit | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
 
 ---
 
@@ -437,6 +460,15 @@ getUserMedia → MediaStreamSource → GainNode(input volume) → AnalyserNode(l
 ### 7.5 Accessibility
 All icon buttons have `aria-label` + tooltip. Focus rings visible. Keyboard: `Ctrl+K` quick switcher (Phase 3), ESC closes modals. Speaking indicator not color-only (also subtle scale pulse).
 
+### 7.6 Context menu system
+Right-click menus are a **first-class, cross-platform** concern. The principle: **menu *content* is defined once per target type; only *presentation* varies by platform.**
+
+- **One primitive + a registry.** A single `ContextMenu` component (web) / native-menu bridge (desktop) renders menus declared in a **registry** keyed by target type. This generalizes the existing `UserContextMenu` (§7.2) and `ChannelContextMenu` into one system.
+- **Presentation per platform:** native OS menu on desktop (WebView2), DOM menu on web, long-press action sheet on mobile. Same items, same order, same permission gating.
+- **Targets to cover:** messages (reply · edit · delete · copy text), channels (lock · mute all · move all to ▸ · clear · edit · delete), users (mute · deafen · move to ▸ · disconnect · kick · roles ▸), guild rail icons (mute · leave · notification settings), soundboard clips (play · edit · delete).
+- **Permission gating:** items the actor cannot use are **hidden, not disabled** (§10.8). The registry takes the actor's rank + the target and emits only permitted items.
+- **Keyboard / a11y:** menus open on `Shift+F10` / the context-menu key and are fully keyboard navigable (§7.5).
+
 ---
 
 ## 8. Real-time Gateway Contract (SignalR)
@@ -722,11 +754,12 @@ App__RegistrationMode, App__PublicBaseUrl
 
 ### 12.6 Repo structure
 ```
-bruisecord/
+bruisecord2/
+├─ README.md                ← GitHub front page (user-facing: "Bruisecord")
 ├─ docs/                    ← this bible lives here as PROJECT_BIBLE.md
 ├─ src/
 │  ├─ Brucecord.Api/           ← controllers, hubs, webhooks, Program.cs
-│  ├─ Brucecord.Application/← use cases, DTOs, validators
+│  ├─ Brucecord.Application/   ← use cases, DTOs, validators
 │  ├─ Brucecord.Domain/     ← entities, enums, domain rules
 │  ├─ Brucecord.Infrastructure/ ← EF Core, Redis, MinIO, LiveKit client
 │  └─ bruisecord-web/       ← Vue 3 app
@@ -747,7 +780,8 @@ bruisecord/
 | **2 — Voice core** | LiveKit token, join/leave, speaking ring, self mute/deafen, voice states in sidebar, device selection, input/output volume, per-user volume, join/leave sounds | 5 people talk smoothly for 30 min; sidebar always accurate |
 | **3 — Video, Screen & Moderation** | Camera, grid/focus, screen share + audio, Watch Stream, LIVE badge; Admin/Moderator tools from §10 (server mute/deafen, disconnect, move, lock, mute/move/clear all, channel toggles, overrides, channel moderators, audit log) | Two cameras + one stream work on a 4G hotspot; a Moderator can run a 10-person channel without Admin help |
 | **4 — Soundboard & polish** | Soundboard upload/play/volume, PTT, VAD sensitivity, mic test, keybinds, text channels, settings modals complete | Feature list in §2.1 fully checked |
-| **5 — Production** | Linode deploy, TURN/TLS, backups (pg_dump + MinIO), monitoring (LiveKit Prometheus + Grafana), password reset via SMTP | Friends use it daily for a week without you touching the server |
+| **5 — Desktop client** | .NET WebView2 shell packaging the web app into a Windows `.exe` (ADR-013): global push-to-talk, system tray, native context menus (§7.6), auto-update | Installer `.exe` runs; right-click shows **native** OS menus; global PTT works with the app **unfocused** |
+| **6 — Production** | Linode deploy, TURN/TLS, backups (pg_dump + MinIO), monitoring (LiveKit Prometheus + Grafana), password reset via SMTP | Friends use it daily for a week without you touching the server |
 
 ---
 
@@ -767,6 +801,7 @@ bruisecord/
 | **Channel Moderator** | Channel Moderator | A Member granted moderation powers in specific channels only. |
 | **Channel Permission Override** | Permissions | Per-channel allow/deny rules for a role or user. |
 | **Clear Channel** | Clear Channel | Disconnect everyone below the actor's rank from a voice channel. |
+| **Context Menu** | — | Right-click menu on a target (message, channel, user, guild rail, soundboard clip). Content defined once per target; rendered natively per platform (§7.6). Unusable items are hidden, not disabled (§10.8). |
 | **Hierarchy** | — | Owner > Admin > Moderator > Member; you only act on lower ranks. |
 | **Lock (Channel)** | Lock Channel | Members cannot join; current participants stay. |
 | **Moderator** | Moderator | `GuildRole.Moderator`; guild-wide voice/text moderation powers. |
@@ -780,6 +815,7 @@ bruisecord/
 | **Category** | Category | `ChannelType.Category`; a collapsible folder grouping channels. |
 | **Channel** | Channel | A text or voice space inside a guild. |
 | **Codec** | — | Audio/video compression format. Audio: **Opus**. Video: **VP8** default (H.264/VP9/AV1 optional). |
+| **Desktop Client** | — | Native Windows `.exe` wrapping the web app in a .NET WebView2 shell (ADR-013, Phase 5). Adds global push-to-talk, system tray, native context menus, auto-update. |
 | **Deafen (Self)** | Deafen | Silence all incoming audio for yourself; implies muting your mic. |
 | **Display Name** | Display Name | Friendly name shown in UI; not unique. |
 | **Dynacast** | — | LiveKit feature that pauses encoding of video layers nobody is watching (saves CPU/upload). |
@@ -850,15 +886,18 @@ bruisecord/
 
 | # | Question | Default until decided |
 |---|---|---|
-| Q1 | Final product name & accent color | `Hearth`, `#5865f2` |
+| Q1 | Accent color *(product name decided: **Bruisecord**, §0.3)* | `#5865f2` |
 | Q2 | Allow open registration or invite-only? | `invite_only` |
-| Q3 | Desktop wrapper (Tauri/Electron) for global push-to-talk hotkeys? | No — browser only in v1 |
+| Q3 | ~~Desktop wrapper for global PTT?~~ **Decided — ADR-013** (WebView2 `.exe`, Phase 5) | Native Windows client |
 | Q4 | Custom roles/permissions system (Discord-style) | Fixed 4 roles in v1 |
 | Q5 | RNNoise / Krisp-like noise suppression | Browser built-in only |
 | Q6 | Video codec: VP8 vs H.264 (hardware encode) vs AV1 | VP8 + simulcast |
 | Q7 | Do we keep text channels in v1 at all? | Yes, minimal (§2.3) |
-| Q8 | SMTP provider for password reset / email verification | Phase 5 |
+| Q8 | SMTP provider for password reset / email verification | Phase 6 |
 | Q9 | Recording of voice sessions | Out of scope |
+| Q10 | Mobile direction | **Decided — ADR-014** (React Native Android + native Swift/SwiftUI iOS), post-v1 |
+| Q11 | Self-built Rust SFU — what scale trigger starts it? (ADR-015) | Not started; revisit when LiveKit limits / cost / control bite |
+| Q12 | Desktop auto-update channel (ADR-013) | Open — decide in Phase 5 |
 
 ---
 
@@ -879,6 +918,35 @@ bruisecord/
 |---|---|---|
 | 2026-12-05 | 1.0 | Initial bible: scope, ADRs, domain model, feature specs, UI spec, contracts, glossary |
 | 2026-12-05 | 1.1 | Added §10 Admin/Moderator roles and channel controls: hierarchy rules, channel toolkit, channel moderators, permission overrides, audit log, moderation UI, related API/events/glossary |
+| 2026-12-06 | 1.2 | First full local run: dev stack boots end-to-end (Postgres 17 on :5433, Redis, MinIO via bitnamilegacy, LiveKit); EF migration `InitialCreate` applied; `Uuid7` version-nibble fix; design tokens adopted from party-voice-plaza reference |
+| 2026-12-06 | 1.3 | Phase 1a — auth: register/login/refresh rotation with family-reuse detection, logout, username-available; RFC 7807 errors; rate limits (verified 429); httpOnly refresh cookie; JWT HS256 15 min; `RefreshTokens` migration |
+| 2026-12-06 | 1.4 | Phase 1b — guilds/invites/presence: guild CRUD w/ hierarchy permissions, default-channel seeding, invites (8-char codes), members, leave/kick (12/12 curl smoke); SignalR `GatewayHub` `ready` + §8.2 events (12/12 client smoke). Phase 1c — web UI: typed `api.ts` + `gateway.ts`, auth/guilds stores, Login/Register/Home/GuildView/InviteView, router guards |
+| 2026-12-06 | 1.5 | Dev accounts (`seed_dev_users.py`: admin/mod/james @bruisecord.com), password standard (§6.1), GuildView management UI (create/delete channel, invite people, delete server), HomeView "Join a server" entry |
+| 2026-12-06 | 1.6 | Platform strategy: desktop `.exe` (ADR-013 WebView2), mobile direction (ADR-014), Rust SFU ambition (ADR-015); new §3.3 platform strategy + §7.6 context-menu system; naming codified (Bruisecord UI / Brucecord code / bruisecord infra); roadmap Phase 5 Desktop, Production → Phase 6; status header corrected; stale `Hearth.Api` refs fixed |
+| 2026-12-06 | 1.7 | Status header re-corrected: Phase 2 voice core is **not started in code** (v1.6 "in progress" overstated it — the revamp deleted the legacy monorepo where voice lived); proven legacy voice pipeline recovered to `reference/legacy-voice/` as the Phase 2 port source |
+| 2026-12-06 | 1.8 | Phase 2 voice foundation built and compile-verified: server token endpoint (guild-scoped auth, HS256 signer 6/6 tests) + web client (LiveKit libs, audio + voice Pinia stores) all build clean; status header re-corrected |
+
+### 2026-12-06 — v1.8 (Phase 2 voice foundation built and compile-verified)
+- **Server token endpoint built:** `POST /api/voice/{channelId}/token` — guild-scoped authorization (`GuildService.RequireMembershipAsync`), hand-rolled HS256 signer (the .NET SDK rejects API secrets shorter than 256 bits), grants per §6.3 (`roomJoin`/`canPublish`/`canSubscribe`/`canPublishData`). Compiles clean (`Build succeeded`, 0 `error CS`); signer proven by **6/6 unit tests** in `tests/Brucecord.Infrastructure.Tests`.
+- **Web voice client built:** `lib/livekit.ts` (token fetch + join), `lib/mic.ts` (mic-gain pipeline), `lib/participants.ts` (board helpers), `stores/audio.ts` (device/volume settings — same `bruisecord.audioSettings.v1` localStorage key as legacy), `stores/voice.ts` (room join/leave, mic mute, active speakers, mobile autoplay unlock). All type-check clean (`vue-tsc --build`, 0 errors).
+- **Status header re-corrected:** line 5 now reflects the built foundation. Still **not runtime-tested** (the endpoint has never been called — API restart pending owner), **not multi-user tested**, and **not yet wired into the GuildView UI** (Phase 2 Steps C–E remain).
+
+### 2026-12-06 — v1.7 (Phase 2 voice status corrected; legacy pipeline recovered as port source)
+- **Status header re-corrected:** Phase 2 voice core is **not started in code** in bruisecord2. The v1.6 wording ("in progress") overstated reality — an audit found zero voice code; the revamp `5d98a52` deleted the legacy monorepo where voice lived. What *is* staged: LiveKit infra (container + config), the voice channel model (`ChannelType.Voice`, guild-seeded "General" voice channel, `VoiceStates` field in `guild.joined`), and `ChannelDto`/`CreateChannelRequest` carrying UserLimit/Bitrate. The port is the next step.
+- **Legacy voice pipeline recovered:** the proven, debugged pipeline (token minting, mic-gain, participant board, mobile autoplay unlock, track source-tag fixes) is restored from git history (`5d98a52^`) to `reference/legacy-voice/` — 19 files + a port-map README. Reference only: outside all build/lint/test scope.
+- **Port note (rooms → guild channels):** the legacy design was a flat **room registry** (`/api/rooms`, unauthenticated tokens); Bruisecord uses **guild-scoped voice channels** (§6.3), so the token endpoint needs new membership authorization (`POST /api/voice/{channelId}/token`) and the voice UI re-anchors from the legacy `HomeView` into `GuildView`. Full map in `reference/legacy-voice/README.md`.
+
+### 2026-12-06 — v1.6 (platform strategy: desktop, mobile, Rust SFU ambition; naming codified)
+- **Naming convention codified (§0.2 rule 9, §0.3):** user-facing text is always **Bruisecord**; `Brucecord` is for code identifiers and `bruisecord` (lowercase) for infra/repo/packages. Supersedes the v1.5 "Brucecord everywhere" line. Fixed stale `Hearth.Api` → `Brucecord.Api` (§3.1 diagram, §3.2).
+- **Status header corrected:** Phase 0–1 complete; Phase 2 voice core in progress, **not yet multi-user tested**; basic REST/gateway wired, full API surface incomplete.
+- **ADR-013 — Desktop client:** native Windows `.exe` via a .NET **WebView2** shell (Phase 5). Global push-to-talk, system tray, native context menus, auto-update. Supersedes open question Q3 ("browser only").
+- **ADR-014 — Mobile direction (post-v1):** React Native (Android) + native Swift/SwiftUI (iOS); both consume the same §8/§9 contracts. Trade-off recorded: two mobile stacks to maintain.
+- **ADR-015 — Rust SFU ambition (post-v1, at scale):** self-built Rust SFU as the long-term media-plane ceiling-raiser, per Discord's Go→Rust story. **Does not reverse ADR-002 for v1** — v1 stays on LiveKit; explicit scale trigger (Q11).
+- **New §3.3 Platform strategy** (web → desktop → mobile) + **prior-art note** in §3.2 mapping Discord's two-plane model (Elixir gateway / Go→Rust SFU) to ours (SignalR gateway / LiveKit SFU).
+- **New §7.6 Context menu system:** one `ContextMenu` primitive + registry; content defined once per target, rendered natively per platform; hidden-not-disabled gating (§10.8). Generalizes `UserContextMenu` / `ChannelContextMenu`.
+- **Scope (§2):** desktop client added to in-scope (Phase 5); mobile noted as a post-v1 direction.
+- **Roadmap (§13):** Phase 5 = Desktop client inserted; Production renumbered **Phase 5 → Phase 6** (Q8 SMTP reference updated to Phase 6).
+- **Glossary (§14):** added *Context Menu*, *Desktop Client*. **Open questions (§15):** Q1 name resolved, Q3 → ADR-013, Q8 → Phase 6, and Q10 (mobile), Q11 (Rust SFU trigger), Q12 (desktop updater) added.
 
 ### 2026-12-06 — v1.5 (dev accounts, password standard, guild management UI)
 - **Naming**: user-facing product name is **Brucecord** everywhere; `Brucecord`-style spelling stays only in file/folder/project names.

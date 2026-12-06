@@ -1,0 +1,134 @@
+# Bruisecord
+
+**A self-hosted, Discord-like voice & video community app** — your own server for your own friends, with guilds, text channels, low-latency voice, camera & screen share, and a soundboard. No accounts on someone else's platform, no data leaving your machine.
+
+> Bruisecord is the user-facing product name. Inside the codebase, .NET projects use the `Brucecord` prefix and infrastructure (repo folder, database, Docker network) uses lowercase `bruisecord` — see [Naming](#naming) below.
+
+---
+
+## What is this?
+
+Bruisecord recreates the parts of Discord that matter for a small community — **hanging out in voice channels** — and runs entirely on infrastructure you control:
+
+- 🎙️ **One-click voice** — join a channel, talk. Powered by [LiveKit](https://livekit.io) (an SFU, not peer-to-peer), so audio never touches the API server.
+- 🎥 **Camera & screen share** — grid/focus views, simulated streaming.
+- 🔊 **Soundboard** — upload short clips, play them into a channel as a published track.
+- 🏠 **Guilds & channels** — communities with text channels, invites, roles (Owner / Admin / Moderator / Member), and live presence.
+- 🎛️ **Real control over your audio** — input/output volume, per-user volume, mute/deafen, push-to-talk.
+- 🔒 **Self-hosted & private** — PostgreSQL, Redis, MinIO (S3) and LiveKit all run in Docker Compose on a single VPS. Your voice data stays yours.
+
+**Scale target (v1):** ≤ 50 registered users, ≤ 25 concurrent voice participants per channel, ≤ 10 video publishers per channel — designed for one Linode-class VPS.
+
+**Discord-like ≠ Discord.** Bruisecord mimics Discord's *layout and UX patterns* only. It uses its own name, assets, colors and fonts — nothing proprietary is copied.
+
+## Current status
+
+| Phase | Area | Status |
+|---|---|---|
+| 0 | Foundations — repo, Docker Compose dev stack, CI, EF migrations, Vue app shell | ✅ Done |
+| 1 | Auth & Guilds — register/login/refresh, guild CRUD, invites, channels, SignalR gateway, presence | ✅ Done |
+| 2 | Voice core — LiveKit tokens, join/leave, speaking indicators, mute/deafen, device & volume controls | 🚧 Foundation built (token endpoint + web client, compile-verified) — **not yet wired into the UI or runtime-tested** |
+| 3 | Video, screen share & moderation tools | 📋 Planned |
+| 4 | Soundboard & polish | 📋 Planned |
+| 5 | **Desktop client** — native Windows `.exe` (WebView2 shell): global push-to-talk, tray, native context menus | 📋 Planned |
+| 6 | Production — VPS deploy, TURN/TLS, backups, monitoring | 📋 Planned |
+
+The REST/gateway surface covers the basics (auth, guilds, channels, invites) but is **not complete yet** — this is an active build, not a finished product.
+
+## Architecture
+
+Bruisecord follows the same **two-plane split** Discord uses: a *state plane* (who is where, presence, permissions) and a *media plane* (the actual audio/video bytes). The two never cross — a gateway hiccup can never drop your audio.
+
+```
+┌────────────────────────── Browser (Vue 3 SPA) ──────────────────────────┐
+│  UI (Pinia stores)   │  Gateway client (SignalR)  │  Media client (LiveKit SDK) │
+└──────────┬────────────────────────┬─────────────────────────┬────────────┘
+           │ HTTPS (REST)           │ WSS (events)            │ WSS signaling + UDP/TCP media (WebRTC)
+           ▼                        ▼                         ▼
+   ┌───────────── Brucecord.Api (ASP.NET Core) ───────────┐   ┌─────────────────────┐
+   │ REST controllers │ SignalR Gateway hub │ LiveKit token │──▶│  LiveKit Server     │
+   │ Auth (Identity)  │ Presence/VoiceState │ + webhooks    │◀──│  (SFU + TURN)       │
+   └──────┬───────────────────┬──────────────────┬────────┘   └─────────────────────┘
+          ▼                   ▼                  ▼
+     PostgreSQL            Redis            MinIO (S3)
+   (durable data)   (presence, voice state,  (avatars, guild icons,
+                     SignalR backplane)        soundboard clips)
+```
+
+| Component | Role |
+|---|---|
+| **Brucecord.Api** (.NET 10, ASP.NET Core) | REST API, SignalR gateway hub, LiveKit token minting, webhooks |
+| **Vue 3 SPA** (`bruisecord-web`) | The entire UI — Pinia stores, Tailwind, Vite |
+| **LiveKit** | The SFU: forwards voice/video between participants (WebRTC). Runs unmodified as an upstream container |
+| **PostgreSQL** | Durable data: users, guilds, channels, messages, invites, soundboard metadata |
+| **Redis** | Ephemeral state: presence, voice state, SignalR backplane |
+| **MinIO** | S3-compatible object storage: avatars, guild icons, soundboard clips |
+| **Caddy** | Reverse proxy with automatic HTTPS (production) |
+| **Docker Compose** | The whole stack on one VPS |
+
+### Where this is going (ambitions, not v1)
+
+- **🖥️ Desktop client (Phase 5):** a native Windows `.exe` built on a **.NET WebView2 shell** around the same web app — adding global push-to-talk hotkeys, system tray, native right-click context menus, and auto-update that a browser tab can't do.
+- **📱 Mobile (post-v1):** Android via **React Native**, iOS via **native Swift/SwiftUI** — both consuming the same gateway/REST contracts, so no server changes are needed.
+- **🦀 Rust SFU (post-v1, at scale):** Discord started on a Go SFU, hit garbage-collection latency spikes they couldn't tune away, and rewrote latency-critical paths in **Rust**. Bruisecord's long-term ceiling-raiser is the same move: owning the media plane with a self-built Rust SFU — *only* when LiveKit's limits, cost, or control actually bite. v1 stays on LiveKit.
+
+The full reasoning lives in the [Project Bible](docs/PROJECT_BIBLE.md) (ADRs, contracts, roadmap).
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Backend | C# / .NET 10 (ASP.NET Core Web API, SignalR, EF Core + Npgsql) |
+| Frontend | Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS |
+| Voice/Video | LiveKit (WebRTC SFU + TURN), Opus audio, VP8 video |
+| Data | PostgreSQL 16+, Redis, MinIO (S3) |
+| Infra | Docker Compose, Caddy, GitHub Actions CI |
+| Tests | xUnit (domain), Vitest (frontend), `vue-tsc` type-check |
+
+## Getting started (local dev)
+
+**Prerequisites:** Docker Desktop, .NET 10 SDK, Node.js 20+ with pnpm.
+
+```bash
+# 1. Start the infra (postgres on :5433, redis, minio, livekit --dev)
+docker compose -f deploy/compose.dev.yml up -d
+
+# 2. Configure the API (fill in the placeholders — never commit real secrets)
+cp deploy/.env.example deploy/.env
+#    then edit deploy/.env: LiveKit__ApiKey/ApiSecret, JWT signing key, etc.
+
+# 3. Run the API  → http://127.0.0.1:5080
+dotnet run --project src/Brucecord.Api
+
+# 4. Run the web app → http://localhost:5173
+./dev-web.cmd        # or: pnpm install && pnpm --filter bruisecord-web dev
+```
+
+The Vite dev server proxies `/api`, `/hubs` (SignalR websockets) and `/livekit` to the API, so the frontend never hardcodes hosts. WebRTC between devices on your LAN needs HTTPS — use `mkcert`, or test on `localhost` only.
+
+### Tests
+
+```bash
+dotnet test                                  # xUnit domain tests
+pnpm --filter bruisecord-web exec vue-tsc --build   # type-check
+pnpm --filter bruisecord-web exec vitest run        # unit tests
+```
+
+CI runs the same gates on GitHub Actions (`.github/workflows/ci.yml`).
+
+## Project docs
+
+- **[docs/PROJECT_BIBLE.md](docs/PROJECT_BIBLE.md)** — the single source of truth: scope, ADRs, real-time gateway & REST contracts, UI/UX spec, security, roadmap, glossary. Contracts (§8/§9) are treated as immutable until the doc changes first.
+- `deploy/` — Docker Compose files, Caddyfile, LiveKit config, dev seed script.
+
+## Naming
+
+| Where | Name |
+|---|---|
+| **User-facing** — UI, labels, docs, this README | **Bruisecord** |
+| Code — projects, classes, solution (`Brucecord.Api`, `Brucecord.Domain`, …) | `Brucecord` |
+| Infra — repo folder, DB, Docker network, packages (`bruisecord-web`, `bruisecord_net`, …) | `bruisecord` |
+
+---
+
+*Built by [@jamesgarciadev](https://github.com/jamesgarciadev). Personal/portfolio project — active development, rough edges expected.*
