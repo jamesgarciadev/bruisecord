@@ -1,4 +1,5 @@
-// Connection feedback chimes (Phase 2 voice UX).
+// Interface feedback cues (Phase 2 voice UX): join/leave chimes plus the
+// mute / unmute / deafen / undeafen toggles.
 //
 // Bruisecord's own cues, synthesized on the fly with WebAudio — there are no
 // sound files to ship or license (bible §0.2 rule 7: never copy Discord's
@@ -68,5 +69,37 @@ export function playLeaveTone(): void {
   play([
     { freq: 659.25, at: 0, dur: 0.12, peak: 0.12 }, // E5
     { freq: 523.25, at: 0.1, dur: 0.18, peak: 0.12 }, // C5
+  ])
+}
+
+/** Quick falling pair (G4 → D4): microphone muted. */
+export function playMuteTone(): void {
+  play([
+    { freq: 392.0, at: 0, dur: 0.08, peak: 0.1 }, // G4
+    { freq: 293.66, at: 0.07, dur: 0.12, peak: 0.1 }, // D4
+  ])
+}
+
+/** Quick rising pair (D4 → A4): microphone unmuted. */
+export function playUnmuteTone(): void {
+  play([
+    { freq: 293.66, at: 0, dur: 0.08, peak: 0.1 }, // D4
+    { freq: 440.0, at: 0.07, dur: 0.14, peak: 0.12 }, // A4
+  ])
+}
+
+/** Deeper falling pair (F4 → C4): deafened (which also auto-mutes the mic). */
+export function playDeafenTone(): void {
+  play([
+    { freq: 349.23, at: 0, dur: 0.09, peak: 0.11 }, // F4
+    { freq: 261.63, at: 0.08, dur: 0.16, peak: 0.11 }, // C4
+  ])
+}
+
+/** Deeper rising pair (C4 → G4): undeafened (the mic stays muted until you unmute). */
+export function playUndeafenTone(): void {
+  play([
+    { freq: 261.63, at: 0, dur: 0.09, peak: 0.11 }, // C4
+    { freq: 392.0, at: 0.08, dur: 0.16, peak: 0.12 }, // G4
   ])
 }

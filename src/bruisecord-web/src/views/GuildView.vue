@@ -254,7 +254,8 @@ const menuRowDisabled = `${menuRow} cursor-not-allowed text-muted`
 const menuRowDanger = `${menuRow} text-danger hover:bg-hover`
 
 // ---- user panel (bottom bar): mute / deafen toggles + settings gear ---------
-// Visual state only until voice lands in Phase 2; persisted like the other prefs.
+// Persisted preferences (like the other prefs). In a voice room these mirror the
+// voice store's live state; outside one they're just the saved setting join() honors.
 
 const MUTE_KEY = 'bruisecord.muted'
 const DEAFEN_KEY = 'bruisecord.deafened'
@@ -271,6 +272,22 @@ function toggleDeafen(): void {
   localStorage.setItem(DEAFEN_KEY, deafened.value ? '1' : '0')
 }
 
+// Deafen button (PR-3): in a voice room it drives the store (silences remote
+// audio + auto-mutes the mic, with a cue); outside one it's the saved preference.
+// The persisted pref is kept in sync with in-room toggles so the next join
+// re-applies it (Discord parity).
+const deafenButtonOn = computed(() => (voice.inRoom ? voice.deafened : deafened.value))
+
+function toggleDeafenButton(): void {
+  if (!voice.inRoom) {
+    toggleDeafen()
+    return
+  }
+  void voice.toggleDeafen()
+  deafened.value = voice.deafened // sync the persisted pref with the live state
+  localStorage.setItem(DEAFEN_KEY, deafened.value ? '1' : '0')
+}
+
 // ---- voice wiring (plan: docs/voice-wiring-plan.md, PR-1) --------------------
 
 // Channel click (PR-1 step 2): text channels only select; voice channels also join.
@@ -279,7 +296,8 @@ function toggleDeafen(): void {
 function selectChannel(c: ChannelDto): void {
   selectedChannelId.value = c.id
   if (c.type !== 'voice') return
-  if (voice.channelId !== c.id) void voice.join(c.id, { startMuted: muted.value })
+  if (voice.channelId !== c.id)
+    void voice.join(c.id, { startMuted: muted.value, startDeafened: deafened.value })
 }
 
 // Mute button (PR-1 step 6): in a voice room it toggles the live mic; otherwise it
@@ -295,7 +313,7 @@ function toggleMicButton(): void {
 function joinActiveVoice(): void {
   const c = activeChannel.value
   if (!c || c.type !== 'voice') return
-  void voice.join(c.id, { startMuted: muted.value })
+  void voice.join(c.id, { startMuted: muted.value, startDeafened: deafened.value })
 }
 
 // Per-participant volume slider (PR-1 step 5) — the store takes a number, the input gives an event.
@@ -671,16 +689,15 @@ onUnmounted(() => {
         >
           <ChevronDown :size="12" />
         </button>
-        <!-- Headphones + device chevron. Deafen is still visual-only (PR-3, bible §6.4);
-             disable it while in a voice room so it doesn't look like it works. -->
+        <!-- Headphones + device chevron. Deafen is live (PR-3, bible §6.4): it silences
+             remote audio and auto-mutes the mic; undeafen leaves the mic muted. -->
         <button
-          class="rounded p-1 transition-colors hover:bg-hover hover:text-body disabled:cursor-not-allowed disabled:opacity-40"
-          :class="deafened ? 'text-danger' : 'text-muted'"
-          :title="voice.inRoom ? 'Deafen — coming soon' : deafened ? 'Undeafen' : 'Deafen'"
-          :disabled="voice.inRoom"
-          @click="toggleDeafen()"
+          class="rounded p-1 transition-colors hover:bg-hover hover:text-body"
+          :class="deafenButtonOn ? 'text-danger' : 'text-muted'"
+          :title="deafenButtonOn ? 'Undeafen' : 'Deafen'"
+          @click="toggleDeafenButton()"
         >
-          <HeadphoneOff v-if="deafened" :size="17" />
+          <HeadphoneOff v-if="deafenButtonOn" :size="17" />
           <Headphones v-else :size="17" />
         </button>
         <button

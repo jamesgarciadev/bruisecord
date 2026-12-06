@@ -312,11 +312,11 @@ const btnGhost =
           :checked="audio.connectionSounds"
           @change="audio.setConnectionSounds(($event.target as HTMLInputElement).checked)"
         />
-        Connection chimes — hear a tone when joining or leaving a voice channel
+        Interface sounds — hear tones when joining or leaving voice, and when muting or deafening
       </label>
 
       <label class="mt-4 block">
-        <span :class="fieldLabel">Chime volume — {{ Math.round(audio.soundsVolume * 100) }}%</span>
+        <span :class="fieldLabel">Interface volume — {{ Math.round(audio.soundsVolume * 100) }}%</span>
         <input
           :class="rangeCls"
           type="range"

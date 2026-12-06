@@ -7,7 +7,16 @@ import { startMic, stopMic } from '@/lib/mic'
 import type { MicHandle } from '@/lib/mic'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
-import { playJoinTone, playLeaveTone, setToneContext, setToneVolume } from '@/lib/sounds'
+import {
+  playDeafenTone,
+  playJoinTone,
+  playLeaveTone,
+  playMuteTone,
+  playUndeafenTone,
+  playUnmuteTone,
+  setToneContext,
+  setToneVolume,
+} from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -41,6 +50,9 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- in-room state ----
   const micMuted = ref(false)
+  // Deafened: silences all remote audio AND auto-mutes the mic (Discord behaviour —
+  // undeafening restores audio but leaves the mic muted until the user unmutes).
+  const deafened = ref(false)
   // Camera is OFF by default — the user opts in per session (Phase 3 will surface the toggle).
   const soundLocked = ref(false) // browser blocked autoplay; banner offers a tap-to-unlock
   const audioState = ref('no remote audio yet') // live diagnostic: how many remote <audio> els are playing
@@ -99,7 +111,7 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- audio output routing ----
   function applyOutputTo(el: HTMLAudioElement, identity: string): void {
-    el.volume = audio.effectiveVolume(identity)
+    el.volume = deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
     if (audio.outputDeviceId && 'setSinkId' in el) {
       const sinkEl = el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }
       void sinkEl.setSinkId(audio.outputDeviceId).catch(() => undefined)
@@ -145,7 +157,7 @@ export const useVoiceStore = defineStore('voice', () => {
     soundLocked.value = false
   }
 
-  // ---- connection chimes (gated by the audio store's "connection sounds" setting) ----
+  // ---- interface cues (gated by the audio store's "interface sounds" setting) ----
   function chimeJoin(): void {
     if (audio.connectionSounds) playJoinTone()
   }
@@ -162,7 +174,7 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   // ---- join / leave ----
-  async function join(id: string, opts: { startMuted?: boolean } = {}): Promise<void> {
+  async function join(id: string, opts: { startMuted?: boolean; startDeafened?: boolean } = {}): Promise<void> {
     // B1: ignore double-clicks while a join is in flight; no-op when re-joining the same room.
     if (status.value === 'connecting') return
     if (inRoom.value && channelId.value === id) return
@@ -182,6 +194,7 @@ export const useVoiceStore = defineStore('voice', () => {
     warnMsg.value = ''
     lastLeft.value = null
     micMuted.value = false
+    deafened.value = false
     soundLocked.value = false
     audioEls.clear()
     updateAudioState()
@@ -247,6 +260,7 @@ export const useVoiceStore = defineStore('voice', () => {
         void stopMic()
         micHandle = null
         status.value = 'idle'
+        deafened.value = false
         channelId.value = null
         room.value = null
         audioEls.clear()
@@ -271,6 +285,9 @@ export const useVoiceStore = defineStore('voice', () => {
         micMuted.value = true
         await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
       }
+      // Saved deafen preference (Discord parity): re-apply on join, silently —
+      // the join chime already played; a deafen cue here would double up.
+      if (opts.startDeafened) await deafen({ cue: false })
     } catch (e) {
       status.value = 'error'
       errorMsg.value = errMsg(e)
@@ -288,11 +305,41 @@ export const useVoiceStore = defineStore('voice', () => {
     const lp = room.value?.localParticipant
     if (!lp) return
     micMuted.value = !micMuted.value
+    const nowMuted = micMuted.value
     try {
-      await lp.setMicrophoneEnabled(!micMuted.value)
+      await lp.setMicrophoneEnabled(!nowMuted)
+      // Cue only after the SDK call succeeded — a failed toggle shouldn't click.
+      if (audio.connectionSounds) (nowMuted ? playMuteTone() : playUnmuteTone())
     } catch {
-      micMuted.value = !micMuted.value // revert the flag if the SDK call failed
+      micMuted.value = !nowMuted // revert the flag if the SDK call failed
     }
+  }
+
+  // ---- deafen (PR-3, bible §6.4) ----
+  // Deafen silences every remote audio element and auto-mutes the mic; undeafen
+  // restores audio but deliberately leaves the mic muted (Discord behaviour —
+  // the user must unmute explicitly).
+  async function deafen(opts: { cue?: boolean } = {}): Promise<void> {
+    if (deafened.value) return
+    deafened.value = true
+    applyOutputToAll() // every attached element drops to volume 0 (see applyOutputTo)
+    if (!micMuted.value) {
+      micMuted.value = true
+      await room.value?.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+    }
+    if (opts.cue !== false && audio.connectionSounds) playDeafenTone()
+  }
+
+  function undeafen(): void {
+    if (!deafened.value) return
+    deafened.value = false
+    applyOutputToAll() // volumes restored; mic stays muted until the user unmutes
+    if (audio.connectionSounds) playUndeafenTone()
+  }
+
+  async function toggleDeafen(): Promise<void> {
+    if (deafened.value) undeafen()
+    else await deafen()
   }
 
   // ---- per-participant volume helpers (UI slider binds to these) ----
@@ -373,6 +420,7 @@ export const useVoiceStore = defineStore('voice', () => {
     channelId,
     lastLeft,
     micMuted,
+    deafened,
     soundLocked,
     audioState,
     activeSpeakers,
@@ -384,6 +432,7 @@ export const useVoiceStore = defineStore('voice', () => {
     join,
     leave,
     toggleMic,
+    toggleDeafen,
     enableSound,
     participantVolPct,
     setParticipantVol,
