@@ -21,6 +21,7 @@ import {
   Mic,
   MicOff,
   Pencil,
+  PhoneOff,
   Plus,
   Puzzle,
   Settings,
@@ -34,12 +35,14 @@ import AppShell from '@/components/layout/AppShell.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const guilds = useGuildsStore()
+const voice = useVoiceStore()
 
 const guildId = computed(() => route.params.guildId as string)
 
@@ -268,6 +271,57 @@ function toggleDeafen(): void {
   localStorage.setItem(DEAFEN_KEY, deafened.value ? '1' : '0')
 }
 
+// ---- voice wiring (plan: docs/voice-wiring-plan.md, PR-1) --------------------
+
+// Channel click (PR-1 step 2): text channels only select; voice channels also join.
+// join() is called synchronously in the click handler so the gesture still counts for
+// the autoplay unlock — don't await anything before it.
+function selectChannel(c: ChannelDto): void {
+  selectedChannelId.value = c.id
+  if (c.type !== 'voice') return
+  if (voice.channelId !== c.id) void voice.join(c.id, { startMuted: muted.value })
+}
+
+// Mute button (PR-1 step 6): in a voice room it toggles the live mic; otherwise it
+// toggles the persisted self-mute setting, which join() honors (bible §6.3 step 5).
+const micButtonMuted = computed(() => (voice.inRoom ? voice.micMuted : muted.value))
+
+function toggleMicButton(): void {
+  if (voice.inRoom) void voice.toggleMic()
+  else toggleMute()
+}
+
+// Main-pane "Join Voice" button (PR-1 step 5).
+function joinActiveVoice(): void {
+  const c = activeChannel.value
+  if (!c || c.type !== 'voice') return
+  void voice.join(c.id, { startMuted: muted.value })
+}
+
+// Per-participant volume slider (PR-1 step 5) — the store takes a number, the input gives an event.
+function onParticipantVolInput(identity: string, e: Event): void {
+  voice.setParticipantVol(identity, Number((e.target as HTMLInputElement).value))
+}
+
+// Connection-panel data (PR-1 step 4). The guild name comes from the connected
+// channel's guild — not the route — so it stays right when browsing another guild.
+const voiceChannel = computed(() =>
+  voice.channelId ? (guilds.channels.find((c) => c.id === voice.channelId) ?? null) : null,
+)
+const voiceGuildName = computed(() => {
+  const gid = voiceChannel.value?.guildId
+  return gid ? (guilds.guilds.find((g) => g.id === gid)?.name ?? '') : ''
+})
+const voiceStatusText = computed(() => {
+  switch (voice.status) {
+    case 'connecting': return 'Connecting…'
+    case 'reconnecting': return 'Reconnecting…'
+    case 'connected': return 'Voice Connected'
+    case 'error': return 'Voice error'
+    default: return ''
+  }
+})
+
 const settingsOpen = ref(false)
 
 watch(guildId, (id) => { if (id) void guilds.selectGuild(id) }, { immediate: true })
@@ -281,7 +335,23 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(() => guilds.stop())
+// PR-1 step 7: if the connected channel disappears from the live channel list
+// (deleted, guild deleted, or user removed), leave — don't keep a room the user can
+// no longer see or control. Server-side LiveKit enforcement lands in Phase 3.
+watch(
+  [() => voice.channelId, () => guilds.channels],
+  ([id, list]) => {
+    if (id && !list.some((c) => c.id === id)) voice.leave()
+  },
+)
+
+onUnmounted(() => {
+  guilds.stop()
+  // DECISION-NEEDED: leaving voice when the guild view unmounts is the minimal choice —
+  // HomeView has no voice panel, so voice would otherwise keep running with no visible
+  // controls. Discord keeps voice across views; revisit when a global panel exists.
+  voice.leave()
+})
 </script>
 
 <template>
@@ -451,52 +521,98 @@ onUnmounted(() => guilds.stop())
               <X :size="14" />
             </button>
           </h3>
-          <div
-            v-for="c in group.channels"
-            :key="c.id"
-            class="group flex items-center rounded text-sm hover:bg-hover hover:text-body"
-            :class="c.id === activeChannel?.id ? 'bg-active text-body' : ''"
-          >
-            <button
-              type="button"
-              class="min-w-0 flex-1 truncate px-2 py-1 text-left"
-              @click="selectedChannelId = c.id"
+          <template v-for="c in group.channels" :key="c.id">
+            <div
+              class="group flex items-center rounded text-sm hover:bg-hover hover:text-body"
+              :class="c.id === activeChannel?.id ? 'bg-active text-body' : ''"
             >
-              <span v-if="c.type === 'voice'">🔊</span><span v-else>#</span>
-              {{ c.name }}
-            </button>
-            <button
-              v-if="canManageChannels"
-              class="hidden pr-2 text-muted hover:text-danger group-hover:block"
-              title="Delete channel"
-              @click="removeChannel(c)"
-            >
-              <X :size="14" class="inline" />
-            </button>
-          </div>
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate px-2 py-1 text-left"
+                @click="selectChannel(c)"
+              >
+                <span v-if="c.type === 'voice'">🔊</span><span v-else>#</span>
+                {{ c.name }}
+              </button>
+              <button
+                v-if="canManageChannels"
+                class="hidden pr-2 text-muted hover:text-danger group-hover:block"
+                title="Delete channel"
+                @click="removeChannel(c)"
+              >
+                <X :size="14" class="inline" />
+              </button>
+            </div>
+            <!-- Connected voice channel: live participant rows (PR-1 step 3). Other voice
+                 channels stay empty until the voice.state gateway work lands — not a bug. -->
+            <div v-if="c.type === 'voice' && voice.channelId === c.id" class="mb-1 ml-3 space-y-0.5">
+              <div
+                v-for="p in voice.participants"
+                :key="p.sid"
+                class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
+              >
+                <span
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
+                  :class="p.speaking ? 'ring-2 ring-status-online' : ''"
+                >
+                  {{ initials(p.name) }}
+                </span>
+                <span
+                  class="min-w-0 flex-1 truncate"
+                  :class="p.speaking ? 'text-body' : 'text-muted'"
+                >
+                  {{ p.name }}
+                </span>
+                <MicOff v-if="p.micMuted" :size="11" class="shrink-0 text-danger" title="Microphone muted" />
+              </div>
+            </div>
+          </template>
         </section>
         <section v-if="guilds.channelTree(guilds.workspace.guild.id).orphaned.length">
-          <div
-            v-for="c in guilds.channelTree(guilds.workspace.guild.id).orphaned"
-            :key="c.id"
-            class="group flex items-center rounded text-sm hover:bg-hover hover:text-body"
-          >
-            <button
-              type="button"
-              class="min-w-0 flex-1 truncate px-2 py-1 text-left"
-              @click="selectedChannelId = c.id"
+          <template v-for="c in guilds.channelTree(guilds.workspace.guild.id).orphaned" :key="c.id">
+            <div
+              class="group flex items-center rounded text-sm hover:bg-hover hover:text-body"
+              :class="c.id === activeChannel?.id ? 'bg-active text-body' : ''"
             >
-              {{ c.type === 'voice' ? '🔊' : '#' }} {{ c.name }}
-            </button>
-            <button
-              v-if="canManageChannels"
-              class="hidden pr-2 text-muted hover:text-danger group-hover:block"
-              title="Delete channel"
-              @click="removeChannel(c)"
-            >
-              <X :size="14" class="inline" />
-            </button>
-          </div>
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate px-2 py-1 text-left"
+                @click="selectChannel(c)"
+              >
+                {{ c.type === 'voice' ? '🔊' : '#' }} {{ c.name }}
+              </button>
+              <button
+                v-if="canManageChannels"
+                class="hidden pr-2 text-muted hover:text-danger group-hover:block"
+                title="Delete channel"
+                @click="removeChannel(c)"
+              >
+                <X :size="14" class="inline" />
+              </button>
+            </div>
+            <!-- Connected voice channel: live participant rows (PR-1 step 3). -->
+            <div v-if="c.type === 'voice' && voice.channelId === c.id" class="mb-1 ml-3 space-y-0.5">
+              <div
+                v-for="p in voice.participants"
+                :key="p.sid"
+                class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
+              >
+                <span
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
+                  :class="p.speaking ? 'ring-2 ring-status-online' : ''"
+                >
+                  {{ initials(p.name) }}
+                </span>
+                <span
+                  class="min-w-0 flex-1 truncate"
+                  :class="p.speaking ? 'text-body' : 'text-muted'"
+                >
+                  {{ p.name }}
+                </span>
+                <MicOff v-if="p.micMuted" :size="11" class="shrink-0 text-danger" title="Microphone muted" />
+              </div>
+            </div>
+          </template>
         </section>
       </template>
     </template>
@@ -523,11 +639,11 @@ onUnmounted(() => guilds.stop())
         <!-- Mic + device chevron -->
         <button
           class="rounded p-1 transition-colors hover:bg-hover hover:text-body"
-          :class="muted ? 'text-danger' : 'text-muted'"
-          :title="muted ? 'Unmute' : 'Mute'"
-          @click="toggleMute()"
+          :class="micButtonMuted ? 'text-danger' : 'text-muted'"
+          :title="micButtonMuted ? 'Unmute' : 'Mute'"
+          @click="toggleMicButton()"
         >
-          <MicOff v-if="muted" :size="17" />
+          <MicOff v-if="micButtonMuted" :size="17" />
           <Mic v-else :size="17" />
         </button>
         <button
@@ -537,11 +653,13 @@ onUnmounted(() => guilds.stop())
         >
           <ChevronDown :size="12" />
         </button>
-        <!-- Headphones + device chevron -->
+        <!-- Headphones + device chevron. Deafen is still visual-only (PR-3, bible §6.4);
+             disable it while in a voice room so it doesn't look like it works. -->
         <button
-          class="rounded p-1 transition-colors hover:bg-hover hover:text-body"
+          class="rounded p-1 transition-colors hover:bg-hover hover:text-body disabled:cursor-not-allowed disabled:opacity-40"
           :class="deafened ? 'text-danger' : 'text-muted'"
-          :title="deafened ? 'Undeafen' : 'Deafen'"
+          :title="voice.inRoom ? 'Deafen — coming soon' : deafened ? 'Undeafen' : 'Deafen'"
+          :disabled="voice.inRoom"
           @click="toggleDeafen()"
         >
           <HeadphoneOff v-if="deafened" :size="17" />
@@ -566,8 +684,112 @@ onUnmounted(() => guilds.stop())
       <span v-else class="text-sm text-muted">Not signed in</span>
     </template>
 
-    <!-- Main content (messages arrive in Phase 2) -->
-    <div class="flex h-full items-center justify-center p-8 text-center text-muted">
+    <!-- Voice connection panel (Bible §6.3 — above the user panel; PR-1 step 4) -->
+    <template #voice-panel>
+      <div
+        v-if="voice.inRoom || voice.status === 'error'"
+        class="border-t border-black/20 bg-rail px-2 py-1.5 text-xs"
+      >
+        <div class="flex items-center gap-1.5">
+          <span
+            class="h-2 w-2 shrink-0 rounded-full"
+            :class="
+              voice.status === 'connected'
+                ? 'bg-status-online'
+                : voice.status === 'error'
+                  ? 'bg-danger'
+                  : 'animate-pulse bg-status-idle'
+            "
+          />
+          <span class="min-w-0 flex-1 leading-tight">
+            <span class="block truncate font-semibold text-header">{{ voiceStatusText }}</span>
+            <span v-if="voiceChannel" class="block truncate text-muted">
+              {{ voiceChannel.name }} — {{ voiceGuildName }}
+            </span>
+          </span>
+          <button
+            class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-danger"
+            title="Disconnect from voice"
+            @click="voice.leave()"
+          >
+            <PhoneOff :size="15" />
+          </button>
+        </div>
+        <p v-if="voice.errorMsg" class="mt-1 break-words text-danger">{{ voice.errorMsg }}</p>
+      </div>
+    </template>
+
+    <!-- Main content: voice board when a voice channel is active (PR-1 step 5, ported
+         from the legacy in-room view minus camera/video/audio-settings), otherwise the
+         Phase 2 message placeholder. -->
+    <div
+      v-if="activeChannel?.type === 'voice'"
+      class="flex h-full flex-col items-center justify-center overflow-y-auto p-8 text-center"
+    >
+      <div class="w-full max-w-md">
+        <h1 class="text-xl font-semibold text-body">🔊 {{ activeChannel.name }}</h1>
+        <p class="mt-1 text-sm text-muted">{{ guilds.workspace?.guild.name }}</p>
+
+        <template v-if="voice.channelId === activeChannel.id">
+          <p v-if="voice.warnMsg" class="mt-3 text-sm text-status-idle">{{ voice.warnMsg }}</p>
+          <div
+            v-if="voice.soundLocked"
+            class="mt-3 flex items-center justify-between gap-2 rounded-lg bg-floating px-3 py-2 text-sm"
+          >
+            <span>🔇 Your browser blocked Bruisecord's audio.</span>
+            <button
+              class="shrink-0 rounded bg-brand px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+              @click="voice.enableSound()"
+            >
+              Tap to enable sound
+            </button>
+          </div>
+          <p class="mt-2 text-xs text-muted">{{ voice.audioState }}</p>
+          <ul class="mt-4 space-y-2 text-left">
+            <li
+              v-for="p in voice.participants"
+              :key="p.sid"
+              class="flex items-center gap-2 rounded-lg bg-floating px-3 py-2"
+              :class="p.speaking ? 'ring-2 ring-status-online' : ''"
+            >
+              <span
+                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-composer text-[10px] font-bold"
+              >
+                {{ initials(p.name) }}
+              </span>
+              <span class="min-w-0 flex-1 truncate text-sm text-body">
+                {{ p.name }}<span v-if="p.isYou"> (you)</span>
+              </span>
+              <MicOff
+                v-if="p.micMuted"
+                :size="14"
+                class="shrink-0 text-danger"
+                title="Microphone muted"
+              />
+              <input
+                v-if="!p.isYou"
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                class="w-24 shrink-0 accent-brand"
+                :value="voice.participantVolPct(p.identity)"
+                :title="'Volume for ' + p.name"
+                @input="onParticipantVolInput(p.identity, $event)"
+              />
+            </li>
+          </ul>
+        </template>
+        <button
+          v-else
+          class="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+          @click="joinActiveVoice()"
+        >
+          <Headphones :size="16" /> Join Voice
+        </button>
+      </div>
+    </div>
+    <div v-else class="flex h-full items-center justify-center p-8 text-center text-muted">
       <div v-if="guilds.workspace">
         <h1 class="text-xl font-semibold text-body">{{ guilds.workspace.guild.name }}</h1>
         <p class="mt-1 text-sm">Messages arrive in Phase 2 — pick a text channel to see the slot.</p>

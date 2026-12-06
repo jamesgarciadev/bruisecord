@@ -26,6 +26,9 @@
       <div class="discord-scroll flex-1 overflow-y-auto p-2 text-muted">
         <slot name="channels" />
       </div>
+      <!-- Voice connection panel (Bible §6.3 — above the user panel). GuildView fills this
+           while a voice session is active; an unfilled slot renders nothing. -->
+      <slot name="voice-panel" />
       <!-- User panel (52px) -->
       <div class="flex h-[52px] items-center gap-2 bg-rail px-2">
         <slot name="user-panel">

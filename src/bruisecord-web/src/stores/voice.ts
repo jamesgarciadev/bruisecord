@@ -24,7 +24,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const guilds = useGuildsStore()
 
   // ---- connection state ----
-  const status = ref<'idle' | 'connecting' | 'connected' | 'error'>('idle')
+  const status = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'>('idle')
   const errorMsg = ref('')
   const warnMsg = ref('')
   const channelId = ref<string | null>(null)
@@ -45,7 +45,8 @@ export const useVoiceStore = defineStore('voice', () => {
   // unlock tap and re-apply output routing / per-participant volumes live.
   const audioEls = new Map<string, { el: HTMLAudioElement; identity: string }>()
 
-  const inRoom = computed(() => status.value === 'connecting' || status.value === 'connected')
+  // connecting | connected | reconnecting — the user is still in the room in all three.
+  const inRoom = computed(() => status.value !== 'idle' && status.value !== 'error')
 
   // ---- participant board ----
   // Reads room.value (shallowRef) + roomVersion + activeSpeakers + guild member/presence state;
@@ -141,7 +142,7 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   // ---- join / leave ----
-  async function join(id: string): Promise<void> {
+  async function join(id: string, opts: { startMuted?: boolean } = {}): Promise<void> {
     // B1: ignore double-clicks while a join is in flight; no-op when re-joining the same room.
     if (status.value === 'connecting') return
     if (inRoom.value && channelId.value === id) return
@@ -200,6 +201,13 @@ export const useVoiceStore = defineStore('voice', () => {
       })
       r.on(RoomEvent.TrackMuted, () => refreshParticipants())
       r.on(RoomEvent.TrackUnmuted, () => refreshParticipants())
+      // Bible §11.1: surface LiveKit's automatic reconnection as its own state.
+      r.on(RoomEvent.Reconnecting, () => {
+        if (room.value === r) status.value = 'reconnecting'
+      })
+      r.on(RoomEvent.Reconnected, () => {
+        if (room.value === r) status.value = 'connected'
+      })
       r.on(RoomEvent.Disconnected, () => {
         // B1 stale-room guard: only tear down if THIS room is still the current one — a late
         // Disconnected from a replaced room must not clobber the new join's state or mic.
@@ -225,6 +233,10 @@ export const useVoiceStore = defineStore('voice', () => {
       if (!micHandle) {
         warnMsg.value =
           "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+      } else if (opts.startMuted) {
+        // Bible §6.3 step 5: respect the saved self-mute setting when joining.
+        micMuted.value = true
+        await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
       }
     } catch (e) {
       status.value = 'error'
