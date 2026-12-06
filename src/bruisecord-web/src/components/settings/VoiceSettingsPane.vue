@@ -314,9 +314,26 @@ const btnGhost =
         />
         Connection chimes — hear a tone when joining or leaving a voice channel
       </label>
+
+      <label class="mt-4 block">
+        <span :class="fieldLabel">Chime volume — {{ Math.round(audio.soundsVolume * 100) }}%</span>
+        <input
+          :class="rangeCls"
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          :disabled="!audio.connectionSounds"
+          :value="Math.round(audio.soundsVolume * 100)"
+          @input="audio.soundsVolume = Number(($event.target as HTMLInputElement).value) / 100"
+        />
+      </label>
+
       <p :class="hint">
-        Bruisecord's own synthesized cues — no sound files. If the browser blocks audio until you
-        interact with the page, a chime may stay silent until then.
+        Interface sounds are their own track — this volume is independent of Main volume under Output,
+        so muting or quieting voice never mutes alerts, and vice versa. Bruisecord's cues are
+        synthesized, no sound files. If the browser blocks audio until you interact with the page, a
+        chime may stay silent until then.
       </p>
     </section>
 

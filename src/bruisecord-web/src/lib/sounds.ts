@@ -14,6 +14,16 @@ export function setToneContext(c: AudioContext | null): void {
   ctx = c
 }
 
+let toneVolume = 1
+/**
+ * Chime volume (0..1) - Discord-style two-track model: interface/alert sounds
+ * get their own volume, independent of the voice master volume. Applied when
+ * a chime is scheduled; at/near zero the chime is silent.
+ */
+export function setToneVolume(v: number): void {
+  toneVolume = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1
+}
+
 interface Note {
   freq: number
   /** Seconds after "now" when the note starts. */
@@ -25,13 +35,14 @@ interface Note {
 
 function play(notes: Note[]): void {
   if (!ctx || ctx.state !== 'running') return
+  if (toneVolume <= 0.001) return // chime volume at/near zero == off
   for (const n of notes) {
     const t0 = ctx.currentTime + n.at
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
     osc.type = 'sine'
     osc.frequency.value = n.freq
-    const peak = n.peak ?? 0.14
+    const peak = (n.peak ?? 0.14) * toneVolume
     // Short attack + exponential decay: a soft blip without clicks or harsh
     // sustain. Exponential ramps can't touch zero, so 0.0001 is the floor.
     gain.gain.setValueAtTime(0.0001, t0)

@@ -7,7 +7,7 @@ import { startMic, stopMic } from '@/lib/mic'
 import type { MicHandle } from '@/lib/mic'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
-import { playJoinTone, playLeaveTone, setToneContext } from '@/lib/sounds'
+import { playJoinTone, playLeaveTone, setToneContext, setToneVolume } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -131,6 +131,7 @@ export const useVoiceStore = defineStore('voice', () => {
       if (!Ctx) return
       unlockCtx ??= new Ctx()
       setToneContext(unlockCtx) // connection chimes share this context; skipped while suspended
+      setToneVolume(audio.soundsVolume)
       await unlockCtx.resume()
     } catch {
       /* not fatal — the tap-to-enable banner covers it */
@@ -309,6 +310,9 @@ export const useVoiceStore = defineStore('voice', () => {
     () => audio.inputGain,
     (g) => micHandle?.setGain(g),
   )
+
+  // Chime volume applies live - its own track, independent of voice/master volume.
+  watch(() => audio.soundsVolume, (v) => setToneVolume(v))
 
   // Input device change mid-session: rebuild the mic pipeline, preserving mute state.
   // DECISION (D2, docs/voice-wiring-plan.md §1): pass the unlocked AudioContext so live input
