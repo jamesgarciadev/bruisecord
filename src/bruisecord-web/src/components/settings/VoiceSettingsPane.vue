@@ -302,6 +302,24 @@ const btnGhost =
       </div>
     </section>
 
+    <!-- ============ SOUNDS ============ -->
+    <section :class="card">
+      <h2 class="mb-3 text-base font-semibold text-header">Sounds</h2>
+      <label class="flex cursor-pointer items-center gap-2 text-sm text-body">
+        <input
+          type="checkbox"
+          class="h-4 w-4 accent-brand"
+          :checked="audio.connectionSounds"
+          @change="audio.setConnectionSounds(($event.target as HTMLInputElement).checked)"
+        />
+        Connection chimes — hear a tone when joining or leaving a voice channel
+      </label>
+      <p :class="hint">
+        Bruisecord's own synthesized cues — no sound files. If the browser blocks audio until you
+        interact with the page, a chime may stay silent until then.
+      </p>
+    </section>
+
     <p v-if="note" class="text-sm text-danger">{{ note }}</p>
     <p class="text-xs text-muted">
       Settings save automatically and apply live while you're in a voice channel. Camera and screen share

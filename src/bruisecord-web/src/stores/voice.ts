@@ -7,6 +7,7 @@ import { startMic, stopMic } from '@/lib/mic'
 import type { MicHandle } from '@/lib/mic'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
+import { playJoinTone, playLeaveTone, setToneContext } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -18,6 +19,12 @@ import { useGuildsStore } from '@/stores/guilds'
 // camera/video tiling and screen share are Phase 3 and deliberately not scaffolded here
 // (bible §0.2 rule 8: don't scaffold a later phase while an earlier one is unfinished).
 
+/** Where the user most recently disconnected from — drives the UI's "left X" flash. */
+export interface LastLeftInfo {
+  channelName: string
+  guildName: string
+}
+
 export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
@@ -28,6 +35,9 @@ export const useVoiceStore = defineStore('voice', () => {
   const errorMsg = ref('')
   const warnMsg = ref('')
   const channelId = ref<string | null>(null)
+  // Set by the Disconnected handler (before channelId is cleared) so the UI can show a
+  // brief "left X" confirmation; reset when a new join starts.
+  const lastLeft = ref<LastLeftInfo | null>(null)
 
   // ---- in-room state ----
   const micMuted = ref(false)
@@ -120,6 +130,7 @@ export const useVoiceStore = defineStore('voice', () => {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       if (!Ctx) return
       unlockCtx ??= new Ctx()
+      setToneContext(unlockCtx) // connection chimes share this context; skipped while suspended
       await unlockCtx.resume()
     } catch {
       /* not fatal — the tap-to-enable banner covers it */
@@ -131,6 +142,14 @@ export const useVoiceStore = defineStore('voice', () => {
     await unlockAudio()
     for (const v of audioEls.values()) void v.el.play().catch(() => undefined)
     soundLocked.value = false
+  }
+
+  // ---- connection chimes (gated by the audio store's "connection sounds" setting) ----
+  function chimeJoin(): void {
+    if (audio.connectionSounds) playJoinTone()
+  }
+  function chimeLeave(): void {
+    if (audio.connectionSounds) playLeaveTone()
   }
 
   function refreshParticipants(): void {
@@ -152,6 +171,7 @@ export const useVoiceStore = defineStore('voice', () => {
     const old = room.value
     room.value = null
     if (old) {
+      chimeLeave() // channel switch: the old room's Disconnected handler is suppressed by the stale-room guard
       void stopMic()
       micHandle = null
       await old.disconnect().catch(() => undefined)
@@ -159,6 +179,7 @@ export const useVoiceStore = defineStore('voice', () => {
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     errorMsg.value = ''
     warnMsg.value = ''
+    lastLeft.value = null
     micMuted.value = false
     soundLocked.value = false
     audioEls.clear()
@@ -212,6 +233,16 @@ export const useVoiceStore = defineStore('voice', () => {
         // B1 stale-room guard: only tear down if THIS room is still the current one — a late
         // Disconnected from a replaced room must not clobber the new join's state or mic.
         if (room.value !== r) return
+        // Remember where we were so the UI can show a brief "left X" confirmation —
+        // channelId is cleared right below (guild data is still valid at this point).
+        const ch = guilds.channels.find((c) => c.id === channelId.value)
+        lastLeft.value = ch
+          ? {
+              channelName: ch.name,
+              guildName: guilds.guilds.find((g) => g.id === ch.guildId)?.name ?? '',
+            }
+          : null
+        chimeLeave()
         void stopMic()
         micHandle = null
         status.value = 'idle'
@@ -224,6 +255,7 @@ export const useVoiceStore = defineStore('voice', () => {
 
       refreshParticipants()
       status.value = 'connected'
+      chimeJoin()
 
       micHandle = await startMic(r, {
         deviceId: audio.inputDeviceId || undefined,
@@ -335,6 +367,7 @@ export const useVoiceStore = defineStore('voice', () => {
     errorMsg,
     warnMsg,
     channelId,
+    lastLeft,
     micMuted,
     soundLocked,
     audioState,

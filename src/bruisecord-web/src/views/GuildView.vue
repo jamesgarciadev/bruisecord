@@ -345,7 +345,24 @@ watch(
   },
 )
 
+// Brief "left X" confirmation after a disconnect (the voice store sets lastLeft in
+// its Disconnected handler); hides itself after a few seconds.
+const disconnectFlash = ref(false)
+let flashTimer: number | null = null
+watch(
+  () => voice.lastLeft,
+  (info) => {
+    if (!info) return
+    disconnectFlash.value = true
+    if (flashTimer !== null) window.clearTimeout(flashTimer)
+    flashTimer = window.setTimeout(() => {
+      disconnectFlash.value = false
+    }, 2800)
+  },
+)
+
 onUnmounted(() => {
+  if (flashTimer !== null) window.clearTimeout(flashTimer)
   guilds.stop()
   // DECISION-NEEDED: leaving voice when the guild view unmounts is the minimal choice —
   // HomeView has no voice panel, so voice would otherwise keep running with no visible
@@ -717,6 +734,16 @@ onUnmounted(() => {
           </button>
         </div>
         <p v-if="voice.errorMsg" class="mt-1 break-words text-danger">{{ voice.errorMsg }}</p>
+      </div>
+      <div
+        v-else-if="voice.lastLeft && disconnectFlash"
+        class="flex items-center gap-2 border-t border-black/20 bg-rail px-2 py-1.5 text-xs text-muted"
+      >
+        <!-- Pairs with the leave chime (voice store); hides itself after a few seconds. -->
+        <PhoneOff :size="13" class="shrink-0" />
+        <span class="min-w-0 truncate">
+          Left {{ voice.lastLeft.channelName }}<template v-if="voice.lastLeft.guildName"> — {{ voice.lastLeft.guildName }}</template>
+        </span>
       </div>
     </template>
 

@@ -19,6 +19,8 @@ export interface AudioSettings {
   masterVolume: number
   /** identity -> 0..1 per-remote-participant playback volume (absent = 1) */
   participantVolumes: Record<string, number>
+  /** Play a chime when joining / leaving a voice channel (lib/sounds.ts) */
+  connectionSounds: boolean
 }
 
 const KEY = 'bruisecord.audioSettings.v1'
@@ -34,6 +36,7 @@ function load(): AudioSettings {
     inputGain: 1,
     masterVolume: 1,
     participantVolumes: {},
+    connectionSounds: true,
   }
   try {
     const raw = localStorage.getItem(KEY)
@@ -46,6 +49,7 @@ function load(): AudioSettings {
       masterVolume: clamp(p.masterVolume ?? 1, 0, 1),
       participantVolumes:
         p.participantVolumes && typeof p.participantVolumes === 'object' ? p.participantVolumes : {},
+      connectionSounds: p.connectionSounds !== false,
     }
   } catch {
     return def
@@ -60,6 +64,7 @@ export const useAudioStore = defineStore('audio', () => {
   const inputGain = ref(initial.inputGain)
   const masterVolume = ref(initial.masterVolume)
   const participantVolumes = ref<Record<string, number>>(initial.participantVolumes)
+  const connectionSounds = ref(initial.connectionSounds)
 
   function save(): void {
     try {
@@ -69,6 +74,7 @@ export const useAudioStore = defineStore('audio', () => {
         inputGain: inputGain.value,
         masterVolume: masterVolume.value,
         participantVolumes: participantVolumes.value,
+        connectionSounds: connectionSounds.value,
       }
       localStorage.setItem(KEY, JSON.stringify(snapshot))
     } catch {
@@ -78,9 +84,13 @@ export const useAudioStore = defineStore('audio', () => {
 
   // One deep watch for the app's lifetime persists every mutation (including nested
   // per-participant volume edits). Mirrors the legacy singleton's deep watch.
-  watch([inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes], () => save(), {
-    deep: true,
-  })
+  watch(
+    [inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes, connectionSounds],
+    () => save(),
+    {
+      deep: true,
+    },
+  )
 
   function participantVolume(identity: string): number {
     return clamp(participantVolumes.value[identity] ?? 1, 0, 1)
@@ -115,6 +125,10 @@ export const useAudioStore = defineStore('audio', () => {
     masterVolume.value = clamp(v, 0, 1)
   }
 
+  function setConnectionSounds(enabled: boolean): void {
+    connectionSounds.value = enabled
+  }
+
   async function listInputDevices(): Promise<MediaDeviceInfo[]> {
     const all = await navigator.mediaDevices.enumerateDevices()
     return all.filter((d) => d.kind === 'audioinput')
@@ -137,6 +151,7 @@ export const useAudioStore = defineStore('audio', () => {
     inputGain,
     masterVolume,
     participantVolumes,
+    connectionSounds,
     // per-participant volume
     participantVolume,
     setParticipantVolume,
@@ -147,6 +162,7 @@ export const useAudioStore = defineStore('audio', () => {
     setOutputDevice,
     setInputGain,
     setMasterVolume,
+    setConnectionSounds,
     // device enumeration
     listInputDevices,
     listOutputDevices,
