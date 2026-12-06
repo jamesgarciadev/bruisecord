@@ -16,7 +16,6 @@ import {
   Languages,
   LogOut,
   MessageSquare,
-  Mic,
   Monitor,
   Palette,
   Pencil,

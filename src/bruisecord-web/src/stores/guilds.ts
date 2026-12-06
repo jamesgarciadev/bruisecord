@@ -13,7 +13,7 @@ import {
   type PresenceDto,
   type ReadyDto,
 } from '@/lib/api'
-import { connectGateway, onGatewayEvent } from '@/lib/gateway'
+import { connectGateway, onGatewayEvent, type GatewayEvents } from '@/lib/gateway'
 
 export interface GuildWorkspace {
   guild: GuildDto
@@ -111,10 +111,10 @@ export const useGuildsStore = defineStore('guilds', () => {
     if (connected.value) return
     connected.value = true
     const offs: Array<() => void> = []
-    const on = <K extends Parameters<typeof onGatewayEvent>[0]>(
+    const on = <K extends keyof GatewayEvents>(
       event: K,
-      handler: (payload: any) => void,
-    ) => offs.push(onGatewayEvent(event as any, handler as any))
+      handler: (payload: GatewayEvents[K]) => void,
+    ) => offs.push(onGatewayEvent(event, handler))
 
     on('ready', (ready) => hydrate(ready))
     on('guild.created', (g) => {
