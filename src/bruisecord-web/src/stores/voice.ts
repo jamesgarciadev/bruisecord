@@ -275,6 +275,7 @@ export const useVoiceStore = defineStore('voice', () => {
       micHandle = await startMic(r, {
         deviceId: audio.inputDeviceId || undefined,
         gain: audio.inputGain,
+        noiseSuppression: audio.noiseSuppression,
         audioContext: unlockCtx,
       })
       if (!micHandle) {
@@ -380,6 +381,7 @@ export const useVoiceStore = defineStore('voice', () => {
     micHandle = await startMic(r, {
       deviceId: audio.inputDeviceId || undefined,
       gain: audio.inputGain,
+      noiseSuppression: audio.noiseSuppression,
       audioContext: unlockCtx,
     })
     if (keepMuted && r.localParticipant) {
@@ -387,7 +389,9 @@ export const useVoiceStore = defineStore('voice', () => {
     }
   }
 
-  watch(() => audio.inputDeviceId, () => {
+  // Input device OR noise-suppression change mid-session: rebuild the capture pipeline
+  // (serialized below, so rapid toggles can't interleave two startMic calls).
+  watch(() => [audio.inputDeviceId, audio.noiseSuppression], () => {
     if (micRebuildQueued) {
       micRebuildPending = true
       return

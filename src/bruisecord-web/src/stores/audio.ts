@@ -23,6 +23,8 @@ export interface AudioSettings {
   connectionSounds: boolean
   /** 0..1 - chime volume; its own track, independent of masterVolume (interface sounds vs voice). */
   soundsVolume: number
+  /** Browser noise suppression on mic capture (standard constraint; true = livekit/Chrome default). */
+  noiseSuppression: boolean
 }
 
 const KEY = 'bruisecord.audioSettings.v1'
@@ -40,6 +42,7 @@ function load(): AudioSettings {
     participantVolumes: {},
     connectionSounds: true,
     soundsVolume: 1,
+    noiseSuppression: true,
   }
   try {
     const raw = localStorage.getItem(KEY)
@@ -54,6 +57,7 @@ function load(): AudioSettings {
         p.participantVolumes && typeof p.participantVolumes === 'object' ? p.participantVolumes : {},
       connectionSounds: p.connectionSounds !== false,
       soundsVolume: clamp(p.soundsVolume ?? 1, 0, 1),
+      noiseSuppression: p.noiseSuppression !== false,
     }
   } catch {
     return def
@@ -70,6 +74,7 @@ export const useAudioStore = defineStore('audio', () => {
   const participantVolumes = ref<Record<string, number>>(initial.participantVolumes)
   const connectionSounds = ref(initial.connectionSounds)
   const soundsVolume = ref(initial.soundsVolume)
+  const noiseSuppression = ref(initial.noiseSuppression)
 
   function save(): void {
     try {
@@ -81,6 +86,7 @@ export const useAudioStore = defineStore('audio', () => {
         participantVolumes: participantVolumes.value,
         connectionSounds: connectionSounds.value,
         soundsVolume: soundsVolume.value,
+        noiseSuppression: noiseSuppression.value,
       }
       localStorage.setItem(KEY, JSON.stringify(snapshot))
     } catch {
@@ -91,7 +97,7 @@ export const useAudioStore = defineStore('audio', () => {
   // One deep watch for the app's lifetime persists every mutation (including nested
   // per-participant volume edits). Mirrors the legacy singleton's deep watch.
   watch(
-    [inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes, connectionSounds, soundsVolume],
+    [inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes, connectionSounds, soundsVolume, noiseSuppression],
     () => save(),
     {
       deep: true,
@@ -140,6 +146,11 @@ export const useAudioStore = defineStore('audio', () => {
     soundsVolume.value = clamp(v, 0, 1)
   }
 
+  /** Input profile: browser noise suppression on/off (applies at capture; mid-call changes rebuild the mic). */
+  function setNoiseSuppression(v: boolean): void {
+    noiseSuppression.value = v
+  }
+
   async function listInputDevices(): Promise<MediaDeviceInfo[]> {
     const all = await navigator.mediaDevices.enumerateDevices()
     return all.filter((d) => d.kind === 'audioinput')
@@ -164,6 +175,7 @@ export const useAudioStore = defineStore('audio', () => {
     participantVolumes,
     connectionSounds,
     soundsVolume,
+    noiseSuppression,
     // per-participant volume
     participantVolume,
     setParticipantVolume,
@@ -176,6 +188,7 @@ export const useAudioStore = defineStore('audio', () => {
     setMasterVolume,
     setConnectionSounds,
     setSoundsVolume,
+    setNoiseSuppression,
     // device enumeration
     listInputDevices,
     listOutputDevices,

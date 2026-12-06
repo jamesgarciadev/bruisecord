@@ -33,6 +33,7 @@ import {
 
 import AppShell from '@/components/layout/AppShell.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
+import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useVoiceStore } from '@/stores/voice'
@@ -341,6 +342,17 @@ const voiceStatusText = computed(() => {
 })
 
 const settingsOpen = ref(false)
+
+// Quick device menus (Discord-style popovers off the user-panel chevrons) —
+// one open at a time; the gear button still opens the full settings overlay.
+const quickMenu = ref<'input' | 'output' | null>(null)
+function toggleQuickMenu(kind: 'input' | 'output'): void {
+  quickMenu.value = quickMenu.value === kind ? null : kind
+}
+function openVoiceSettings(): void {
+  settingsOpen.value = true
+  quickMenu.value = null
+}
 
 watch(guildId, (id) => { if (id) void guilds.selectGuild(id) }, { immediate: true })
 
@@ -681,14 +693,14 @@ onUnmounted(() => {
           <MicOff v-if="micButtonMuted" :size="17" />
           <Mic v-else :size="17" />
         </button>
-        <!-- Device chevrons: open User Settings → Voice & Video (the overlay defaults to it). -->
-        <button
-          class="-ml-1.5 rounded p-0.5 text-muted transition-colors hover:bg-hover hover:text-body"
-          title="Voice devices — open Voice &amp; video settings"
-          @click="settingsOpen = true"
-        >
-          <ChevronDown :size="12" />
-        </button>
+        <!-- Input quick menu: device / profile / volume / level (Discord-style popover). -->
+        <VoiceDeviceMenu
+          kind="input"
+          :open="quickMenu === 'input'"
+          @toggle="toggleQuickMenu('input')"
+          @close="quickMenu = null"
+          @open-settings="openVoiceSettings()"
+        />
         <!-- Headphones + device chevron. Deafen is live (PR-3, bible §6.4): it silences
              remote audio and auto-mutes the mic; undeafen leaves the mic muted. -->
         <button
@@ -700,13 +712,14 @@ onUnmounted(() => {
           <HeadphoneOff v-if="deafenButtonOn" :size="17" />
           <Headphones v-else :size="17" />
         </button>
-        <button
-          class="-ml-1.5 rounded p-0.5 text-muted transition-colors hover:bg-hover hover:text-body"
-          title="Audio devices — open Voice &amp; video settings"
-          @click="settingsOpen = true"
-        >
-          <ChevronDown :size="12" />
-        </button>
+        <!-- Output quick menu: device / volume (Discord-style popover). -->
+        <VoiceDeviceMenu
+          kind="output"
+          :open="quickMenu === 'output'"
+          @toggle="toggleQuickMenu('output')"
+          @close="quickMenu = null"
+          @open-settings="openVoiceSettings()"
+        />
         <!-- Settings gear (bottom, like the sample) — opens the full settings overlay -->
         <button
           class="rounded p-1 text-muted transition-colors hover:bg-hover hover:text-body"

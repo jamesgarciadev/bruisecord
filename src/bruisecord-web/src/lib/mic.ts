@@ -52,6 +52,14 @@ export async function stopMic(): Promise<void> {
   }
 }
 
+/** Map store capture settings to livekit-client capture options (undefined = SDK/browser default). */
+function captureOpts(opts: { deviceId?: string; noiseSuppression?: boolean }) {
+  const o: { deviceId?: { exact: string }; noiseSuppression?: boolean } = {}
+  if (opts.deviceId) o.deviceId = { exact: opts.deviceId }
+  if (opts.noiseSuppression !== undefined) o.noiseSuppression = opts.noiseSuppression
+  return o.deviceId || o.noiseSuppression !== undefined ? o : undefined
+}
+
 /**
  * Start the mic pipeline for this room per settings. Returns a handle, or null when no
  * audio could be published (permission denied / device gone). Any previous pipeline is
@@ -59,7 +67,7 @@ export async function stopMic(): Promise<void> {
  */
 export async function startMic(
   room: LKRoom,
-  opts: { deviceId?: string; gain: number; audioContext?: AudioContext | null },
+  opts: { deviceId?: string; gain: number; noiseSuppression?: boolean; audioContext?: AudioContext | null },
 ): Promise<MicHandle | null> {
   const lp = room.localParticipant
   if (!lp) return null
@@ -67,13 +75,14 @@ export async function startMic(
 
   try {
     if (opts.gain === 1) {
-      // SDK path — device pinning via capture options, source tagging handled by the SDK.
-      await lp.setMicrophoneEnabled(true, opts.deviceId ? { deviceId: { exact: opts.deviceId } } : undefined)
+      // SDK path — device pinning + capture processing via options; source tagging handled by the SDK.
+      await lp.setMicrophoneEnabled(true, captureOpts(opts))
       active = { lp, custom: false, stream: null, ctx: null, ownsCtx: false, gainNode: null }
     } else {
       // Gain path — route capture through a WebAudio GainNode before publishing.
       const constraints: MediaTrackConstraints = {}
       if (opts.deviceId) constraints.deviceId = { exact: opts.deviceId }
+      if (opts.noiseSuppression !== undefined) constraints.noiseSuppression = opts.noiseSuppression
       const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
 
       // Prefer the caller's already-unlocked context (created inside a user gesture — see
@@ -102,7 +111,7 @@ export async function startMic(
           '[mic] AudioContext not running (mobile autoplay policy?) — falling back to SDK mic path; input gain will apply after rejoin.',
         )
         stream.getTracks().forEach((t) => t.stop())
-        await lp.setMicrophoneEnabled(true, opts.deviceId ? { deviceId: { exact: opts.deviceId } } : undefined)
+        await lp.setMicrophoneEnabled(true, captureOpts(opts))
         active = { lp, custom: false, stream: null, ctx: null, ownsCtx: false, gainNode: null }
       } else {
         const src = ctx.createMediaStreamSource(stream)

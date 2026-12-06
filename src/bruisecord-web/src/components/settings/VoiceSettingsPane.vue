@@ -6,9 +6,10 @@
 // — restyled to match User Settings and switched from the legacy reactive()
 // singleton to the Pinia audio store. The legacy /mic-test route does not exist
 // in bruisecord-web, so its dead-zeros hint points at switching devices instead.
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { useAudioStore } from '@/stores/audio'
+import { useMicPreview } from '@/composables/useMicPreview'
 
 interface Dev {
   deviceId: string
@@ -24,16 +25,16 @@ const secure = ref(true)
 const note = ref('')
 const sinkOk = ref(audio.sinkIdSupported())
 
-// ---------- input preview (captures the SELECTED device through the SAME gain chain we publish) ----------
-const previewing = ref(false)
-const levelPct = ref(0)
-const liveRms = ref(0)
-const deadZeros = ref(false)
-
-let pvStream: MediaStream | null = null
-let pvCtx: AudioContext | null = null
-let pvTimer: number | null = null
-let pvRaf: number | null = null
+// ---------- input preview (shared composable — same analyser chain as the Input quick menu) ----------
+const {
+  previewing,
+  levelPct,
+  liveRms,
+  deadZeros,
+  error: previewError,
+  toggle: togglePreview,
+  stopPreview,
+} = useMicPreview()
 
 function toDevs(list: MediaDeviceInfo[]): Dev[] {
   return list.map((d) => ({ deviceId: d.deviceId, label: d.label || '(no label — grant microphone access to see names)' }))
@@ -59,93 +60,6 @@ async function grantAndList(): Promise<void> {
     note.value = `Mic access failed: ${e instanceof DOMException ? `${e.name}: ${e.message}` : String(e)}`
   }
 }
-
-function stopPreview(): void {
-  if (pvTimer !== null) window.clearTimeout(pvTimer)
-  pvTimer = null
-  if (pvRaf !== null) cancelAnimationFrame(pvRaf)
-  pvRaf = null
-  pvStream?.getTracks().forEach((t) => t.stop())
-  pvStream = null
-  void pvCtx?.close().catch(() => undefined)
-  pvCtx = null
-  previewing.value = false
-  levelPct.value = 0
-  liveRms.value = 0
-  deadZeros.value = false
-}
-
-async function startPreview(): Promise<void> {
-  if (previewing.value) return
-  stopPreview()
-  try {
-    const constraints: MediaTrackConstraints = {}
-    if (audio.inputDeviceId) constraints.deviceId = { exact: audio.inputDeviceId }
-    pvStream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!Ctx) throw new Error('AudioContext unsupported')
-    pvCtx = new Ctx()
-    await pvCtx.resume().catch(() => undefined)
-    // Same chain as the publish path: source -> GainNode(settings gain) -> analyser.
-    const src = pvCtx.createMediaStreamSource(pvStream)
-    const g = pvCtx.createGain()
-    g.gain.value = audio.inputGain
-    const an = pvCtx.createAnalyser()
-    an.fftSize = 2048
-    src.connect(g)
-    g.connect(an)
-    const buf = new Float32Array(an.fftSize)
-
-    let allZeroMs = 0
-    let lastT = performance.now()
-    const tick = (): void => {
-      if (!an || !pvCtx) return
-      an.getFloatTimeDomainData(buf)
-      let s = 0
-      let p = 0
-      for (const sample of buf) {
-        const v = Math.abs(sample)
-        if (v > 0) allZeroMs = 0
-        s += sample * sample
-        if (v > p) p = v
-      }
-      const now = performance.now()
-      if (allZeroMs === 0 && p === 0) allZeroMs = now - lastT // start counting exact-zero time
-      else if (p === 0) allZeroMs += now - lastT
-      lastT = now
-      deadZeros.value = allZeroMs > 1500
-      const rms = Math.sqrt(s / buf.length)
-      liveRms.value = rms
-      levelPct.value = Math.min(100, p * 250)
-      pvRaf = requestAnimationFrame(tick)
-    }
-    tick()
-    previewing.value = true
-    // keep the gain node in sync while preview runs (slider changes mid-preview)
-    pvTimer = window.setInterval(() => {
-      if (g && Math.abs(g.gain.value - audio.inputGain) > 0.001) g.gain.value = audio.inputGain
-    }, 250)
-  } catch (e) {
-    note.value = `Preview failed: ${e instanceof DOMException ? `${e.name}: ${e.message}` : String(e)} — is the device still connected?`
-    stopPreview()
-  }
-}
-
-function togglePreview(): void {
-  if (previewing.value) stopPreview()
-  else void startPreview()
-}
-
-// Restart preview when the selected input device changes mid-preview.
-watch(
-  () => audio.inputDeviceId,
-  () => {
-    if (previewing.value) {
-      stopPreview()
-      void startPreview()
-    }
-  },
-)
 
 // ---------- output test tone ----------
 const tonePlaying = ref(false)
@@ -338,6 +252,7 @@ const btnGhost =
     </section>
 
     <p v-if="note" class="text-sm text-danger">{{ note }}</p>
+    <p v-if="previewError" class="text-sm text-danger">{{ previewError }}</p>
     <p class="text-xs text-muted">
       Settings save automatically and apply live while you're in a voice channel. Camera and screen share
       arrive in a later phase.
