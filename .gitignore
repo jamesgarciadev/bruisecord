@@ -39,8 +39,8 @@ unsloth-tmp/
 Docker/log/
 dev-web.log
 
-# --- Internal handover doc (not for the repo) ---
-handover.md
+# --- Internal agent checkpoint (not for the repo) ---
+CHECKPOINT.md
 
 # --- OS / editor ---
 .DS_Store
