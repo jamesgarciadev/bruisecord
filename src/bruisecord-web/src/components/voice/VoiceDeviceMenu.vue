@@ -25,7 +25,7 @@ const emit = defineEmits<{
 }>()
 
 const audio = useAudioStore()
-const { levelPct, liveRms, deadZeros, startPreview, stopPreview } = useMicPreview()
+const { levelPct, deadZeros, startPreview, stopPreview } = useMicPreview()
 
 interface Dev {
   deviceId: string
@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
 
     <div
       v-if="open"
-      class="absolute bottom-full left-0 z-50 mb-2 w-64 rounded-lg border border-black/30 bg-floating py-2 shadow-xl"
+      class="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-lg border border-black/30 bg-floating py-2 shadow-xl"
       role="menu"
     >
       <!-- Current device row -->
@@ -165,10 +165,10 @@ onBeforeUnmount(() => {
         @click="expanded = expanded === 'devices' ? null : 'devices'"
       >
         <span class="min-w-0">
-          <span class="block text-[11px] font-semibold uppercase tracking-wide text-muted">
+          <span class="block text-sm font-semibold text-body">
             {{ kind === 'input' ? 'Input Device' : 'Output Device' }}
           </span>
-          <span class="block truncate text-sm text-body">{{ currentDeviceLabel }}</span>
+          <span class="block truncate text-sm text-muted">{{ currentDeviceLabel }}</span>
         </span>
         <ChevronDown v-if="expanded === 'devices'" :size="14" class="shrink-0 text-muted" />
         <ChevronRight v-else :size="14" class="shrink-0 text-muted" />
@@ -223,17 +223,14 @@ onBeforeUnmount(() => {
 
       <!-- Input profile (input only) -->
       <template v-if="kind === 'input'">
-        <div class="my-1 border-t border-black/20" />
         <button
           class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors hover:bg-hover"
           role="menuitem"
           @click="expanded = expanded === 'profile' ? null : 'profile'"
         >
           <span class="min-w-0">
-            <span class="block text-[11px] font-semibold uppercase tracking-wide text-muted">
-              Input Profile
-            </span>
-            <span class="block truncate text-sm text-body">{{ profileLabel }}</span>
+            <span class="block text-sm font-semibold text-body">Input Profile</span>
+            <span class="block truncate text-sm text-muted">{{ profileLabel }}</span>
           </span>
           <ChevronDown v-if="expanded === 'profile'" :size="14" class="shrink-0 text-muted" />
           <ChevronRight v-else :size="14" class="shrink-0 text-muted" />
@@ -263,12 +260,9 @@ onBeforeUnmount(() => {
       <!-- Volume -->
       <div class="my-1 border-t border-black/20" />
       <div class="px-3 py-1.5">
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-semibold uppercase tracking-wide text-muted">
-            {{ kind === 'input' ? 'Input Volume' : 'Output Volume' }}
-          </span>
-          <span class="text-[11px] text-muted">{{ volumePct }}%</span>
-        </div>
+        <span class="block text-sm font-semibold text-body">
+          {{ kind === 'input' ? 'Input Volume' : 'Output Volume' }}
+        </span>
         <input
           type="range"
           class="mt-1.5 w-full accent-brand"
@@ -283,17 +277,21 @@ onBeforeUnmount(() => {
 
       <!-- Input level meter (input only) — shared composable with the settings pane -->
       <div v-if="kind === 'input'" class="px-3 py-1.5">
-        <div class="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Input Level</div>
-        <div class="flex items-center gap-2">
-          <div class="flex h-2 flex-1 items-center gap-[2px]">
-            <span
-              v-for="i in 12"
-              :key="i"
-              class="h-full flex-1 rounded-[1px] transition-colors"
-              :class="i * 8 <= levelPct ? (i >= 10 ? 'bg-danger' : 'bg-status-online') : 'bg-composer'"
-            />
-          </div>
-          <span class="w-8 text-right text-[10px] text-muted">{{ liveRms.toFixed(2) }}</span>
+        <div class="mb-1.5 text-sm font-semibold text-body">Input Level</div>
+        <div
+          class="flex h-3 items-stretch gap-[2px]"
+          role="meter"
+          :aria-valuenow="Math.round(levelPct)"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-label="Input level"
+        >
+          <span
+            v-for="i in 30"
+            :key="i"
+            class="flex-1 rounded-[1px] transition-colors"
+            :class="i * (100 / 30) <= levelPct ? (i >= 26 ? 'bg-danger' : 'bg-status-online') : 'bg-composer'"
+          />
         </div>
         <p v-if="deadZeros" class="mt-1 text-[10px] text-muted">
           No signal — check the device or its system level.
