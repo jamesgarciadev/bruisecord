@@ -104,7 +104,14 @@ dotnet run --project src/Brucecord.Api
 ./dev-web.cmd        # or: pnpm install && pnpm --filter bruisecord-web dev
 ```
 
-The Vite dev server proxies `/api`, `/hubs` (SignalR websockets) and `/livekit` to the API, so the frontend never hardcodes hosts. WebRTC between devices on your LAN needs HTTPS — use `mkcert`, or test on `localhost` only.
+The Vite dev server proxies `/api`, `/hubs` (SignalR websockets) and `/livekit` to the API, so the frontend never hardcodes hosts.
+
+### Testing on other devices (LAN)
+
+Vite already binds `0.0.0.0`, so another device on the same network can open `http://<your-LAN-IP>:5173` once inbound TCP 5173 is allowed through the firewall. Two voice gotchas:
+
+- **LiveKit media IP** — the dev LiveKit container auto-detects a Docker-internal IP that LAN devices can't route to. Set `LIVEKIT_NODE_IP=<your-LAN-IP>` in your env file (`deploy/.env`) and recreate it: `docker compose -f deploy/compose.dev.yml --env-file deploy/.env up -d livekit`. Signaling and HTTP are fine through the Vite proxy, but WebRTC media (UDP 7882 / TCP 7881) connects straight to that advertised IP.
+- **HTTPS for the mic** — browsers only allow `getUserMedia` in a secure context, so on other devices a plain `http://` page loads and signs in fine but the mic is blocked. Use `mkcert` (wire the cert into `server.https` in `vite.config.ts`), or Tailscale Serve (`https://<machine>.ts.net` — already in `allowedHosts`), or on Android Chrome the `#unsafely-treat-insecure-origin-as-secure` flag.
 
 ### Tests
 

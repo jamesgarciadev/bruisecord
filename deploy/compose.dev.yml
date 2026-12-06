@@ -63,7 +63,11 @@ services:
   livekit:
     image: livekit/livekit-server:latest
     container_name: bruisecord-livekit
-    command: --dev --bind 0.0.0.0
+    # node_ip = the address clients dial for WebRTC media (advertised in SDP). Auto-detected
+    # inside the container it's a Docker-internal IP that LAN devices can't route to — set
+    # LIVEKIT_NODE_IP in your env file to this machine's LAN (or Tailscale) IP for
+    # multi-device testing. The default keeps localhost-only testing working.
+    command: --dev --bind 0.0.0.0 --node-ip ${LIVEKIT_NODE_IP:-127.0.0.1}
     ports:
       - "7880:7880"       # signaling (HTTP/WSS)
       - "7881:7881"       # RTC TCP
