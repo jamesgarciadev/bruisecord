@@ -16,10 +16,9 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# str0m's crypto backend is chosen per platform so neither one needs extra build tools:
-# - Windows (dev, windows-gnu, no C compiler): the OS crypto API. The default aws-lc-rs backend,
-#   and the rust-crypto one (through dimpl's rcgen feature), both need a C compiler.
-# - Linux (CI, production): aws-lc-rs, str0m's default. Needs only a C compiler.
+# str0m's crypto backend is chosen per platform:
+# - Windows (dev): the OS crypto API, which has no C code to compile.
+# - Linux (CI, production): aws-lc-rs, str0m's default. Needs a C compiler.
 [target.'cfg(windows)'.dependencies]
 str0m = { version = "0.26", default-features = false, features = ["wincrypto"] }
 
@@ -28,3 +27,7 @@ str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+# Unoptimized encryption is slow enough that the 20-person test runs out of CPU on a busy machine.
+[profile.dev.package."*"]
+opt-level = 2

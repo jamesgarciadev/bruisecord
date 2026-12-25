@@ -22,6 +22,7 @@ const MAX_DATAGRAM: usize = 2048;
 enum Command {
     Join(Box<JoinRequest>, oneshot::Sender<Result<Joined, ErrorCode>>),
     SetMuted(PeerId, bool),
+    Detach(PeerId),
     Leave(PeerId),
 }
 
@@ -34,12 +35,13 @@ pub struct Gauges {
 
 #[derive(Clone)]
 pub struct MediaHandle {
-    // Unbounded so that `Membership::drop` can always deliver `Leave`. Senders are rate limited.
+    // Unbounded so that `Membership::drop` can always deliver `Detach`. Senders are rate limited.
     commands: mpsc::UnboundedSender<Command>,
     pub gauges: Arc<Gauges>,
 }
 
-/// A place in a room. Dropping it leaves, however the connection's task ended.
+/// A seat in a room. Dropping it without calling [`Membership::leave`] counts as losing the
+/// connection, however the task ended: the seat is held for a while so the user can reconnect.
 pub struct Membership {
     id: PeerId,
     commands: mpsc::UnboundedSender<Command>,
@@ -49,11 +51,16 @@ impl Membership {
     pub fn set_muted(&self, muted: bool) {
         let _ = self.commands.send(Command::SetMuted(self.id, muted));
     }
+
+    /// Gives up the seat at once.
+    pub fn leave(self) {
+        let _ = self.commands.send(Command::Leave(self.id));
+    }
 }
 
 impl Drop for Membership {
     fn drop(&mut self) {
-        let _ = self.commands.send(Command::Leave(self.id));
+        let _ = self.commands.send(Command::Detach(self.id));
     }
 }
 
@@ -151,6 +158,7 @@ impl MediaServer {
                 },
                 () = sleep_until(wake_at) => self.engine.handle_timeout(Instant::now()),
             }
+            self.update_gauges();
             self.flush().await;
         }
     }
@@ -166,8 +174,12 @@ impl MediaServer {
                 }
             }
             Command::SetMuted(id, muted) => self.engine.set_muted(id, muted, now),
+            Command::Detach(id) => self.engine.detach(id, now),
             Command::Leave(id) => self.engine.leave(id, now),
         }
+    }
+
+    fn update_gauges(&self) {
         let counts = self.engine.counts();
         self.gauges.rooms.store(counts.rooms, Ordering::Relaxed);
         self.gauges

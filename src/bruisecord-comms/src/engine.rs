@@ -20,6 +20,9 @@ use crate::rebase::Rebaser;
 
 /// How long a new participant gets to bring up ICE and DTLS.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long someone keeps their seat after losing signaling. str0m gives up on dead media after
+/// about as long, so a lost network and a lost WebSocket get the same time to come back.
+pub const RECONNECT_GRACE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PeerId(u64);
@@ -58,6 +61,8 @@ struct Peer {
     events: mpsc::Sender<ServerMessage>,
     joined_at: Instant,
     connected: bool,
+    /// When signaling was lost. Audio carries on meanwhile, if it still works.
+    detached_at: Option<Instant>,
     wake_at: Instant,
 }
 
@@ -120,19 +125,27 @@ impl Engine {
             events,
         } = request;
 
-        // One voice channel per user across all guilds: the newest join wins.
+        // One voice channel per user across all guilds: the newest join wins. In the same room it
+        // takes over the old seat, so reconnecting isn't announced as leaving and joining.
         let previous = self
             .peers
             .iter()
             .find(|(_, p)| p.user_id == access.user_id)
-            .map(|(id, _)| *id);
-        if let Some(previous) = previous {
-            self.doomed.push((
-                previous,
-                ErrorCode::Replaced,
-                "You joined voice from somewhere else.",
-            ));
-            self.settle_room(now);
+            .map(|(id, p)| (*id, p.room == access.room));
+        let goodbye =
+            ServerMessage::error(ErrorCode::Replaced, "You joined voice from somewhere else.");
+        let mut seat = None;
+        match previous {
+            Some((previous, true)) => {
+                let old = self.take_out(previous).expect("just found");
+                seat = Some((previous, old.muted));
+                self.close(old, Some(goodbye), now);
+            }
+            Some((previous, false)) => {
+                self.remove(previous, Some(goodbye), now);
+                self.settle_room(now);
+            }
+            None => {}
         }
 
         let others = self.rooms.get(&access.room).cloned().unwrap_or_default();
@@ -162,6 +175,7 @@ impl Engine {
             events,
             joined_at: now,
             connected: false,
+            detached_at: None,
             wake_at: now,
         };
 
@@ -173,18 +187,32 @@ impl Engine {
                 muted: other.muted,
                 mid: newcomer.assign_slot(*other_id),
             });
-            let participant = Participant {
-                id: newcomer.user_id.clone(),
-                muted: newcomer.muted,
-                mid: other.assign_slot(id),
+            let news = match seat {
+                Some((previous, was_muted)) => {
+                    if let Some(slot) = other.slot_for(previous) {
+                        slot.speaker = Some(id);
+                        slot.rebaser.restart();
+                    }
+                    (was_muted != newcomer.muted).then(|| ServerMessage::ParticipantUpdated {
+                        id: newcomer.user_id.clone(),
+                        muted: newcomer.muted,
+                    })
+                }
+                None => Some(ServerMessage::ParticipantJoined {
+                    participant: Participant {
+                        id: newcomer.user_id.clone(),
+                        muted: newcomer.muted,
+                        mid: other.assign_slot(id),
+                    },
+                }),
             };
-            if !other.notify(ServerMessage::ParticipantJoined { participant }) {
+            if news.is_some_and(|news| !other.notify(news)) {
                 self.doomed
                     .push((*other_id, ErrorCode::Internal, "Signaling fell behind."));
             }
         }
 
-        tracing::info!(user = %newcomer.user_id, room = %newcomer.room, others = others.len(), "joined");
+        tracing::info!(user = %newcomer.user_id, room = %newcomer.room, others = others.len(), reconnected = seat.is_some(), "joined");
         self.rooms
             .entry(newcomer.room.clone())
             .or_default()
@@ -202,6 +230,15 @@ impl Engine {
     pub fn leave(&mut self, id: PeerId, now: Instant) {
         self.remove(id, None, now);
         self.settle_room(now);
+    }
+
+    /// Signaling was lost without a goodbye. Holds the seat for [`RECONNECT_GRACE`].
+    pub fn detach(&mut self, id: PeerId, now: Instant) {
+        if let Some(peer) = self.peers.get_mut(&id) {
+            tracing::info!(user = %peer.user_id, room = %peer.room, "signaling lost");
+            peer.detached_at = Some(now);
+            peer.wake_at = peer.wake_at.min(now + RECONNECT_GRACE);
+        }
     }
 
     pub fn set_muted(&mut self, id: PeerId, muted: bool, now: Instant) {
@@ -321,11 +358,7 @@ impl Engine {
                     }
                 }
                 Ok(Output::Timeout(at)) => {
-                    peer.wake_at = if peer.connected {
-                        at
-                    } else {
-                        at.min(peer.joined_at + CONNECT_TIMEOUT)
-                    };
+                    peer.wake_at = peer.deadline().map_or(at, |(deadline, _)| at.min(deadline));
                     break;
                 }
                 Ok(Output::Event(Event::RtpPacket(packet))) => self.inbox.push_back((id, packet)),
@@ -351,12 +384,10 @@ impl Engine {
                 }
             }
         }
-        if !peer.connected && now >= peer.joined_at + CONNECT_TIMEOUT {
-            self.doomed.push((
-                id,
-                ErrorCode::MediaLost,
-                "The media connection could not be established.",
-            ));
+        if let Some((deadline, message)) = peer.deadline()
+            && now >= deadline
+        {
+            self.doomed.push((id, ErrorCode::MediaLost, message));
         }
     }
 
@@ -394,16 +425,9 @@ impl Engine {
     }
 
     fn remove(&mut self, id: PeerId, goodbye: Option<ServerMessage>, now: Instant) {
-        let Some(mut peer) = self.peers.remove(&id) else {
+        let Some(peer) = self.take_out(id) else {
             return;
         };
-        self.routes.retain(|_, routed| *routed != id);
-        if let Some(members) = self.rooms.get_mut(&peer.room) {
-            members.retain(|member| *member != id);
-            if members.is_empty() {
-                self.rooms.remove(&peer.room);
-            }
-        }
         for other_id in self.others_in(&peer.room, id) {
             let other = self.peers.get_mut(&other_id).expect("room members exist");
             if let Some(slot) = other.slot_for(id) {
@@ -417,6 +441,24 @@ impl Engine {
             }
         }
 
+        self.close(peer, goodbye, now);
+    }
+
+    /// Removes a peer without telling anyone.
+    fn take_out(&mut self, id: PeerId) -> Option<Peer> {
+        let peer = self.peers.remove(&id)?;
+        self.routes.retain(|_, routed| *routed != id);
+        if let Some(members) = self.rooms.get_mut(&peer.room) {
+            members.retain(|member| *member != id);
+            if members.is_empty() {
+                self.rooms.remove(&peer.room);
+            }
+        }
+        Some(peer)
+    }
+
+    /// Ends the connection of a peer that is no longer in any room.
+    fn close(&mut self, mut peer: Peer, goodbye: Option<ServerMessage>, now: Instant) {
         let connected_for = now.saturating_duration_since(peer.joined_at);
         tracing::info!(user = %peer.user_id, room = %peer.room, ?goodbye, ?connected_for, "left");
         if let Some(goodbye) = goodbye {
@@ -436,9 +478,27 @@ impl Engine {
 }
 
 impl Peer {
-    /// Queues a room event. Returns `false` if the participant isn't reading them any more.
+    /// Queues a room event. Returns `false` if the participant has stopped reading them.
     fn notify(&self, message: ServerMessage) -> bool {
-        self.events.try_send(message).is_ok()
+        // A closed queue means signaling was lost: `detach` is on its way or already happened.
+        !matches!(
+            self.events.try_send(message),
+            Err(mpsc::error::TrySendError::Full(_))
+        )
+    }
+
+    /// When this peer has to go unless something changes, and why.
+    fn deadline(&self) -> Option<(Instant, &'static str)> {
+        let connect = (!self.connected).then(|| {
+            (
+                self.joined_at + CONNECT_TIMEOUT,
+                "The media connection could not be established.",
+            )
+        });
+        let reconnect = self
+            .detached_at
+            .map(|at| (at + RECONNECT_GRACE, "Signaling was lost."));
+        connect.into_iter().chain(reconnect).min()
     }
 
     fn slot_for(&mut self, speaker: PeerId) -> Option<&mut Slot> {

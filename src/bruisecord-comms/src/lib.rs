@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod config;
+mod dev;
 pub mod engine;
 pub mod media;
 pub mod negotiate;

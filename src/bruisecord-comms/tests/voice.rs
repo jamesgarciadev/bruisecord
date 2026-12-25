@@ -5,7 +5,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use bruisecord_comms::protocol::{ClientMessage, ErrorCode, ServerMessage};
-use common::{Client, Heard, TestServer, client_rtc, offer, send_raw};
+use common::network::Conditions;
+use common::{Client, Heard, LEVEL, TestServer, client_rtc, offer, send_raw};
 
 fn assert_gapless(heard: &[Heard]) {
     for pair in heard.windows(2) {
@@ -73,6 +74,8 @@ async fn two_participants_hear_each_other_on_the_announced_slots() {
     );
     assert_gapless(&ann.heard());
     assert_gapless(&bob.heard());
+    // Browsers show who is speaking from this.
+    assert!(ann.heard().iter().all(|h| h.level == Some(LEVEL)));
 }
 
 #[tokio::test]
@@ -84,7 +87,7 @@ async fn a_reused_slot_continues_seamlessly_with_the_next_speaker() {
     let first = expect_joined(&mut listener, "ann").await;
     ann.talk(true);
     listener.wait_to_hear("ann", 10).await;
-    drop(ann);
+    ann.leave().await;
     expect_left(&mut listener, "ann").await;
 
     let bob = server.join("room", "bob").await;
@@ -239,13 +242,12 @@ async fn a_full_room_turns_people_away() {
         .err();
     assert_eq!(error_code(rejected), ErrorCode::RoomFull);
 
-    drop(bob);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    bob.leave().await;
     server.join("room", "eve").await;
 }
 
 #[tokio::test]
-async fn joining_again_replaces_the_old_connection_even_in_a_full_room() {
+async fn joining_again_takes_over_the_seat_even_in_a_full_room() {
     let server = TestServer::start(2).await;
     let mut ann = server.join("room", "ann").await;
     let mut bob_old = server.join("room", "bob").await;
@@ -254,10 +256,122 @@ async fn joining_again_replaces_the_old_connection_even_in_a_full_room() {
     let bob_new = server.join("room", "bob").await;
     assert_eq!(error_code(bob_old.message().await), ErrorCode::Replaced);
     assert_eq!(bob_old.message().await, None);
-    expect_left(&mut ann, "bob").await;
-    expect_joined(&mut ann, "bob").await;
     ann.talk(true);
     bob_new.wait_to_hear("ann", 10).await;
+    bob_new.talk(true);
+    ann.wait_to_hear("bob", 10).await;
+
+    // The next thing ann is told is that bob left for good, so the switch was never announced.
+    bob_new.leave().await;
+    expect_left(&mut ann, "bob").await;
+}
+
+#[tokio::test]
+async fn joining_another_room_leaves_the_first_one() {
+    let server = TestServer::start(2).await;
+    let mut ann = server.join("one", "ann").await;
+    let _bob = server.join("one", "bob").await;
+    expect_joined(&mut ann, "bob").await;
+    let elsewhere = server.join("two", "bob").await;
+    expect_left(&mut ann, "bob").await;
+    assert!(elsewhere.participants.is_empty());
+}
+
+#[tokio::test]
+async fn losing_signaling_keeps_the_audio_and_reconnecting_goes_unnoticed() {
+    let server = TestServer::start(2).await;
+    let mut ann = server.join("room", "ann").await;
+    let mut bob = server.join("room", "bob").await;
+    let slot = expect_joined(&mut ann, "bob").await;
+    ann.talk(true);
+    bob.talk(true);
+    ann.wait_to_hear("bob", 10).await;
+
+    bob.drop_signaling();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ann.wait_to_hear("bob", 10).await;
+    bob.wait_to_hear("ann", 10).await;
+
+    // Joins muted this time: that change is the only thing ann should be told about.
+    let mut again = Client::join(&server, server.token("room", "bob"), "bob", true)
+        .await
+        .unwrap();
+    assert_eq!(again.participants[0].id, "ann");
+    again.wait_to_hear("ann", 10).await;
+    again.talk(true);
+    again.set_muted(false).await;
+    for muted in [true, false] {
+        let id = "bob".into();
+        let update = ServerMessage::ParticipantUpdated { id, muted };
+        assert_eq!(ann.message().await, Some(update));
+    }
+    ann.wait_to_hear("bob", 10).await;
+    assert!(ann.heard().iter().all(|h| h.mid == slot));
+    assert_gapless(&ann.heard());
+}
+
+#[tokio::test]
+async fn audio_returns_within_two_seconds_of_a_network_outage() {
+    let (server, network) = TestServer::start_behind_network(2).await;
+    let ann = server.join("room", "ann").await;
+    let bob = server.join("room", "bob").await;
+    ann.talk(true);
+    bob.wait_to_hear("ann", 10).await;
+
+    network.set(Conditions {
+        down: true,
+        ..Default::default()
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = bob.heard().len();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(bob.heard().len(), before, "the outage is real");
+
+    network.set(Conditions::default());
+    let back = Instant::now();
+    bob.wait_to_hear("ann", 1).await;
+    println!("audio returned after {:?}", back.elapsed());
+    assert!(back.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn a_lossy_jittery_network_still_carries_the_call() {
+    let (server, network) = TestServer::start_behind_network(2).await;
+    network.set(Conditions {
+        loss_percent: 5,
+        jitter: Duration::from_millis(30),
+        down: false,
+    });
+    let ann = server.join("room", "ann").await;
+    let bob = server.join("room", "bob").await;
+    ann.talk(true);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    let heard = bob.heard_from("ann");
+    let seqs: std::collections::BTreeSet<_> = heard.iter().map(|h| h.seq).collect();
+    assert_eq!(seqs.len(), heard.len(), "no packet arrives twice");
+    assert!(
+        heard.windows(2).any(|pair| pair[1].seq < pair[0].seq),
+        "the network really reorders"
+    );
+
+    // Lost packets must show up as gaps of the right size, or the browser can't conceal them.
+    let first = heard.iter().min_by_key(|h| h.seq).unwrap();
+    for h in &heard {
+        let frames = (h.seq - first.seq) as u32;
+        assert_eq!(h.time.wrapping_sub(first.time), frames * 960);
+    }
+
+    // Two trips at 5% loss each leave about 90%. The server itself must lose nothing.
+    let sent = seqs.last().unwrap() - seqs.first().unwrap() + 1;
+    let arrived = heard.len() as f64 / sent as f64;
+    println!(
+        "{:.1}% of {sent} packets arrived; joined in {:?} and {:?}",
+        arrived * 100.0,
+        ann.time_to_connect,
+        bob.time_to_connect
+    );
+    assert!((0.82..0.97).contains(&arrived), "{arrived}");
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bruisecord_comms::auth::Access;
-use bruisecord_comms::engine::{Engine, JoinRequest};
+use bruisecord_comms::engine::{Engine, JoinRequest, PeerId, RECONNECT_GRACE};
 use bruisecord_comms::negotiate::Negotiator;
 use bruisecord_comms::protocol::ServerMessage;
 use common::{client_rtc, offer};
@@ -20,11 +20,11 @@ use tokio::sync::mpsc;
 const SERVER: &str = "10.0.0.1:7891";
 
 struct Browser {
+    id: PeerId,
     rtc: Rtc,
     addr: SocketAddr,
     mic: Mid,
-    /// Kept open: the engine drops participants whose events nobody reads.
-    _events: mpsc::Receiver<ServerMessage>,
+    events: mpsc::Receiver<ServerMessage>,
 }
 
 impl Browser {
@@ -46,21 +46,22 @@ impl Browser {
             can_subscribe: true,
         };
         let peer = negotiator.accept(&sdp, now).unwrap();
-        let (events, _events) = mpsc::channel(16);
+        let (sender, events) = mpsc::channel(16);
         let request = JoinRequest {
             access,
             peer,
             muted: false,
-            events,
+            events: sender,
         };
         let joined = engine.join(request, now).unwrap();
         let answer = SdpAnswer::from_sdp_string(&joined.answer).unwrap();
         rtc.sdp_api().accept_answer(pending, answer).unwrap();
         Self {
+            id: joined.id,
             rtc,
             addr,
             mic,
-            _events,
+            events,
         }
     }
 
@@ -88,7 +89,13 @@ fn audio_is_forwarded_immediately_without_waiting_for_a_timer() {
         Browser::join(&mut engine, &negotiator, "ann", "10.0.0.2:1000", now),
         Browser::join(&mut engine, &negotiator, "bob", "10.0.0.3:1000", now),
     ];
-    run_for_two_seconds(&mut engine, &mut browsers, server, &mut now);
+    run_for(
+        Duration::from_secs(2),
+        &mut engine,
+        &mut browsers,
+        server,
+        &mut now,
+    );
     let [ann, bob] = &mut browsers;
     assert!(ann.rtc.is_connected() && bob.rtc.is_connected());
 
@@ -108,13 +115,46 @@ fn audio_is_forwarded_immediately_without_waiting_for_a_timer() {
     assert_eq!(to_bob, 1);
 }
 
-fn run_for_two_seconds(
+#[test]
+fn a_seat_is_held_for_the_grace_period_and_then_given_up() {
+    let server: SocketAddr = SERVER.parse().unwrap();
+    let mut now = Instant::now();
+    let mut engine = Engine::new(2);
+    let negotiator = Negotiator::new(vec![server], 2);
+    let mut browsers = [
+        Browser::join(&mut engine, &negotiator, "ann", "10.0.0.2:1000", now),
+        Browser::join(&mut engine, &negotiator, "bob", "10.0.0.3:1000", now),
+    ];
+    let mut run = |time, engine: &mut Engine, browsers: &mut _| {
+        run_for(time, engine, browsers, server, &mut now);
+        now
+    };
+    let lost_at = run(Duration::from_secs(2), &mut engine, &mut browsers);
+    while browsers[0].events.try_recv().is_ok() {}
+
+    // Bob's media stays healthy throughout; only his signaling is gone.
+    engine.detach(browsers[1].id, lost_at);
+    let almost = RECONNECT_GRACE - Duration::from_millis(100);
+    run(almost, &mut engine, &mut browsers);
+    assert_eq!(engine.counts().participants, 2);
+    assert!(browsers[0].events.try_recv().is_err());
+
+    run(Duration::from_millis(200), &mut engine, &mut browsers);
+    assert_eq!(engine.counts().participants, 1);
+    assert_eq!(
+        browsers[0].events.try_recv().unwrap(),
+        ServerMessage::ParticipantLeft { id: "bob".into() }
+    );
+}
+
+fn run_for(
+    time: Duration,
     engine: &mut Engine,
     browsers: &mut [Browser],
     server: SocketAddr,
     now: &mut Instant,
 ) {
-    for _ in 0..400 {
+    for _ in 0..time.as_millis() / 5 {
         *now += Duration::from_millis(5);
         for browser in browsers.iter_mut() {
             for datagram in browser.run(*now) {

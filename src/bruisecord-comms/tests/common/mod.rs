@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // Each test binary uses a different part of this.
 
+pub mod network;
+
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,10 +15,11 @@ use bruisecord_comms::config::{Config, MediaAddr};
 use bruisecord_comms::protocol::{ClientMessage, Participant, ServerMessage};
 use bruisecord_comms::server::Server;
 use futures_util::{SinkExt, StreamExt};
+use network::Network;
 use str0m::format::Codec;
 use str0m::media::{Direction, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
-use str0m::rtp::RtpWrite;
+use str0m::rtp::{ExtensionValues, RtpWrite};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
@@ -26,6 +29,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 pub const WAIT: Duration = Duration::from_secs(10);
 const FRAME: Duration = Duration::from_millis(20);
+/// The loudness every test client claims to be talking at.
+pub const LEVEL: i8 = -23;
 
 pub struct TestServer {
     pub url: String,
@@ -42,13 +47,29 @@ impl Drop for TestServer {
 
 impl TestServer {
     pub async fn start(max_participants: usize) -> Self {
-        let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let local = "127.0.0.1:0".parse().unwrap();
+        Self::start_at(max_participants, local, None).await
+    }
+
+    /// A server that clients can only reach through a simulated network.
+    pub async fn start_behind_network(max_participants: usize) -> (Self, Network) {
+        // The network and the server each need the other's address, so reserve a port first.
+        let reserved = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let bind = reserved.local_addr().unwrap();
+        let network = Network::start(bind).await;
+        drop(reserved);
+        let server = Self::start_at(max_participants, bind, Some(network.addr)).await;
+        (server, network)
+    }
+
+    async fn start_at(
+        max_participants: usize,
+        bind: SocketAddr,
+        advertise: Option<SocketAddr>,
+    ) -> Self {
         let config = Config {
-            http_addr: local,
-            media_addrs: vec![MediaAddr {
-                bind: local,
-                advertise: None,
-            }],
+            http_addr: "127.0.0.1:0".parse().unwrap(),
+            media_addrs: vec![MediaAddr { bind, advertise }],
             api_key: "devkey".into(),
             api_secret: "secret".into(),
             max_participants,
@@ -99,6 +120,8 @@ pub struct Heard {
     pub speaker: String,
     pub seq: u64,
     pub time: u32,
+    /// Loudness the speaker's browser reported, in dBov.
+    pub level: Option<i8>,
     /// From the speaker's send call to this client's receive.
     pub latency: Duration,
 }
@@ -109,7 +132,8 @@ pub struct Client {
     pub participants: Vec<Participant>,
     /// From opening the WebSocket until DTLS completed.
     pub time_to_connect: Duration,
-    socket: Socket,
+    /// `None` once signaling was dropped.
+    socket: Option<Socket>,
     talking: Arc<AtomicBool>,
     heard: Arc<Mutex<Vec<Heard>>>,
     media: JoinHandle<()>,
@@ -214,7 +238,7 @@ impl Client {
         Ok(Self {
             participants,
             time_to_connect: started.elapsed(),
-            socket,
+            socket: Some(socket),
             talking,
             heard,
             media,
@@ -230,7 +254,8 @@ impl Client {
     }
 
     pub async fn send(&mut self, message: &ClientMessage) {
-        self.socket
+        let socket = self.socket.as_mut().expect("signaling is open");
+        socket
             .send(Message::text(serde_json::to_string(message).unwrap()))
             .await
             .unwrap();
@@ -242,7 +267,18 @@ impl Client {
     }
 
     pub async fn message_within(&mut self, wait: Duration) -> Option<ServerMessage> {
-        next_message(&mut self.socket, wait).await
+        next_message(self.socket.as_mut().expect("signaling is open"), wait).await
+    }
+
+    /// Hangs up on purpose.
+    pub async fn leave(mut self) {
+        self.send(&ClientMessage::Leave).await;
+        while self.message().await.is_some() {}
+    }
+
+    /// Cuts the WebSocket without a goodbye. Media carries on.
+    pub fn drop_signaling(&mut self) {
+        self.socket = None;
     }
 
     pub fn heard(&self) -> Vec<Heard> {
@@ -313,6 +349,7 @@ async fn run_media(
                         speaker: String::from_utf8(speaker.to_vec()).unwrap(),
                         seq: *packet.seq_no,
                         time: packet.header.timestamp,
+                        level: packet.header.ext_vals.audio_level,
                         latency: clock().saturating_sub(sent),
                     });
                 }
@@ -325,28 +362,30 @@ async fn run_media(
             continue;
         }
         tokio::select! {
-            Ok((len, source)) = udp.recv_from(&mut buf) => {
-                if let Ok(receive) = Receive::new(Protocol::Udp, source, local, &buf[..len]) {
-                    rtc.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
+                    Ok((len, source)) = udp.recv_from(&mut buf) => {
+                        if let Ok(receive) = Receive::new(Protocol::Udp, source, local, &buf[..len]) {
+                            rtc.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
+                        }
+                    }
+                    _ = frames.tick() => {
+                        if connected.is_none() && talking.load(Ordering::Relaxed) {
+                            let opus = rtc.codec_config().params().iter().find(|p| p.spec().codec == Codec::Opus).unwrap().pt();
+                            let mut payload = clock().as_nanos().to_be_bytes().to_vec();
+                            payload.extend_from_slice(user.as_bytes());
+                            let mut api = rtc.direct_api();
+                            let stream = api.stream_tx_by_mid(mic, None).unwrap();
+                            let ext_vals = ExtensionValues { audio_level: Some(LEVEL),
+        voice_activity: Some(true), ..Default::default() };
+                            stream.write_rtp(RtpWrite::new(opus, seq.into(), time, Instant::now(), payload).ext_vals(ext_vals));
+                            seq += 1;
+                        }
+                        // The RTP clock keeps running through silence, as it does in a browser.
+                        time = time.wrapping_add(960);
+                    }
+                    _ = tokio::time::sleep_until(wake_at.into()) => {
+                        rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
+                    }
                 }
-            }
-            _ = frames.tick() => {
-                if connected.is_none() && talking.load(Ordering::Relaxed) {
-                    let opus = rtc.codec_config().params().iter().find(|p| p.spec().codec == Codec::Opus).unwrap().pt();
-                    let mut payload = clock().as_nanos().to_be_bytes().to_vec();
-                    payload.extend_from_slice(user.as_bytes());
-                    let mut api = rtc.direct_api();
-                    let stream = api.stream_tx_by_mid(mic, None).unwrap();
-                    stream.write_rtp(RtpWrite::new(opus, seq.into(), time, Instant::now(), payload));
-                    seq += 1;
-                }
-                // The RTP clock keeps running through silence, as it does in a browser.
-                time = time.wrapping_add(960);
-            }
-            _ = tokio::time::sleep_until(wake_at.into()) => {
-                rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
-            }
-        }
     }
 }
 

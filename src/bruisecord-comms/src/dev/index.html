@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bruisecord voice test</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  textarea { width: 100%; box-sizing: border-box; font: 13px/1.4 monospace; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 1rem 0; }
+  button { font: inherit; padding: .4rem 1rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .4rem .5rem .4rem 0; border-bottom: 1px solid #8884; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+</style>
+<h1>Bruisecord voice test</h1>
+<p>Get a token with <code>cargo run -- token &lt;room&gt; &lt;user&gt;</code>, or from the API.</p>
+<label for="token">Voice token</label>
+<textarea id="token" rows="4" spellcheck="false"></textarea>
+<div class="row">
+  <label>Send <select id="source">
+    <option value="mic">microphone</option>
+    <option value="tone">test tone</option>
+  </select></label>
+  <button id="join">Join</button>
+  <button id="mute" disabled>Mute</button>
+  <button id="leave" disabled>Leave</button>
+  <span id="status" role="status">Not connected</span>
+</div>
+<table>
+  <thead><tr><th>Participant</th><th>Mic</th><th>Speaking</th></tr></thead>
+  <tbody id="people"></tbody>
+</table>
+<pre id="log"></pre>
+<script type="module">
+import { VoiceCall } from '/dev/client.js'
+
+const $ = (id) => document.getElementById(id)
+const params = new URLSearchParams(location.hash.slice(1))
+if (params.get('token')) $('token').value = params.get('token')
+if (params.get('source')) $('source').value = params.get('source')
+// Lets a test put a proxy in between, to simulate a bad network.
+const server = params.get('server') ?? location.host
+
+let call = null
+let ctx = null
+let stream = null
+let timings = {}
+let started = 0
+
+function log(text) {
+  $('log').textContent += `${text}\n`
+}
+
+function mark(step) {
+  if (step in timings) return
+  timings[step] = Math.round(performance.now() - started)
+  log(`${step}: ${timings[step]} ms`)
+}
+
+async function openSource(kind) {
+  if (kind === 'mic') {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    })
+  }
+  const tone = ctx.createOscillator()
+  const gain = ctx.createGain()
+  const out = ctx.createMediaStreamDestination()
+  tone.frequency.value = 330 + Math.random() * 330
+  gain.gain.value = 0.2
+  tone.connect(gain).connect(out)
+  tone.start()
+  return out.stream
+}
+
+async function join() {
+  $('log').textContent = ''
+  $('join').disabled = true
+  timings = {}
+  started = performance.now()
+  ctx = new AudioContext({ latencyHint: 'interactive' })
+  const { maxParticipants } = await (await fetch('/health')).json()
+  let shown = null
+  const me = new VoiceCall({
+    url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${server}/v1/voice`,
+    getToken: () => $('token').value.trim(),
+    maxParticipants,
+    onStep: mark,
+    onTrack: (track) => (track.onunmute = () => mark('first remote audio packet')),
+    onChange: () => {
+      if (call !== me) return
+      if (me.state !== shown) log(`${me.state}${me.error ? `: ${me.error.message}` : ''}`)
+      shown = me.state
+      $('status').textContent = me.state
+      if (me.ended) cleanUp()
+      renderPeople()
+      updateButtons()
+    },
+  })
+  call = me
+  updateButtons()
+
+  // Opening the microphone is slow, so nothing waits for it.
+  try {
+    const opened = await openSource($('source').value)
+    if (call !== me) return opened.getTracks().forEach((t) => t.stop())
+    stream = opened
+    await me.setTrack(stream.getAudioTracks()[0])
+    mark('microphone attached')
+  } catch (e) {
+    log(`No microphone: ${e.message}`)
+  }
+}
+
+function cleanUp() {
+  call = null
+  ctx.close()
+  stream?.getTracks().forEach((t) => t.stop())
+  stream = null
+}
+
+function renderPeople() {
+  $('people').replaceChildren(
+    ...[...(call?.people ?? [])].map(([id, p]) => {
+      const row = document.createElement('tr')
+      const speaking = document.createElement('span')
+      speaking.dataset.speaker = id
+      for (const content of [id, p.muted ? 'muted' : 'on', speaking]) {
+        const cell = document.createElement('td')
+        cell.append(content)
+        row.append(cell)
+      }
+      return row
+    }),
+  )
+}
+
+function updateButtons() {
+  $('join').disabled = !!call
+  $('leave').disabled = $('mute').disabled = !call
+  $('mute').textContent = call?.muted ? 'Unmute' : 'Mute'
+}
+
+let speakers = new Set()
+setInterval(() => {
+  speakers = call?.speaking() ?? new Set()
+  for (const cell of document.querySelectorAll('[data-speaker]')) {
+    cell.textContent = speakers.has(cell.dataset.speaker) ? 'speaking' : ''
+  }
+}, 100)
+
+$('join').onclick = () =>
+  join().catch((e) => {
+    log(`Failed: ${e.message}`)
+    updateButtons()
+  })
+$('leave').onclick = () => call.leave()
+$('mute').onclick = () => call.setMuted(!call.muted)
+
+// For automated browser tests.
+window.bruisecordTest = {
+  timings: () => timings,
+  state: () => call?.state ?? 'closed',
+  people: () => Object.fromEntries([...(call?.people ?? [])].map(([id, p]) => [id, { muted: p.muted, speaking: speakers.has(id) }])),
+}
+</script>
+</html>

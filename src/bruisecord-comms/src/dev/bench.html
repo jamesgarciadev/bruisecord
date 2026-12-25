@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bruisecord voice benchmark</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: 1rem 0; }
+  label { display: grid; font-size: 14px; }
+  input, button { font: inherit; padding: .3rem .5rem; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: .4rem .5rem .4rem 0; border-bottom: 1px solid #8884; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+</style>
+<h1>Bruisecord voice benchmark</h1>
+<p>Compares this service with LiveKit. One talker stays connected to each; a listener joins again and
+again, taking turns between them. Keep this tab in front while it runs.</p>
+<div class="row">
+  <label>LiveKit address <input id="livekit" value="ws://127.0.0.1:7880"></label>
+  <label>API key <input id="key" value="devkey"></label>
+  <label>API secret <input id="secret" type="password" value="secret"></label>
+  <label>Connections each <input id="rounds" type="number" min="1" value="20"></label>
+  <button id="run">Run</button>
+</div>
+<p id="status" role="status"></p>
+<table>
+  <thead><tr><th>Median (ms), with the middle half</th><th>Click to first sound</th><th>Audio latency</th><th>Connections</th></tr></thead>
+  <tbody id="results"></tbody>
+</table>
+<p>Latency runs from a sound entering WebRTC to the same sound leaving the listener's decoder. It leaves
+out the microphone, the speaker and the API's token request, which are the same for both.</p>
+<pre id="raw"></pre>
+<script src="/dev/livekit-client.js"></script>
+<script type="module">
+import { VoiceCall } from '/dev/client.js'
+
+const $ = (id) => document.getElementById(id)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Quiet time before a sound counts as a new pulse, and the pulse pattern, in seconds. */
+const PULSE = { length: 0.06, every: 0.25, count: 4 }
+
+// Reports when each input goes from quiet to loud, on the audio clock both inputs share.
+const DETECTOR = `
+registerProcessor('onset', class extends AudioWorkletProcessor {
+  quiet = [Infinity, Infinity]
+  process(inputs) {
+    inputs.forEach(([channel], i) => {
+      if (!channel) { this.quiet[i] += 128; return }
+      channel.forEach((sample, n) => {
+        if (Math.abs(sample) < 0.03) { this.quiet[i]++; return }
+        if (this.quiet[i] > sampleRate * 0.08) this.port.postMessage({ input: i, at: (currentFrame + n) / sampleRate })
+        this.quiet[i] = 0
+      })
+    })
+    return true
+  }
+})`
+
+/** The same kind of token the API mints. Made here so the server needs no token endpoint. */
+async function mint(room, user) {
+  const encode = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
+  const text = (value) => new TextEncoder().encode(value)
+  const now = Math.floor(Date.now() / 1000)
+  const claims = {
+    iss: $('key').value, sub: user, nbf: now - 5, exp: now + 3600,
+    video: { roomJoin: true, room, canPublish: true, canSubscribe: true },
+  }
+  const body = [{ alg: 'HS256', typ: 'JWT' }, claims].map((part) => encode(text(JSON.stringify(part)))).join('.')
+  const key = await crypto.subtle.importKey('raw', text($('secret').value), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return `${body}.${encode(new Uint8Array(await crypto.subtle.sign('HMAC', key, text(body))))}`
+}
+
+const { maxParticipants } = await (await fetch('/health')).json()
+const comms = (tuning) => (token, track, onTrack) => {
+  const call = new VoiceCall({
+    url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1/voice`,
+    getToken: () => token,
+    maxParticipants,
+    track,
+    onTrack,
+    ...tuning,
+  })
+  return () => call.leave()
+}
+async function livekit(token, track, onTrack) {
+  const { Room, RoomEvent, Track } = window.LivekitClient
+  const room = new Room()
+  if (onTrack) room.on(RoomEvent.TrackSubscribed, (remote) => onTrack(remote.mediaStreamTrack))
+  await room.connect($('livekit').value, token)
+  // DTX would drop the silence between pulses and change what is being measured.
+  if (track) await room.localParticipant.publishTrack(track.clone(), { source: Track.Source.Microphone, dtx: false })
+  return () => room.disconnect()
+}
+const BACKENDS = {
+  LiveKit: livekit,
+  Comms: comms({}),
+  'Comms, 20 ms packets': comms({ ptime: 20 }),
+}
+
+/** Joins once and returns how long the first sound took, and the latency of a few pulses. */
+async function measure(ctx, join, source) {
+  const detector = new AudioWorkletNode(ctx, 'onset', { numberOfInputs: 2 })
+  detector.connect(ctx.destination)
+  source.gain.gain.value = 0.5
+  let firstSound
+  const heard = new Promise((resolve) => (firstSound = resolve))
+  const times = [[], []]
+  detector.port.onmessage = ({ data }) => {
+    if (data.input === 1) firstSound(performance.now())
+    times[data.input].push(data.at)
+  }
+
+  const clicked = performance.now()
+  const leaving = Promise.resolve(join(source.listenerToken, null, (track) => {
+    const stream = new MediaStream([track])
+    // Chromium only decodes a remote track that some media element is playing.
+    const element = new Audio()
+    element.muted = true
+    element.srcObject = stream
+    element.play().catch(() => {})
+    ctx.createMediaStreamSource(stream).connect(detector, 0, 1)
+  }))
+  leaving.catch(() => {})
+  const at = await Promise.race([heard, leaving.then(() => sleep(5000)).then(() => { throw new Error('No sound within 5 s') })])
+  const firstAudio = at - clicked
+
+  source.gain.connect(detector, 0, 0)
+  source.gain.gain.value = 0
+  await sleep(400)
+  times[0].length = times[1].length = 0
+  const start = ctx.currentTime + 0.05
+  for (let i = 0; i < PULSE.count; i++) {
+    source.gain.gain.setValueAtTime(0.5, start + i * PULSE.every)
+    source.gain.gain.setValueAtTime(0, start + i * PULSE.every + PULSE.length)
+  }
+  await sleep((PULSE.count * PULSE.every + 0.2) * 1000)
+  const latencies = times[0].flatMap((sent) => {
+    const received = times[1].find((t) => t > sent && t < sent + PULSE.every)
+    return received ? [(received - sent) * 1000] : []
+  })
+
+  ;(await leaving)()
+  source.gain.disconnect(detector)
+  detector.disconnect()
+  if (!latencies.length) {
+    const list = (all) => all.map((t) => Math.round((t - start) * 1000)).join(' ') || 'none'
+    throw new Error(`No pulses matched. Sent at ${list(times[0])}; heard at ${list(times[1])} ms`)
+  }
+  return { firstAudio, latency: quantile(latencies, 0.5) }
+}
+
+function quantile(values, q) {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.round((sorted.length - 1) * q)]
+}
+
+function show(results) {
+  const summary = (values) => values.length
+    ? `${Math.round(quantile(values, 0.5))} (${Math.round(quantile(values, 0.25))}-${Math.round(quantile(values, 0.75))})`
+    : '-'
+  $('results').replaceChildren(...Object.entries(results).map(([name, runs]) => {
+    const row = document.createElement('tr')
+    for (const content of [name, summary(runs.map((r) => r.firstAudio)), summary(runs.map((r) => r.latency)), runs.length]) {
+      const cell = document.createElement('td')
+      cell.textContent = content
+      row.append(cell)
+    }
+    return row
+  }))
+}
+
+async function run() {
+  const ctx = new AudioContext()
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([DETECTOR], { type: 'text/javascript' })))
+  const results = {}
+  const failures = []
+  const talkers = []
+  try {
+    const sources = {}
+    for (const [i, [name, join]] of Object.entries(BACKENDS).entries()) {
+      const tone = ctx.createOscillator()
+      const gain = ctx.createGain()
+      const out = ctx.createMediaStreamDestination()
+      tone.connect(gain).connect(out)
+      tone.start()
+      // A room each, or the comms listeners would hear both comms talkers. Users differ too, as
+      // comms allows one connection per user.
+      const room = `bruisecord-benchmark-${i}`
+      sources[name] = { gain, listenerToken: await mint(room, `listener-${i}`) }
+      results[name] = []
+      talkers.push(await join(await mint(room, `talker-${i}`), out.stream.getAudioTracks()[0], undefined))
+    }
+    await sleep(1500)
+    const rounds = Number($('rounds').value)
+    for (let round = 0; round < rounds; round++) {
+      // Rotate who goes first, so slow drift on the machine doesn't favour anyone.
+      const names = Object.keys(BACKENDS)
+      names.push(...names.splice(0, round % names.length))
+      for (const name of names) {
+        $('status').textContent = `Connection ${round + 1} of ${rounds}: ${name}`
+        try {
+          results[name].push(await measure(ctx, BACKENDS[name], sources[name]))
+        } catch (e) {
+          failures.push(`${name}: ${e.message}`)
+        }
+        show(results)
+      }
+    }
+  } finally {
+    for (const leave of talkers) leave()
+    ctx.close()
+  }
+  $('raw').textContent = [...failures, JSON.stringify(results)].join('\n')
+  $('status').textContent = failures.length ? `Done, with ${failures.length} failed connections` : 'Done'
+  return results
+}
+
+$('run').onclick = async () => {
+  $('run').disabled = true
+  try {
+    window.benchmarkResults = await run()
+  } catch (e) {
+    $('status').textContent = `Failed: ${e.message}`
+  }
+  $('run').disabled = false
+}
+</script>
+</html>

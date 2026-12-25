@@ -1,8 +1,8 @@
 # Bruisecord comms: Rust voice service design
 
-> Author: Claude Opus 5.6 (Senior Developer, Rust comms). Written 2026-12-25 22:25.
+> Author: Claude Opus 5.6 (Senior Developer, Rust comms). Written 2026-12-25 22:25, updated for M1 2026-12-26 00:04.
 > Brief: `docs/rust-comms-task.md`. Code: `src/bruisecord-comms/`.
-> Status: M0 is implemented and tested on Windows and in Chromium. It has not been built on Linux yet.
+> Status: M0 and M1 are implemented and tested on Windows and in Chromium. Not built on Linux yet; the CI job is in §8.
 
 ## 1. Summary
 
@@ -12,9 +12,9 @@ with one HTTP port and one UDP port, and has no database.
 
 - **It accepts the voice tokens the API already mints.** M0 needed no change to the API, the web client or LiveKit.
 - **Nobody joining or leaving causes a renegotiation.** Browsers offer every audio line up front.
-- **M0 is as fast as LiveKit, not faster.** On loopback I could measure no real difference in latency or in
-  time to first audio (§3). Most of the delay is inside the browser, so changing the server alone won't make
-  voice feel faster. The remaining gains are in the client.
+- **Audio latency is lower than LiveKit's, and joining is as fast.** On loopback, median latency was 61 ms against
+  89 ms, and time to first audio was level (§3). About 11 ms of that gain is a client setting, not the server.
+- **Calls survive network trouble.** Audio returned within 1.2 s of every simulated outage (§4).
 
 ### Decisions needed
 
@@ -81,29 +81,33 @@ Target: under 150 ms from microphone to speaker on a LAN.
 
 ### Measured against LiveKit
 
-Same machine, same browser (Chromium 156), loopback, one talker and one listener, on 2026-12-25. "Latency" runs
-from the sample entering WebRTC to the same sample leaving the listener's decoder, so it covers framing,
-encoding, network, server and jitter buffer. It leaves out the microphone and speaker.
+`/dev/bench` runs this comparison, and the README explains how. Same machine, same browser (Chromium 156), loopback,
+one talker and one listener, 20 connections per row, taking turns, on 2026-12-26. "Latency" runs from a sound entering
+WebRTC to the same sound leaving the listener's decoder, so it covers framing, encoding, network, server and jitter
+buffer. It leaves out the microphone and speaker.
 
-| Median (ms) | LiveKit | Comms M0 | Comms, 10 ms packets and minimal jitter buffer requested |
-|---|---|---|---|
-| Latency, run 1, LiveKit first (24 pulses) | 75 | 64 | 69 |
-| Latency, run 2, comms first (24 pulses) | 66 | 78 | - |
-| Join to first audible sample, run 1 (8 joins) | 115 | 117 | 109 |
-| Join to first audible sample, run 2 (8 joins) | 105 | 108 | - |
+| Median, with the middle half (ms) | Audio latency | Click to first sound |
+|---|---|---|
+| LiveKit | 89 (82-95) | 107 (106-113) |
+| **Comms** | **61 (58-65)** | **108 (97-114)** |
+| Comms, with the browser's default 20 ms packets | 72 (68-78) | 110 (105-116) |
 
-- **Treat these as equal.** Each latency figure comes from a single connection. Both backends land between 64
-  and 78 ms depending on the connection, and which one came out ahead changed between runs.
-- **LiveKit ran in Docker and comms ran natively**, so this is not a pure server comparison.
+- **Runs vary by about 10 ms.** Two earlier 20-connection runs gave LiveKit 82 and 82, and comms with 20 ms packets 70 and 64.
+  The order never changed.
+- **LiveKit ran in Docker and comms ran natively**, so part of the gap may be Docker's networking.
 - **Join times leave out** the API token request and opening the microphone, which both backends share.
-- The benchmark page was temporary and isn't in the repo. M1 adds a permanent one.
+- This replaces M0's figures, which came from only two connections per backend and showed no clear difference.
 
-**A bug this comparison helped find:** the first M0 build measured 78 and 83 ms. Every forwarded packet waited for the
-next timer tick, up to 15.6 ms on Windows. `tests/engine.rs` now fails if forwarding ever depends on a timer.
+**Client tuning.** The client asks for 10 ms packets instead of 20 ms. That costs about 20 kbit/s more per voice. With
+simulated jitter of up to 40 ms and 3% loss on each hop, it concealed about as much audio as the default. Asking for a
+minimal jitter buffer (`jitterBufferTarget = 0`) changed nothing measurable, so it isn't used.
+
+**A bug the first comparison helped find:** every forwarded packet waited for the next timer tick, up to 15.6 ms on
+Windows. `tests/engine.rs` now fails if forwarding ever depends on a timer.
 
 Load test, 20 people all talking at once on one machine (about 19,000 packets per second out, release build):
 median 1.4 ms, p95 2.6 ms from one test client's send to another's receive. All 20 clients send in bursts and share
-the machine with the server, so this mostly measures queueing.
+the machine with the server, so this mostly measures queueing. With 10 ms packets (about 38,000 per second), p95 is about 4 ms.
 
 ### What makes joining quick
 
@@ -122,7 +126,7 @@ the machine with the server, so this mostly measures queueing.
 |---|---|
 | `{"type":"join","token":"…","sdp":"…","muted":false}` | First message, within 10 s. `muted` is optional |
 | `{"type":"mute","muted":true}` | The server also stops forwarding the audio |
-| `{"type":"leave"}` | Closing the socket does the same |
+| `{"type":"leave"}` | Closing the socket normally does the same. Losing it doesn't: see Reconnecting |
 
 **Server to client**
 
@@ -144,6 +148,25 @@ Error codes: `bad_request`, `bad_offer`, `unauthorized`, `forbidden`, `room_full
 
 **Media.** Opus only, over SRTP. The offer needs exactly one sending audio line and at least
 `maxParticipants - 1` receive-only lines.
+
+**Reconnecting.** To reconnect, a client joins again with a new peer connection. There is no separate resume message.
+
+- **The server holds the seat for 15 s** after signaling drops without a goodbye (no `leave`, and no close code 1000,
+  1001 or 1005). Audio keeps flowing meanwhile if the network allows. Dead media is also given up after 15 s.
+- **Joining the same room takes over the seat.** Others get no message, unless the mute state changed, and hear the
+  new connection on the same line. The old connection, if still open, gets `replaced`.
+- **The client reconnects** when the WebSocket closes or the peer connection reports `disconnected` or `failed`. It
+  keeps the old connection playing until the new one is ready, and goes back to it if it recovers first. It gives up
+  after 30 s (bible §6.3).
+- **Errors that end the call:** `bad_request`, `bad_offer`, `unauthorized`, `forbidden`, `room_full`, `rate_limited` and
+  `replaced`. Retrying on `replaced` would make two tabs fight over the seat. The rest are retried.
+- **Each attempt needs a valid token.** M2 should cache one and renew it before it expires, so reconnecting
+  doesn't wait for the API.
+
+**Speaking indicators** need no messages. The server passes on the loudness each browser attaches to its packets, and
+listeners read it with `getSynchronizationSources()`, in step with playback. The user's own ring stays local (bible §6.5).
+
+`src/dev/client.js` is the reference client for all of this. M2 ports it to the web app.
 
 ## 5. Authentication
 
@@ -170,7 +193,7 @@ A token is only checked at join, so removing someone mid-call needs M4.
 | | Scope | Accepted when |
 |---|---|---|
 | **M0** (done) | Join, forward, mute, leave, auth, limits, test page | `cargo test` passes; two browser tabs hear each other |
-| **M1** | Repo benchmark against LiveKit; client latency tuning; speaking indicators; reconnect within a grace period; tests with packet loss and jitter; CI job | Median latency and first audio no worse than LiveKit over 20 or more connections; audio returns within 2 s of a network drop |
+| **M1** (done, except running CI) | Repo benchmark against LiveKit; client latency tuning; speaking indicators; reconnect within a grace period; tests with packet loss and jitter; CI job | Median latency and first audio no worse than LiveKit over 20 or more connections; audio returns within 2 s of a network drop |
 | **M2** | Web client and API support behind configuration (D3) | Existing voice features work on both backends; LiveKit remains the default |
 | **M3** | Internet use: container image, Caddy route, TURN or ICE over TCP, 30-minute soak | 5 people for 30 minutes, including one on a network that blocks UDP |
 | **M4** | Server mute and disconnect, called by the API; leave notifications to the API | Moderation takes effect within 1 s; no ghost participants after 30 s |
@@ -183,18 +206,40 @@ Test commands: `cargo test` for every milestone, plus the benchmark from M1 and 
 - **Unit tests** cover configuration, tokens (including the exact shape the API mints), message formats and rebasing.
 - **`tests/voice.rs`** runs the real service with clients that use real WebSockets, UDP, ICE, DTLS and SRTP. It covers
   slot assignment and reuse, mute enforcement, room isolation, grants, rejected joins, full rooms, replacement,
-  message floods, a dead network path, and a 20-person room.
-- **`tests/engine.rs`** drives the engine in virtual time, to prove audio is forwarded without waiting for a timer.
+  message floods, a dead network path, and a 20-person room. For M1 it adds taking over a seat, losing signaling, a
+  4-second outage, and 5% loss with 30 ms jitter in each direction (`tests/common/network.rs` simulates the network).
+- **`tests/engine.rs`** drives the engine in virtual time, to prove audio is forwarded without waiting for a timer
+  and that a lost seat is held for the grace period and no longer.
 - **Browser test:** open `/dev` in two tabs with "test tone" selected, so no microphone is needed.
-  `window.bruisecordTest.heard()` returns each participant's mute state and received level, and `.timings()` returns join timings.
+  `window.bruisecordTest.people()` returns each participant's mute state and whether they are speaking, `.state()` the
+  call state, and `.timings()` the join timings.
+- **Checked by hand in Chromium for M1:** a cut WebSocket, outages of 3, 10 and 20 s, and a server restart. Audio returned
+  0.1 to 1.2 s after the network did.
 
-Run commands, ports and settings are in `src/bruisecord-comms/README.md`. No compose services are needed.
+Run commands, ports and settings are in `src/bruisecord-comms/README.md`. No compose services are needed,
+except LiveKit for the benchmark.
 
-## 9. Known limits in M0
+**CI job**, for the orchestrator to add to `.github/workflows/ci.yml`:
 
-- **Losing the WebSocket ends the call**, even if media still works. Reconnecting is M1.
+```yaml
+  comms:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/bruisecord-comms
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+```
+
+## 9. Known limits
+
+- **An outage longer than 15 s shows as leaving and joining** to everyone else. The call itself still comes back.
 - **A dead network path takes about 15 s to detect**, within the 30 s in bible §6.3.
 - **UDP only.** Networks that block UDP can't connect until M3.
 - **Firefox and Safari are untested.** Firefox may refuse loopback media; use the LAN address there.
-- **Crypto differs by platform:** Windows' own API in development, `aws-lc-rs` on Linux. The dev machine has no
-  C compiler, which `aws-lc-rs` needs. CI must therefore run the full tests on Linux.
+- **Crypto differs by platform:** Windows' own API in development, `aws-lc-rs` on Linux. Passing on
+  Windows doesn't prove the Linux build works, so CI must run the full tests there.

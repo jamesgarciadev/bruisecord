@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use axum::extract::{State, WebSocketUpgrade};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use tokio::net::TcpListener;
@@ -67,7 +67,7 @@ impl Server {
             .route("/health", get(health))
             .route("/v1/voice", get(voice));
         if config.dev_page {
-            router = router.route("/dev", get(|| async { Html(include_str!("dev.html")) }));
+            router = router.merge(crate::dev::routes());
         }
         Ok(Self {
             listener,
@@ -116,10 +116,24 @@ async fn voice(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade) -> Respon
 
 type Rejection = (ErrorCode, String);
 
+enum Ended {
+    /// The user left, or was removed.
+    Left,
+    /// The connection broke. The user may be back in a moment.
+    Lost,
+}
+
 async fn run_connection(app: &App, mut socket: WebSocket) {
     let result = match join(app, &mut socket).await {
-        // Taking `membership` by value leaves the room before the closing handshake starts.
-        Ok(Some((membership, events))) => relay(&mut socket, membership, events).await,
+        Ok(Some((membership, events))) => {
+            let ended = relay(&mut socket, &membership, events).await;
+            // Before the closing handshake, so the room isn't kept waiting for it.
+            match ended {
+                Ok(Ended::Lost) => drop(membership),
+                Ok(Ended::Left) | Err(_) => membership.leave(),
+            }
+            ended.map(|_| ())
+        }
         Ok(None) => return,
         Err(rejection) => Err(rejection),
     };
@@ -207,9 +221,9 @@ async fn join(
 /// Passes room events out and mute changes in, until either side is done.
 async fn relay(
     socket: &mut WebSocket,
-    membership: Membership,
+    membership: &Membership,
     mut events: mpsc::Receiver<ServerMessage>,
-) -> Result<(), Rejection> {
+) -> Result<Ended, Rejection> {
     let mut ping = interval(PING_INTERVAL);
     let mut last_seen = Instant::now();
     let (mut window, mut messages) = (Instant::now(), 0);
@@ -217,9 +231,9 @@ async fn relay(
         tokio::select! {
             event = events.recv() => {
                 // The engine drops its end when it removes us; an error, if any, came just before.
-                let Some(event) = event else { return Ok(()) };
+                let Some(event) = event else { return Ok(Ended::Left) };
                 if send(socket, &event).await.is_err() {
-                    return Ok(());
+                    return Ok(Ended::Lost);
                 }
             }
             message = socket.recv() => {
@@ -228,7 +242,16 @@ async fn relay(
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     Some(Ok(Message::Binary(_))) => return Err(bad_request("Messages must be text.")),
-                    None | Some(Ok(Message::Close(_)) | Err(_)) => return Ok(()),
+                    // What browsers send when the page closes the socket or goes away. A network
+                    // failure or a restarting proxy has no close frame, or a different code.
+                    Some(Ok(Message::Close(
+                        None
+                        | Some(CloseFrame {
+                            code: close_code::NORMAL | close_code::AWAY | close_code::STATUS,
+                            ..
+                        }),
+                    ))) => return Ok(Ended::Left),
+                    None | Some(Ok(Message::Close(_)) | Err(_)) => return Ok(Ended::Lost),
                 };
                 if window.elapsed() >= Duration::from_secs(1) {
                     (window, messages) = (Instant::now(), 0);
@@ -239,14 +262,14 @@ async fn relay(
                 }
                 match serde_json::from_str(&text) {
                     Ok(ClientMessage::Mute { muted }) => membership.set_muted(muted),
-                    Ok(ClientMessage::Leave) => return Ok(()),
+                    Ok(ClientMessage::Leave) => return Ok(Ended::Left),
                     Ok(ClientMessage::Join { .. }) => return Err(bad_request("Already joined.")),
                     Err(_) => return Err(bad_request("Unknown message.")),
                 }
             }
             _ = ping.tick() => {
                 if last_seen.elapsed() > IDLE_TIMEOUT || socket.send(Message::Ping(Default::default())).await.is_err() {
-                    return Ok(());
+                    return Ok(Ended::Lost);
                 }
             }
         }
