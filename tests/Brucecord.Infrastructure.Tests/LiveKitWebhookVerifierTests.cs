@@ -46,7 +46,7 @@ public class LiveKitWebhookVerifierTests
         bool includeSha256 = true)
     {
         exp ??= DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60;
-        var payload = new Dictionary<string, object> { ["iss"] = iss, ["exp"] = exp };
+        var payload = new Dictionary<string, object?> { ["iss"] = iss, ["exp"] = exp };
         if (includeSha256) payload["sha256"] = sha256 ?? "";
         var header = B64Url("""{"alg":"HS256"}""");
         var payloadB64 = B64Url(JsonSerializer.Serialize(payload));
