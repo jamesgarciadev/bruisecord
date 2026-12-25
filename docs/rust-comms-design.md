@@ -2,7 +2,7 @@
 
 > Author: Claude Opus 5.6 (Senior Developer, Rust comms). Written 2026-12-25 22:25, updated for M1 2026-12-26 00:04.
 > Brief: `docs/rust-comms-task.md`. Code: `src/bruisecord-comms/`.
-> Status: M0 and M1 are implemented and tested on Windows and in Chromium. Not built on Linux yet; the CI job is in §8.
+> Status: M0 and M1 are implemented. Tests pass on Windows and Linux, and it works in Chromium. The CI job is in §8.
 
 ## 1. Summary
 
@@ -108,6 +108,7 @@ Windows. `tests/engine.rs` now fails if forwarding ever depends on a timer.
 Load test, 20 people all talking at once on one machine (about 19,000 packets per second out, release build):
 median 1.4 ms, p95 2.6 ms from one test client's send to another's receive. All 20 clients send in bursts and share
 the machine with the server, so this mostly measures queueing. With 10 ms packets (about 38,000 per second), p95 is about 4 ms.
+On Linux with 20 ms packets, p95 is about 0.5 ms, even in a debug build limited to 2 CPU cores.
 
 ### What makes joining quick
 
@@ -242,4 +243,5 @@ except LiveKit for the benchmark.
 - **UDP only.** Networks that block UDP can't connect until M3.
 - **Firefox and Safari are untested.** Firefox may refuse loopback media; use the LAN address there.
 - **Crypto differs by platform:** Windows' own API in development, `aws-lc-rs` on Linux. Passing on
-  Windows doesn't prove the Linux build works, so CI must run the full tests there.
+  one doesn't prove the other works, so CI must run the full tests on Linux. They last passed there on 2026-12-26
+  (Debian 12, Rust 1.100.1), run in a container.
