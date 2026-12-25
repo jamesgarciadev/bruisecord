@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bruisecord voice test</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  textarea { width: 100%; box-sizing: border-box; font: 13px/1.4 monospace; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 1rem 0; }
+  button { font: inherit; padding: .4rem 1rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .4rem .5rem .4rem 0; border-bottom: 1px solid #8884; }
+  meter { width: 10rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+</style>
+<h1>Bruisecord voice test</h1>
+<p>Get a token with <code>cargo run -- token &lt;room&gt; &lt;user&gt;</code>, or from the API.</p>
+<label for="token">Voice token</label>
+<textarea id="token" rows="4" spellcheck="false"></textarea>
+<div class="row">
+  <label>Send <select id="source">
+    <option value="mic">microphone</option>
+    <option value="tone">test tone</option>
+  </select></label>
+  <button id="join">Join</button>
+  <button id="mute" disabled>Mute</button>
+  <button id="leave" disabled>Leave</button>
+  <span id="status" role="status">Not connected</span>
+</div>
+<table>
+  <thead><tr><th>Participant</th><th>Mic</th><th>Level heard</th></tr></thead>
+  <tbody id="people"></tbody>
+</table>
+<pre id="log"></pre>
+<script type="module">
+// Reference client for the protocol in docs/rust-comms-design.md. Deliberately plain, no build step.
+const $ = (id) => document.getElementById(id)
+const token = new URLSearchParams(location.hash.slice(1))
+if (token.get('token')) $('token').value = token.get('token')
+if (token.get('source')) $('source').value = token.get('source')
+
+let call = null
+
+function log(text) {
+  $('log').textContent += `${text}\n`
+}
+
+async function openSource(kind, ctx) {
+  if (kind === 'mic') {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    })
+  }
+  const tone = ctx.createOscillator()
+  const gain = ctx.createGain()
+  const out = ctx.createMediaStreamDestination()
+  tone.frequency.value = 330 + Math.random() * 330
+  gain.gain.value = 0.2
+  tone.connect(gain).connect(out)
+  tone.start()
+  return out.stream
+}
+
+async function join() {
+  const started = performance.now()
+  const since = () => Math.round(performance.now() - started)
+  const timings = {}
+  const mark = (name) => {
+    if (name in timings) return
+    timings[name] = since()
+    log(`${name}: ${timings[name]} ms`)
+  }
+
+  const { maxParticipants } = await (await fetch('/health')).json()
+  const ctx = new AudioContext({ latencyHint: 'interactive' })
+  const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' })
+  const people = new Map() // user id -> { muted, mid }
+  const outputs = new Map() // mid -> { audio, analyser }
+  const me = { pc, ctx, people, outputs, timings, muted: false, stream: null, ws: null }
+  call = me
+  updateButtons()
+
+  // Every line is offered up front, so nobody joining or leaving ever needs a renegotiation.
+  const mic = pc.addTransceiver('audio', { direction: 'sendonly' })
+  for (let i = 1; i < maxParticipants; i++) pc.addTransceiver('audio', { direction: 'recvonly' })
+
+  pc.ontrack = ({ track, transceiver }) => {
+    const stream = new MediaStream([track])
+    const audio = new Audio()
+    audio.srcObject = stream
+    audio.play().catch((e) => log(`playback blocked: ${e.message}`))
+    const analyser = ctx.createAnalyser()
+    ctx.createMediaStreamSource(stream).connect(analyser)
+    outputs.set(transceiver.mid, { audio, analyser })
+    track.onunmute = () => mark('first remote audio packet')
+  }
+  pc.onconnectionstatechange = () => {
+    if (call !== me) return
+    $('status').textContent = `Media ${pc.connectionState}`
+    if (pc.connectionState === 'connected') mark('media connected')
+  }
+
+  // The microphone is slow to open, so it is attached whenever it is ready, without waiting here.
+  openSource($('source').value, ctx).then(
+    async (stream) => {
+      if (call !== me) return stream.getTracks().forEach((t) => t.stop())
+      me.stream = stream
+      const [track] = stream.getAudioTracks()
+      track.enabled = !me.muted
+      await mic.sender.replaceTrack(track)
+      mark('microphone attached')
+    },
+    (e) => log(`No microphone: ${e.message}`),
+  )
+
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1/voice`)
+  me.ws = ws
+  const opened = new Promise((resolve) => (ws.onopen = resolve))
+  await pc.setLocalDescription()
+  await opened
+  mark('signaling open')
+  // No ICE candidates to wait for: the server is ICE-lite and learns our address from our checks.
+  ws.send(JSON.stringify({ type: 'join', token: $('token').value.trim(), sdp: pc.localDescription.sdp, muted: false }))
+
+  ws.onmessage = async ({ data }) => {
+    const m = JSON.parse(data)
+    if (m.type === 'joined') {
+      for (const p of m.participants) people.set(p.id, p)
+      log(`joined ${m.room} as ${m.id}`)
+      await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp })
+      mark('answer applied')
+    } else if (m.type === 'participant.joined') {
+      people.set(m.participant.id, m.participant)
+    } else if (m.type === 'participant.updated') {
+      people.get(m.id).muted = m.muted
+    } else if (m.type === 'participant.left') {
+      people.delete(m.id)
+    } else if (m.type === 'error') {
+      log(`${m.code}: ${m.message}`)
+    }
+    renderPeople()
+  }
+  ws.onclose = () => call === me && leave()
+}
+
+function leave() {
+  const { ws, pc, ctx, stream } = call
+  call = null
+  if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"leave"}')
+  ws.close()
+  pc.close()
+  ctx.close()
+  stream?.getTracks().forEach((t) => t.stop())
+  $('status').textContent = 'Not connected'
+  $('people').replaceChildren()
+  updateButtons()
+}
+
+function setMuted(muted) {
+  call.muted = muted
+  call.stream?.getAudioTracks().forEach((t) => (t.enabled = !muted))
+  call.ws.send(JSON.stringify({ type: 'mute', muted }))
+  updateButtons()
+}
+
+/** Loudness of what is actually being received, 0 to 1. */
+function levelOf(mid) {
+  const analyser = call?.outputs.get(mid)?.analyser
+  if (!analyser) return 0
+  const samples = new Float32Array(analyser.fftSize)
+  analyser.getFloatTimeDomainData(samples)
+  return Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length)
+}
+
+function renderPeople() {
+  if (!call) return
+  $('people').replaceChildren(
+    ...[...call.people].map(([id, p]) => {
+      const row = document.createElement('tr')
+      const meter = document.createElement('meter')
+      meter.max = 0.3
+      meter.dataset.mid = p.mid ?? ''
+      meter.setAttribute('aria-label', `Level heard from ${id}`)
+      for (const content of [id, p.muted ? 'muted' : 'on', meter]) {
+        const cell = document.createElement('td')
+        cell.append(content)
+        row.append(cell)
+      }
+      return row
+    }),
+  )
+}
+
+function updateButtons() {
+  $('join').disabled = !!call
+  $('leave').disabled = $('mute').disabled = !call
+  $('mute').textContent = call?.muted ? 'Unmute' : 'Mute'
+}
+
+setInterval(() => {
+  for (const meter of document.querySelectorAll('meter')) meter.value = levelOf(meter.dataset.mid)
+}, 100)
+
+$('join').onclick = () => {
+  $('log').textContent = ''
+  $('status').textContent = 'Connecting'
+  $('join').disabled = true
+  join().catch((e) => {
+    log(`Failed: ${e.message}`)
+    if (call) leave()
+    updateButtons()
+  })
+}
+$('leave').onclick = leave
+$('mute').onclick = () => setMuted(!call.muted)
+
+// For automated browser tests: what is heard from each participant, and join timings.
+window.bruisecordTest = {
+  timings: () => call?.timings,
+  state: () => call?.pc.connectionState ?? 'closed',
+  heard: () => Object.fromEntries([...(call?.people ?? [])].map(([id, p]) => [id, { muted: p.muted, level: levelOf(p.mid) }])),
+}
+</script>
+</html>
