@@ -36,6 +36,13 @@ export interface MemberDto {
 
 export interface PresenceDto { userId: string; presence: string; customStatusText: string | null }
 
+/** §5.8 VoiceState — ephemeral (Redis-backed). `channelId: null` = user left voice (§8.2 voice.state.updated). */
+export interface VoiceStateDto {
+  userId: string; guildId: string; channelId: string | null; sessionId: string
+  selfMute: boolean; selfDeaf: boolean; selfVideo: boolean; selfStream: boolean
+  serverMute: boolean; serverDeaf: boolean; joinedAt: string
+}
+
 export interface InvitePreviewDto { code: string; guildName: string; guildIconKey: string | null; memberCount: number }
 
 /** Response of POST /api/invites/{code}/accept — guildId for immediate navigation. */
@@ -53,7 +60,7 @@ export interface ReadyDto {
   user: PublicUser
   guilds: GuildDto[]
   channels: ChannelDto[]
-  voiceStates: unknown[]
+  voiceStates: VoiceStateDto[]
   presences: PresenceDto[]
 }
 

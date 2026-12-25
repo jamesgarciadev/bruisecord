@@ -26,6 +26,7 @@ export type GatewayEvents = {
   'channel.updated': import('@/lib/api').ChannelDto
   'channel.deleted': { id: string; guildId: string }
   'presence.updated': { userId: string; presence: string; customStatusText: string | null }
+  'voice.state.updated': import('@/lib/api').VoiceStateDto
 }
 
 type Handler<K extends keyof GatewayEvents> = (payload: GatewayEvents[K]) => void
@@ -72,4 +73,8 @@ export const gateway = {
     connection?.invoke('PresenceUpdate', status, customStatusText ?? null),
   presenceActivity: (idle: boolean) => connection?.invoke('PresenceActivity', idle),
   heartbeat: () => connection?.invoke('Heartbeat'),
+  /** §8.1 voice.state.update — channelId null = leave. Idempotent: the voice store's 30 s
+   *  heartbeat re-sends the same payload (server: TTL refresh, no broadcast). */
+  voiceStateUpdate: (channelId: string | null, selfMute: boolean, selfDeaf: boolean, selfVideo = false, selfStream = false) =>
+    connection?.invoke('VoiceStateUpdate', channelId, selfMute, selfDeaf, selfVideo, selfStream),
 }

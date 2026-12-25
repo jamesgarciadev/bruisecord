@@ -27,4 +27,6 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub) : IRealtimeGate
     public Task ChannelDeletedAsync(Guid guildId, Guid channelId) => Guild(guildId).SendAsync("channel.deleted", new { id = channelId, guildId });
 
     public Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence) => Guild(guildId).SendAsync("presence.updated", presence);
+
+    public Task VoiceStateUpdatedAsync(Guid guildId, VoiceStateDto state) => Guild(guildId).SendAsync("voice.state.updated", state);
 }

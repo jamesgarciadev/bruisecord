@@ -12,6 +12,7 @@ import {
   type MemberDto,
   type PresenceDto,
   type ReadyDto,
+  type VoiceStateDto,
 } from '@/lib/api'
 import { connectGateway, onGatewayEvent, type GatewayEvents } from '@/lib/gateway'
 
@@ -28,6 +29,7 @@ export const useGuildsStore = defineStore('guilds', () => {
   const members = ref<Record<string, MemberDto[]>>({})
   const membersLoaded = ref<Record<string, boolean>>({})
   const presence = ref<Record<string, PresenceDto>>({})
+  const voiceStates = ref<Record<string, VoiceStateDto>>({}) // keyed by userId (§5.8)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
 
@@ -77,12 +79,26 @@ export const useGuildsStore = defineStore('guilds', () => {
     return (members.value[guildId] ?? []).length
   }
 
+  /** §5.8: voice states for a channel — sidebar participant rows for EVERY voice channel,
+   *  not just the one the user is connected to. */
+  function voiceStatesForChannel(channelId: string): VoiceStateDto[] {
+    return Object.values(voiceStates.value).filter((v) => v.channelId === channelId)
+  }
+
+  /** Display name for a voice-state row; 'Unknown member' when the guild's members aren't
+   *  loaded yet (never a GUID — same rule as voice.ts D1). */
+  function voiceStateName(userId: string, guildId: string): string {
+    const m = (members.value[guildId] ?? []).find((x) => x.userId === userId)
+    return m ? displayName(m) : 'Unknown member'
+  }
+
   // ---- hydration -------------------------------------------------------------
 
   function hydrate(ready: ReadyDto): void {
     guilds.value = ready.guilds
     channels.value = ready.channels
     presence.value = Object.fromEntries(ready.presences.map((p) => [p.userId, p]))
+    voiceStates.value = Object.fromEntries(ready.voiceStates.map((v) => [v.userId, v]))
     // members are lazy-loaded per guild via REST (ready only carries their presence)
   }
 
@@ -163,6 +179,11 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('presence.updated', (p) => {
       presence.value[p.userId] = { userId: p.userId, presence: p.presence, customStatusText: p.customStatusText }
     })
+    // §8.2 voice.state.updated — channelId null = user left voice (§6.3).
+    on('voice.state.updated', (v) => {
+      if (v.channelId === null) delete voiceStates.value[v.userId]
+      else voiceStates.value[v.userId] = v
+    })
 
     unsubscribe = () => offs.forEach((off) => off())
   }
@@ -207,6 +228,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     guilds,
     channels,
     presence,
+    voiceStates,
     activeGuildId,
     connected,
     workspace,
@@ -214,6 +236,8 @@ export const useGuildsStore = defineStore('guilds', () => {
     channelsByGuild,
     membersWithPresence,
     memberCount,
+    voiceStatesForChannel,
+    voiceStateName,
     hydrate,
     start,
     stop,

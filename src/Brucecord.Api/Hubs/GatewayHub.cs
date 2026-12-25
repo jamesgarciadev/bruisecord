@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
@@ -14,6 +16,7 @@ public class GatewayHub(
     ReadyService ready,
     GuildService guilds,
     PresenceService presence,
+    VoiceStateService voiceStates,
     ILogger<GatewayHub> logger) : Hub
 {
     private Guid UserId => Guid.Parse(Context.User!.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -78,8 +81,26 @@ public class GatewayHub(
     /// <summary>heartbeat {} — client every 15 s; connection liveness is SignalR's job, this just acks.</summary>
     public Task Heartbeat() => Task.CompletedTask;
 
-    // Voice (§6.3) and typing/soundboard (§6.8) hub methods land in Phase 2/3 — left out deliberately,
-    // clients must not call them yet.
+    /// <summary>voice.state.update { channelId | null, selfMute, selfDeaf, selfVideo, selfStream } (§8.1).
+    /// channelId null = leave (§6.3). Idempotent: an identical payload acts as the 30 s heartbeat —
+    /// TTL refresh only, no broadcast. SessionId is this SignalR connection (one per tab, §5.8).</summary>
+    public async Task<VoiceStateDto?> VoiceStateUpdate(Guid? channelId, bool selfMute, bool selfDeaf,
+        bool selfVideo, bool selfStream)
+    {
+        try
+        {
+            return await voiceStates.UpdateAsync(UserId, Context.ConnectionId, channelId,
+                selfMute, selfDeaf, selfVideo, selfStream);
+        }
+        catch (AppException ex)
+        {
+            throw new HubException(ex.Message);
+        }
+    }
+
+    // Typing/soundboard (§6.8) hub methods land in Phase 3/4 — clients must not call them yet.
+    // Voice state is deliberately NOT cleared on disconnect: SignalR reconnects are transient,
+    // ghosts are reaped by the Redis TTL heartbeat (§6.3) and the client's explicit leave.
 
     private async Task AnnouncePresenceAsync(Guid uid, string status, string? text)
     {

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import tailwindcss from '@tailwindcss/vite'
@@ -64,5 +64,10 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/livekit/, ''),
       },
     },
+  },
+  // Unit tests (vitest + jsdom) — bible §16: "unit tests for domain rules".
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.ts'],
   },
 })

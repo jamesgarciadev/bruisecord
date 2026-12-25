@@ -54,6 +54,9 @@ public static class DependencyInjection
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
         services.AddSingleton<IPresenceStore, MemoryPresenceStore>();
 
+        // Voice state (§5.8/ADR-006) — Redis with TTL heartbeat cleanup (§6.3)
+        services.AddSingleton<IVoiceStateStore, RedisVoiceStateStore>();
+
         // Health checks
         services.AddHealthChecks()
             .AddCheck("postgres", new PostgresHealthCheck(postgres), tags: ["ready"])

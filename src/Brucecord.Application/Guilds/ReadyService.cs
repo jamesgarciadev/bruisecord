@@ -4,8 +4,8 @@ using Brucecord.Domain;
 
 namespace Brucecord.Application.Guilds;
 
-/// <summary>Builds the §8.2 `ready` payload for a connecting gateway client. VoiceStates is empty until Phase 2 (Redis-backed).</summary>
-public class ReadyService(IGuildsRepository repo, PresenceService presence)
+/// <summary>Builds the §8.2 `ready` payload for a connecting gateway client. VoiceStates comes from the Redis voice-state store (§5.8).</summary>
+public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoiceStateStore voiceStates)
 {
     public async Task<ReadyDto> BuildAsync(Guid userId, CancellationToken ct = default)
     {
@@ -24,12 +24,15 @@ public class ReadyService(IGuildsRepository repo, PresenceService presence)
         var userIds = members.Select(m => m.UserId).Distinct().ToList();
         if (!userIds.Contains(userId)) userIds.Add(userId);
         var presenceMap = await presence.GetManyAsync(userIds, ct);
+        var voiceStateList = guildIds.Count == 0
+            ? new List<VoiceStateDto>()
+            : await voiceStates.GetManyForGuildsAsync(guildIds, ct);
 
         return new ReadyDto(
             AuthService.ToPublic(user),
             guilds.Select(g => g.ToDto()).ToList(),
             channels.Select(c => c.ToDto()).OrderBy(c => c.Type).ThenBy(c => c.Position).ToList(),
-            [],   // voiceStates — Phase 2
+            voiceStateList,
             userIds.Select(id => new PresenceDto(id, PresenceService.Compute(presenceMap.TryGetValue(id, out var p) ? p : null),
                 presenceMap.TryGetValue(id, out var pp) ? pp.CustomStatusText : null)).ToList());
     }

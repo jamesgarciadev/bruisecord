@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { RoomEvent, Track } from 'livekit-client'
 import type { Room } from 'livekit-client'
+import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
 import { startMic, stopMic } from '@/lib/mic'
 import type { MicHandle } from '@/lib/mic'
@@ -266,6 +267,7 @@ export const useVoiceStore = defineStore('voice', () => {
         audioEls.clear()
         activeSpeakers.value = new Set()
         updateAudioState()
+        reportVoiceState() // §6.3: channelId is null here — announce the leave
       })
 
       refreshParticipants()
@@ -293,6 +295,7 @@ export const useVoiceStore = defineStore('voice', () => {
       // Saved deafen preference (Discord parity): re-apply on join, silently —
       // the join chime already played; a deafen cue here would double up.
       if (opts.startDeafened) await deafen({ cue: false })
+      reportVoiceState() // §6.3 step 6: announce the joined state (flags are final here)
     } catch (e) {
       status.value = 'error'
       errorMsg.value = errMsg(e)
@@ -306,6 +309,24 @@ export const useVoiceStore = defineStore('voice', () => {
     void room.value?.disconnect() // the Disconnected handler tears down mic + state
   }
 
+  // ---- §6.3 step 6: gateway voice-state reporting ----
+  // Join/leave/mute/deafen changes are pushed over the gateway; the 30 s heartbeat re-sends the
+  // current state (the server treats an identical payload as a TTL refresh — no broadcast). A
+  // closed tab stops heart-beating and the Redis TTL reaps the ghost (§6.3).
+  function reportVoiceState(): void {
+    const p = gateway.voiceStateUpdate(channelId.value, micMuted.value, deafened.value, false, false)
+    p?.catch(() => undefined) // gateway down must not break voice
+  }
+
+  let voiceHeartbeat: ReturnType<typeof setInterval> | null = null
+  watch(inRoom, (inside) => {
+    if (voiceHeartbeat) {
+      clearInterval(voiceHeartbeat)
+      voiceHeartbeat = null
+    }
+    if (inside) voiceHeartbeat = setInterval(reportVoiceState, 30_000)
+  })
+
   async function toggleMic(): Promise<void> {
     const lp = room.value?.localParticipant
     if (!lp) return
@@ -318,6 +339,7 @@ export const useVoiceStore = defineStore('voice', () => {
         if (nowMuted) playMuteTone()
         else playUnmuteTone()
       }
+      reportVoiceState() // §6.3 step 6: mute state changed
     } catch {
       micMuted.value = !nowMuted // revert the flag if the SDK call failed
     }
@@ -348,6 +370,7 @@ export const useVoiceStore = defineStore('voice', () => {
   async function toggleDeafen(): Promise<void> {
     if (deafened.value) undeafen()
     else await deafen()
+    reportVoiceState() // §6.3 step 6: deaf state changed
   }
 
   // ---- per-participant volume helpers (UI slider binds to these) ----

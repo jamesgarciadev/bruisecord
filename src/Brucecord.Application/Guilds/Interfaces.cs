@@ -39,6 +39,16 @@ public interface IPresenceStore
 
 public record PresenceSnapshot(Guid UserId, bool Connected, UserStatus Status, string? CustomStatusText);
 
+/// <summary>Ephemeral voice state store (§5.8, ADR-006). Redis implementation with TTL
+/// heartbeat cleanup (§6.3) — a dead client's key expires, so ghosts never stick.</summary>
+public interface IVoiceStateStore
+{
+    Task UpsertAsync(VoiceStateDto state, CancellationToken ct = default);
+    Task<VoiceStateDto?> GetAsync(Guid userId, CancellationToken ct = default);
+    Task<List<VoiceStateDto>> GetManyForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default);
+    Task RemoveAsync(Guid userId, Guid guildId, CancellationToken ct = default);
+}
+
 /// <summary>Server→client realtime events (§8.2). SignalR implementation in Api.</summary>
 public interface IRealtimeGateway
 {
@@ -52,5 +62,6 @@ public interface IRealtimeGateway
     Task ChannelUpdatedAsync(ChannelDto channel);
     Task ChannelDeletedAsync(Guid guildId, Guid channelId);
     Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence);
+    Task VoiceStateUpdatedAsync(Guid guildId, VoiceStateDto state);
     Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload);
 }

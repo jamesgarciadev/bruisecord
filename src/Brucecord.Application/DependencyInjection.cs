@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddScoped<GuildService>();
         services.AddScoped<ChannelService>();
         services.AddScoped<VoiceService>();
+        services.AddScoped<VoiceStateService>();
         services.AddScoped<InviteService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();

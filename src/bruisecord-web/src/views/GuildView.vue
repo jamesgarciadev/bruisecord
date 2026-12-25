@@ -166,6 +166,21 @@ async function createCategory(): Promise<void> {
   }
 }
 
+/** Sidebar rows for a voice channel: the connected channel uses the live LiveKit board
+ *  (sid keys + speaking ring); other channels use §5.8 gateway voice states (speaking is only
+ *  known for our own room — §5.8: derived client-side from ActiveSpeakers, never stored). */
+function sidebarVoiceRows(c: ChannelDto): Array<{ key: string; name: string; micMuted: boolean; speaking: boolean }> {
+  if (voice.channelId === c.id) {
+    return voice.participants.map((p) => ({ key: p.sid, name: p.name, micMuted: p.micMuted, speaking: p.speaking }))
+  }
+  return guilds.voiceStatesForChannel(c.id).map((v) => ({
+    key: v.userId,
+    name: guilds.voiceStateName(v.userId, c.guildId),
+    micMuted: v.selfMute || v.serverMute,
+    speaking: false,
+  }))
+}
+
 async function removeChannel(c: ChannelDto): Promise<void> {
   if (!guilds.workspace) return
   if (!window.confirm(`Delete ${c.type === 'voice' ? '🔊' : '#'} ${c.name}? This cannot be undone.`)) return
@@ -599,12 +614,12 @@ onUnmounted(() => {
                 <X :size="14" class="inline" />
               </button>
             </div>
-            <!-- Connected voice channel: live participant rows (PR-1 step 3). Other voice
-                 channels stay empty until the voice.state gateway work lands — not a bug. -->
-            <div v-if="c.type === 'voice' && voice.channelId === c.id" class="mb-1 ml-3 space-y-0.5">
+            <!-- Voice channel participants (§5.8 voice states): the connected channel uses the
+                 live LiveKit board (speaking ring); other channels render gateway voice-state rows. -->
+            <div v-if="c.type === 'voice'" class="mb-1 ml-3 space-y-0.5">
               <div
-                v-for="p in voice.participants"
-                :key="p.sid"
+                v-for="p in sidebarVoiceRows(c)"
+                :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
               >
                 <span
@@ -646,11 +661,12 @@ onUnmounted(() => {
                 <X :size="14" class="inline" />
               </button>
             </div>
-            <!-- Connected voice channel: live participant rows (PR-1 step 3). -->
-            <div v-if="c.type === 'voice' && voice.channelId === c.id" class="mb-1 ml-3 space-y-0.5">
+            <!-- Voice channel participants (§5.8 voice states): live board for the connected
+                 channel; gateway voice-state rows for the others. -->
+            <div v-if="c.type === 'voice'" class="mb-1 ml-3 space-y-0.5">
               <div
-                v-for="p in voice.participants"
-                :key="p.sid"
+                v-for="p in sidebarVoiceRows(c)"
+                :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
               >
                 <span

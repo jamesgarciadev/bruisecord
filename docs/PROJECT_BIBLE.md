@@ -2,9 +2,9 @@
 
 > **Product:** **Bruisecord** — the user-facing name. Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
 > **Owner:** James Garcia
-> **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **foundation built and compile-verified** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer proven 6/6 unit tests) and the web voice client (LiveKit libs + audio/voice Pinia stores) all build clean. **Not yet runtime-tested, multi-user tested, or wired into the GuildView UI.** Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
-> **Last updated:** 2026-12-06
-> **Doc version:** 1.8
+> **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — brief `docs/rust-comms-task.md`, design in progress at `docs/rust-comms-design.md`). Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
+> **Last updated:** 2026-12-25
+> **Doc version:** 1.9
 
 ---
 
@@ -146,7 +146,7 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | ADR-012 | **IDs: UUIDv7** for all entities | Sortable by time, safe to expose, no enumeration | Snowflake IDs, int identity |
 | ADR-013 | **Desktop client: native Windows `.exe` via a .NET WebView2 shell** (Phase 5) | Reuses the C#/.NET stack and the existing Vue web app; adds global push-to-talk, system tray, native context menus, and auto-update that a browser tab cannot | Tauri v2 (Rust — new toolchain, smaller binary), Electron (heavy, JS runtime) |
 | ADR-014 | **Mobile: React Native (Android) + native Swift/SwiftUI (iOS)** (post-v1 direction) | Owner's call: React Native for Android velocity + the LiveKit RN SDK; native iOS for platform polish (CallKit, background audio). Trade-off accepted: two mobile stacks to maintain | React Native on both (one codebase, less iOS polish), Flutter (not in our stack), native Kotlin Android |
-| ADR-015 | **Media-plane ambition: self-built Rust SFU** (post-v1, at scale — *does not reverse ADR-002 for v1*) | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the long-term ceiling-raiser. **Trigger:** only when LiveKit's limits, cost, or control bite — v1 stays on LiveKit | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
+| ADR-015 | **Media plane: self-built Rust comms service** — *revised 2026-12-25 (owner directive): the build starts now; the original "post-v1, trigger-gated" stance is superseded. ADR-002 (LiveKit) remains the v1 media plane until the Rust plane is proven, then takes over.* | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the ceiling-raiser. Owner goals: quick join, minimal latency, properly tested. Integration strategy (replace vs coexist with LiveKit) is decided in `docs/rust-comms-design.md` | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
 
 ---
 
@@ -896,7 +896,7 @@ bruisecord2/
 | Q8 | SMTP provider for password reset / email verification | Phase 6 |
 | Q9 | Recording of voice sessions | Out of scope |
 | Q10 | Mobile direction | **Decided — ADR-014** (React Native Android + native Swift/SwiftUI iOS), post-v1 |
-| Q11 | Self-built Rust SFU — what scale trigger starts it? (ADR-015) | Not started; revisit when LiveKit limits / cost / control bite |
+| Q11 | ~~Self-built Rust SFU — what scale trigger starts it?~~ **Started 2026-12-25 by owner directive** (ADR-015 revised): crate scaffolded at `src/bruisecord-comms`, brief in `docs/rust-comms-task.md`, design in progress at `docs/rust-comms-design.md`. Remaining open question: replace vs coexist with LiveKit (design doc decides) | Trigger-gated stance superseded |
 | Q12 | Desktop auto-update channel (ADR-013) | Open — decide in Phase 5 |
 
 ---
