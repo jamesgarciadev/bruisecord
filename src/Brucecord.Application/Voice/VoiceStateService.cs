@@ -90,4 +90,21 @@ public class VoiceStateService(
         await realtime.VoiceStateUpdatedAsync(existing.GuildId, left);
         return left;
     }
+
+    /// <summary>
+    /// §6.3 cleanup fast path: the LiveKit `participant_left` webhook (signature already verified
+    /// by <see cref="IVoiceWebhookVerifier"/>). If the user's stored state still points at this
+    /// channel, drop it and broadcast `channelId: null` (§8.2) — ghosts disappear immediately
+    /// instead of waiting out the 70 s Redis TTL. Idempotent: a duplicate webhook, or one arriving
+    /// after the user already left via the gateway or moved channels, is a no-op. If it ever races
+    /// a rejoin, the client's 30 s heartbeat re-adds the state — self-healing by design.
+    /// </summary>
+    public async Task HandleParticipantLeftAsync(Guid userId, Guid channelId, CancellationToken ct = default)
+    {
+        var existing = await store.GetAsync(userId, ct);
+        if (existing is null || existing.ChannelId != channelId) return;
+
+        await store.RemoveAsync(userId, existing.GuildId, ct);
+        await realtime.VoiceStateUpdatedAsync(existing.GuildId, existing with { ChannelId = null });
+    }
 }

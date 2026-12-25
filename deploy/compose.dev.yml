@@ -67,7 +67,18 @@ services:
     # inside the container it's a Docker-internal IP that LAN devices can't route to — set
     # LIVEKIT_NODE_IP in your env file to this machine's LAN (or Tailscale) IP for
     # multi-device testing. The default keeps localhost-only testing working.
-    command: --dev --bind 0.0.0.0 --node-ip ${LIVEKIT_NODE_IP:-127.0.0.1}
+    # §6.3 webhook fast path: LiveKit POSTs participant_left (and friends) to the API so ghost
+    # voice states are cleaned up immediately instead of waiting out the 70 s Redis TTL. The API
+    # must bind beyond loopback (ASPNETCORE_URLS=http://0.0.0.0:5080) for host.docker.internal
+    # to reach it. api_key must match one of the server's keys — dev mode ships devkey/secret.
+    command:
+      - --dev
+      - --bind
+      - 0.0.0.0
+      - --node-ip
+      - ${LIVEKIT_NODE_IP:-127.0.0.1}
+      - --config-body
+      - "webhook: {api_key: devkey, urls: [${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5080/api/webhooks/livekit}]}"
     ports:
       - "7880:7880"       # signaling (HTTP/WSS)
       - "7881:7881"       # RTC TCP

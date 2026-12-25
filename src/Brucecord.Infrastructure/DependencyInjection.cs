@@ -49,6 +49,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthRepository, EfAuthRepository>();
         services.AddScoped<IAccessTokenProvider, JwtAccessTokenProvider>();
         services.AddScoped<IVoiceTokenProvider, LiveKitTokenProvider>();
+        services.AddScoped<IVoiceWebhookVerifier, LiveKitWebhookVerifier>();
 
         // Guilds / channels / invites / presence (Phase 1)
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
