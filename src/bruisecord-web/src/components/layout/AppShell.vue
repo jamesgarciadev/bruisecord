@@ -24,7 +24,7 @@ function closeDrawers(): void {
          they form one slide-out drawer (§7.4). The wrapper translates off-canvas when
          closed — the root's overflow-hidden keeps it from adding scroll. -->
     <div
-      class="fixed inset-y-0 left-0 z-40 flex transition-transform duration-200 md:static md:z-auto md:transition-none"
+      class="fixed inset-y-0 left-0 z-40 flex transition-transform duration-200 md:static md:z-auto md:transition-none md:translate-x-0"
       :class="navOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <nav
@@ -64,7 +64,7 @@ function closeDrawers(): void {
          "< 1024 px: member list hidden (toggle in header)" — the toggle lives in the
          mobile top bar GuildView renders in the main pane). -->
     <div
-      class="fixed inset-y-0 right-0 z-40 transition-transform duration-200 lg:static lg:z-auto lg:transition-none"
+      class="fixed inset-y-0 right-0 z-40 transition-transform duration-200 lg:static lg:z-auto lg:transition-none lg:translate-x-0"
       :class="membersOpen ? 'translate-x-0' : 'translate-x-full'"
     >
       <aside
