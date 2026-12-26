@@ -10,6 +10,8 @@
   form { display: flex; gap: .5rem; margin-top: .5rem; }
   input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .15em; }
   label { display: block; margin-top: 1.5rem; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 0; }
+  ul { padding-left: 1.2rem; }
   #key { font-size: 2.6rem; font-weight: 700; letter-spacing: .15em; margin: .5rem 0; }
   #delay { font-size: 2.6rem; font-weight: 700; margin: 0; }
   [hidden] { display: none !important; }
@@ -23,7 +25,13 @@
       pattern="[0-9A-Fa-f]{6}" title="6 characters: 0-9 and A-F" autocomplete="off" autocapitalize="characters" required>
     <button>Join</button>
   </form>
-  <p><a href="/download">Download for Windows</a>, which has less delay than a browser.</p>
+  <h2>Apps</h2>
+  <p>An app has less delay than this page.</p>
+  <ul>
+    <li><a href="/download/windows">Download for Windows</a></li>
+    <li><a href="/download/android">Download for Android</a> (APK). Once installed, <a id="open">open the app</a>
+      from here, so it knows where to connect.</li>
+  </ul>
 </section>
 <p id="key" hidden></p>
 <p id="status" role="status"></p>
@@ -146,7 +154,7 @@ function show({ delay, devices }) {
 async function offerTalk(voice) {
   voice.silence(false)
   if (!navigator.mediaDevices) {
-    $('detail').textContent += ' You can now hear the other person. Browsers only allow a microphone on secure (HTTPS) pages, so to talk, use the Windows app.'
+    $('detail').textContent += ' You can now hear the other person. Browsers only allow a microphone on secure (HTTPS) pages, so to talk, use an app.'
     return
   }
   $('detail').textContent += ' You can now talk. Use headphones.'
@@ -197,6 +205,7 @@ async function run(creating) {
   }
 }
 
+$('open').href = `bruisecord-voice-test://${location.host}`
 $('create').onclick = () => run(true)
 $('join').onsubmit = (event) => {
   event.preventDefault()

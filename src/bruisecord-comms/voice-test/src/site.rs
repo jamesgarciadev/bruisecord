@@ -25,7 +25,8 @@ const MAX_KEYS: usize = 500;
 /// Wrong keys allowed per minute, from everyone together.
 const MAX_WRONG: usize = 30;
 const MINUTE: Duration = Duration::from_secs(60);
-const APP: &str = "bruisecord-voice-test.exe";
+const WINDOWS_APP: &str = "bruisecord-voice-test.exe";
+const ANDROID_APP: &str = "bruisecord-voice-test.apk";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,7 +67,7 @@ struct Entry {
 pub struct Site {
     auth: Authenticator,
     voice_port: u16,
-    app: Option<PathBuf>,
+    apps: PathBuf,
     calls: Mutex<HashMap<String, Entry>>,
     wrong: Mutex<Vec<Instant>>,
 }
@@ -74,12 +75,12 @@ pub struct Site {
 type Failure = (StatusCode, &'static str);
 
 impl Site {
-    /// `app` is the Windows program to offer for download.
-    pub fn new(auth: Authenticator, voice_port: u16, app: Option<PathBuf>) -> Self {
+    /// `apps` is the folder with the programs to offer for download.
+    pub fn new(auth: Authenticator, voice_port: u16, apps: PathBuf) -> Self {
         Self {
             auth,
             voice_port,
-            app,
+            apps,
             calls: Mutex::default(),
             wrong: Mutex::default(),
         }
@@ -93,7 +94,8 @@ impl Site {
                 "/client.js",
                 get(|| async { (SCRIPT, include_str!("../../src/dev/client.js")) }),
             )
-            .route("/download", get(download))
+            .route("/download/windows", get(windows_app))
+            .route("/download/android", get(android_app))
             .route("/api/calls", post(create))
             .route("/api/calls/{key}", get(status))
             .route("/api/calls/{key}/join", post(join))
@@ -225,10 +227,7 @@ async fn result(
 }
 
 /// Names the file after this server, which is how the app knows where to connect.
-async fn download(State(site): State<Arc<Site>>, headers: HeaderMap) -> Response {
-    let Some(app) = site.app.as_ref().and_then(|path| std::fs::read(path).ok()) else {
-        return (StatusCode::NOT_FOUND, "The Windows app hasn't been built.").into_response();
-    };
+async fn windows_app(State(site): State<Arc<Site>>, headers: HeaderMap) -> Response {
     let host = headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
@@ -237,11 +236,25 @@ async fn download(State(site): State<Arc<Site>>, headers: HeaderMap) -> Response
                 .all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
         });
     let name = match host {
-        Some(host) => APP.replace(".exe", &format!("@{}.exe", host.replace(':', "_"))),
-        None => APP.into(),
+        Some(host) => WINDOWS_APP.replace(".exe", &format!("@{}.exe", host.replace(':', "_"))),
+        None => WINDOWS_APP.into(),
+    };
+    download(&site, WINDOWS_APP, &name, "application/octet-stream")
+}
+
+/// Android doesn't tell an app its file name, so the page has a link that opens it instead.
+async fn android_app(State(site): State<Arc<Site>>) -> Response {
+    let kind = "application/vnd.android.package-archive";
+    download(&site, ANDROID_APP, ANDROID_APP, kind)
+}
+
+fn download(site: &Site, file: &str, name: &str, kind: &'static str) -> Response {
+    let Ok(app) = std::fs::read(site.apps.join(file)) else {
+        let message = "This app hasn't been built yet. The comms README explains how.";
+        return (StatusCode::NOT_FOUND, message).into_response();
     };
     let headers = [
-        (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+        (header::CONTENT_TYPE, kind.to_owned()),
         (
             header::CONTENT_DISPOSITION,
             format!("attachment; filename=\"{name}\""),
@@ -272,11 +285,11 @@ mod tests {
             let host = server_from_file_name(name);
             assert_eq!(host.as_deref(), Some("192.168.1.20:8790"));
         }
-        assert_eq!(server_from_file_name(APP), None);
+        assert_eq!(server_from_file_name(WINDOWS_APP), None);
     }
 
     fn site() -> Site {
-        Site::new(Authenticator::new("key", "secret"), 1, None)
+        Site::new(Authenticator::new("key", "secret"), 1, PathBuf::new())
     }
 
     fn add(site: &Site, key: &str, created: Instant) {

@@ -55,9 +55,20 @@ Open the address it prints on both devices. Both must be on the same network as 
 to allow the program through the firewall. The page also offers the Windows app, which has much less delay than a
 browser. The app is unsigned, so Windows may warn before running it.
 
+To offer the Android app as well, build it once with PowerShell 7. It needs `JAVA_HOME`, `ANDROID_HOME` with an NDK,
+and `rustup target add aarch64-linux-android`:
+
+```powershell
+./build-apk.ps1
+```
+
+On the phone, download it from the page, allow the browser to install apps, then go back to the page and tap "open the
+app", which fills in the server's address. It needs Android 9 or later and a 64-bit phone.
+
 - `cargo run --release -- --local` serves this computer only.
 - `cargo run --release -- bench` measures the app's sound engine by itself, in about 75 seconds.
-- Phones can run the measurement, but can't use their microphone, because browsers only allow that on HTTPS.
+- In a phone's browser the measurement works, but the microphone doesn't, because browsers only allow that on HTTPS.
+  The Android app has no such limit.
 - `cargo test -- --ignored` checks the default microphone and speakers without recording.
 
 ## Test

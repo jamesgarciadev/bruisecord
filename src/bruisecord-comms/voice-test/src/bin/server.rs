@@ -1,7 +1,6 @@
 //! Runs the test page and its own voice server, or a benchmark of the native sound engine.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -39,16 +38,14 @@ async fn main() -> Result<(), Error> {
 
 async fn serve(ip: IpAddr) -> Result<(), Error> {
     let (voice, auth) = voice_server(ip, VOICE_PORT, MEDIA_PORT).await?;
-    let app = std::env::current_exe()?.with_file_name("bruisecord-voice-test.exe");
-    let app: Option<PathBuf> = app.exists().then_some(app);
-    if app.is_none() {
-        println!("The Windows download is missing. Build it with: cargo build --release");
-    }
+    // Cargo and build-apk.ps1 put the apps next to this program.
+    let mut apps = std::env::current_exe()?;
+    apps.pop();
     let page = tokio::net::TcpListener::bind((ip, PAGE_PORT)).await?;
     println!("Open this on both devices:  http://{ip}:{PAGE_PORT}\nPress Ctrl+C to stop.");
     tokio::select! {
         result = voice.run() => result?,
-        result = axum::serve(page, Site::new(auth, VOICE_PORT, app).routes()) => result?,
+        result = axum::serve(page, Site::new(auth, VOICE_PORT, apps).routes()) => result?,
     }
     Ok(())
 }

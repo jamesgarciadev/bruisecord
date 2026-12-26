@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.bruisecord.voicetest"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- Keeps Wi-Fi from napping between packets, which would add delay. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <application
+      android:label="Voice delay test"
+      android:icon="@drawable/icon"
+      android:allowBackup="false"
+      android:theme="@android:style/Theme.DeviceDefault">
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:launchMode="singleTask"
+        android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- "Open the app" on the test page, which carries the server's address. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="bruisecord-voice-test" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

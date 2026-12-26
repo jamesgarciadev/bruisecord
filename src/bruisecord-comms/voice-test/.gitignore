@@ -1,1 +1,3 @@
 /target
+# Made by build-apk.ps1.
+/android/test-key.jks

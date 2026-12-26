@@ -1,6 +1,9 @@
 //! A two-person voice delay test. One person gets a key, the other enters it, and both see the
 //! delay. See "Voice delay test" in the comms README.
 
+#[cfg(target_os = "android")]
+mod android;
+pub mod client;
 pub mod codec;
 #[cfg(windows)]
 pub mod devices;
@@ -22,5 +25,10 @@ pub fn prioritize_thread() {
         let mut task = 0;
         // Only helps on a busy machine, so failing is fine.
         let _ = unsafe { AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &mut task) };
+    }
+    #[cfg(target_os = "android")]
+    // SAFETY: changes only this thread's priority. Android allows apps to do this for audio.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, -19);
     }
 }

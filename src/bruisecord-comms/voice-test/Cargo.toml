@@ -37,6 +37,11 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Thre
 [target.'cfg(not(windows))'.dependencies]
 str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+libc = "0.2"
+ndk = { version = "0.9", default-features = false, features = ["api-level-28", "audio"] }
+
 # Unoptimized audio coding and encryption can't keep up with real time.
 [profile.dev.package."*"]
 opt-level = 2
