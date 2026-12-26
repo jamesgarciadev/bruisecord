@@ -30,6 +30,9 @@ const DURATION = '30m'
 const RESULTS_FILE = 'tests/e2e/test-dryrun.json'
 const REPORT_FILE = 'docs/phase2-acceptance-dryrun.md'
 
+// lk binary path (discovered in preflight)
+let LK_CMD = 'lk'
+
 // --- Helpers ---
 function run(cmd, opts = {}) {
   console.log(`> ${cmd}`)
@@ -73,10 +76,9 @@ function preflight() {
   // 3. Find and check lk CLI
   console.log('Checking lk CLI...')
   // Determine lk binary path
-  let lkCmd
   try {
     const version = quiet('lk --version')
-    lkCmd = 'lk'
+    LK_CMD = 'lk'
     console.log(`  OK lk CLI installed (${version.trim()})`)
   } catch (_) {
     // Try known Windows install locations
@@ -90,7 +92,7 @@ function preflight() {
     for (const c of candidates) {
       try {
         const version = quiet('"' + c + '" --version')
-        lkCmd = '"' + c + '"'
+        LK_CMD = '"' + c + '"'
         console.log(`  OK lk CLI installed (${version.trim()}) at ${c}`)
         found = true
         break
@@ -114,7 +116,7 @@ function runLoadTest() {
   console.log(`  Output: ${RESULTS_FILE}\n`)
 
   const cmd = [
-    lkCmd,
+    LK_CMD,
     'load-test',
     '--url', LIVEKIT_URL,
     '--room', ROOM,
