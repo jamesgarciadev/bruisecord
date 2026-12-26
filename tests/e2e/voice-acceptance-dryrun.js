@@ -150,7 +150,7 @@ function postTestMetrics() {
   // 1. LiveKit debug/vars for room stats (use helper script to avoid shell quoting)
   let stats = { participants: 'N/A', bytesReceived: 0, bytesSent: 0, connections: 'N/A' }
   try {
-    var statsScript = path.join(__dirname, '..', 'scratch', 'lk-stats.js')
+    var statsScript = path.join(__dirname, '..', '..', 'scratch', 'lk-stats.js')
     var output = quiet('node ' + statsScript + ' ' + ROOM + ' devkey devkey')
     if (output && output.trim()) {
       stats = JSON.parse(output.trim())
