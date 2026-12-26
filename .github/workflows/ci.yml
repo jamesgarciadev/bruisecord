@@ -40,6 +40,7 @@ jobs:
       - run: dotnet restore Brucecord.slnx
       - run: dotnet build Brucecord.slnx --no-restore -c Release
       - run: dotnet test tests/Brucecord.Domain.Tests --no-build -c Release
+      - run: dotnet test tests/Brucecord.Infrastructure.Tests --no-build -c Release
 
   infra:
     runs-on: ubuntu-latest
