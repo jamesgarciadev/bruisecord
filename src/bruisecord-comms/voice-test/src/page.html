@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bruisecord voice delay test</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 30rem; margin: 2rem auto; padding: 0 1rem; }
+  button, input { font: inherit; padding: .6rem .9rem; border-radius: .4rem; }
+  form { display: flex; gap: .5rem; margin-top: .5rem; }
+  input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .15em; }
+  label { display: block; margin-top: 1.5rem; }
+  #key { font-size: 2.6rem; font-weight: 700; letter-spacing: .15em; margin: .5rem 0; }
+  #delay { font-size: 2.6rem; font-weight: 700; margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+<h1>Voice delay test</h1>
+<section id="start">
+  <p>One person gets a key. The other enters it. Both see the delay.</p>
+  <button id="create">Get a key</button>
+  <form id="join">
+    <input id="code" aria-label="Key from the other person" placeholder="Enter key" maxlength="6"
+      pattern="[0-9A-Fa-f]{6}" title="6 characters: 0-9 and A-F" autocomplete="off" autocapitalize="characters" required>
+    <button>Join</button>
+  </form>
+  <p><a href="/download">Download for Windows</a>, which has less delay than a browser.</p>
+</section>
+<p id="key" hidden></p>
+<p id="status" role="status"></p>
+<p id="delay" hidden></p>
+<p id="detail"></p>
+<button id="mic" hidden>Turn on microphone</button>
+<script type="module">
+import { VoiceCall } from '/client.js'
+
+const $ = (id) => document.getElementById(id)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// Must match measure.rs.
+const BEEP = { every: 0.5, length: 0.06, count: 20, warmUp: 4, enough: 8, loud: 0.03, quiet: 0.08 }
+
+function device() {
+  const agent = navigator.userAgent
+  const browser = /Edg/.test(agent) ? 'Edge' : /Firefox|FxiOS/.test(agent) ? 'Firefox'
+    : /Chrome|CriOS/.test(agent) ? 'Chrome' : /Safari/.test(agent) ? 'Safari' : 'Browser'
+  const system = /iPhone|iPad/.test(agent) ? 'iPhone or iPad' : /Android/.test(agent) ? 'Android'
+    : /Windows/.test(agent) ? 'Windows' : /Mac/.test(agent) ? 'Mac' : 'Linux'
+  return `${browser} on ${system}`
+}
+
+async function api(path, body) {
+  const response = await fetch(`/api/calls${path}`, body && {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(await response.text())
+  return response.status === 204 ? null : response.json()
+}
+
+async function until(key, ready) {
+  for (;;) {
+    const call = await api(`/${key}`)
+    if (ready(call)) return call
+    await sleep(500)
+  }
+}
+
+/** Joins the voice server. `out` is the sound we send, `heard` the sound we receive. */
+async function connect(ctx, { token, voicePort }) {
+  const out = ctx.createMediaStreamDestination()
+  out.channelCount = 1
+  const heard = ctx.createGain()
+  const call = await new Promise((resolve, reject) => {
+    const call = new VoiceCall({
+      url: `ws://${location.hostname}:${voicePort}/v1/voice`,
+      getToken: () => token,
+      maxParticipants: 2,
+      track: out.stream.getAudioTracks()[0],
+      onTrack: (track) => ctx.createMediaStreamSource(new MediaStream([track])).connect(heard),
+      onChange: () => {
+        if (call.state === 'connected') resolve(call)
+        if (call.state === 'failed') reject(call.error)
+      },
+    })
+  })
+  // The reference client plays what it hears. Stay silent during the test.
+  const silence = (on) => call.session.audio.forEach((audio) => (audio.muted = on))
+  silence(true)
+  return { call, out, heard, silence }
+}
+
+/** Sends beeps, and returns each one's round trip in milliseconds. */
+async function beeps(ctx, { out, heard }) {
+  const tone = ctx.createOscillator()
+  const gain = ctx.createGain()
+  gain.gain.value = 0
+  tone.connect(gain).connect(out)
+  // Deprecated, but its replacement only exists on HTTPS pages. Both inputs arrive in the same
+  // buffer, so the comparison is exact however late the event runs.
+  const detector = ctx.createScriptProcessor(1024, 2, 1)
+  const both = ctx.createChannelMerger(2)
+  gain.connect(both, 0, 0)
+  heard.connect(both, 0, 1)
+  both.connect(detector).connect(ctx.destination)
+  const found = [[], []]
+  const loudAt = [-Infinity, -Infinity]
+  detector.onaudioprocess = ({ inputBuffer, playbackTime }) => {
+    found.forEach((onsets, channel) => inputBuffer.getChannelData(channel).forEach((sample, i) => {
+      if (Math.abs(sample) < BEEP.loud) return
+      const at = playbackTime + i / ctx.sampleRate
+      if (at - loudAt[channel] > BEEP.quiet) onsets.push(at)
+      loudAt[channel] = at
+    }))
+  }
+  tone.start()
+  const start = ctx.currentTime + 0.2
+  const total = BEEP.warmUp + BEEP.count
+  for (let i = 0; i < total; i++) {
+    gain.gain.setValueAtTime(0.5, start + i * BEEP.every)
+    gain.gain.setValueAtTime(0, start + i * BEEP.every + BEEP.length)
+  }
+  await sleep((total * BEEP.every + 0.7) * 1000)
+  tone.stop()
+  detector.disconnect()
+  return found[0].slice(BEEP.warmUp).flatMap((sent) => {
+    const echo = found[1].find((at) => at > sent)
+    return echo - sent < BEEP.every * 0.9 ? [(echo - sent) * 1000] : []
+  })
+}
+
+function summarize(trips) {
+  if (trips.length < BEEP.enough) return null
+  trips.sort((a, b) => a - b)
+  const at = (q) => trips[Math.round((trips.length - 1) * q)] / 2
+  return { median: at(0.5), low: at(0.25), high: at(0.75) }
+}
+
+function show({ delay, devices }) {
+  $('status').textContent = delay ? 'Voice delay, one way:' : 'The test sound didn’t come back. Try again with a new key.'
+  $('delay').hidden = !delay
+  $('key').hidden = true
+  if (!delay) return
+  $('delay').textContent = `${Math.round(delay.median)} ms`
+  $('detail').textContent = `Between ${devices.join(' and ')}. Half of the tests were ${Math.round(delay.low)}–${Math.round(delay.high)} ms. `
+    + 'Microphones and speakers add more.'
+}
+
+async function offerTalk(voice) {
+  voice.silence(false)
+  if (!navigator.mediaDevices) {
+    $('detail').textContent += ' You can now hear the other person. Browsers only allow a microphone on secure (HTTPS) pages, so to talk, use the Windows app.'
+    return
+  }
+  $('detail').textContent += ' You can now talk. Use headphones.'
+  $('mic').hidden = false
+  $('mic').onclick = async () => {
+    try {
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio: true })
+      await voice.call.setTrack(microphone.getAudioTracks()[0])
+      $('mic').hidden = true
+    } catch (error) {
+      $('status').textContent = `The microphone didn't start: ${error.message}`
+    }
+  }
+}
+
+async function run(creating) {
+  $('start').hidden = true
+  $('status').textContent = 'Connecting…'
+  // Made during the click, or phones keep it paused.
+  const ctx = new AudioContext({ latencyHint: 'interactive' })
+  ctx.resume()
+  try {
+    const hello = { device: device() }
+    const ticket = await api(creating ? '' : `/${$('code').value}/join`, hello)
+    const { key } = ticket
+    const voice = await connect(ctx, ticket)
+    if (creating) {
+      $('key').textContent = key
+      $('key').hidden = false
+      $('status').textContent = 'Give this key to the other person. Waiting for them…'
+      await until(key, (call) => call.devices.length === 2)
+      $('status').textContent = 'Measuring. This takes about 15 seconds. Keep this page open.'
+      await sleep(1500)
+      await api(`/${key}/result`, { delay: summarize(await beeps(ctx, voice)) })
+    } else {
+      $('status').textContent = 'Measuring. This takes about 15 seconds. Keep this page open.'
+      voice.heard.connect(voice.out)
+    }
+    const call = await until(key, (call) => call.delay || call.failed)
+    if (!creating) voice.heard.disconnect(voice.out)
+    show(call)
+    if (call.delay) await offerTalk(voice)
+  } catch (error) {
+    $('status').textContent = error.message
+    $('start').hidden = false
+    $('key').hidden = true
+    ctx.close()
+  }
+}
+
+$('create').onclick = () => run(true)
+$('join').onsubmit = (event) => {
+  event.preventDefault()
+  run(false)
+}
+</script>
+</html>

@@ -24,6 +24,7 @@ with one HTTP port and one UDP port, and has no database.
 | D2 | `// DECISION-NEEDED:` Phase 3 needs camera and screen share, and this service is audio-only. After cutover, does LiveKit stay for video, or does comms grow video? | Audio-only; LiveKit keeps video |
 | D3 | `// DECISION-NEEDED:` M2 needs the token response to say which backend to use (§6). That changes a bible §6.3 contract. | Not changed |
 | D4 | `// DECISION-NEEDED:` In production, should comms have its own key and secret? Sharing LiveKit's means a token for one also works on the other. | Shared, so existing tokens work |
+| D5 | `// DECISION-NEEDED:` ADR-013 plans the desktop app as a WebView2 shell. Should it get a native sound engine, for about 12 ms of delay instead of 60 (§3)? | Only the `voice-test/` prototype exists |
 
 ## 2. Architecture
 
@@ -116,6 +117,35 @@ On Linux with 20 ms packets, p95 is about 0.5 ms, even in a debug build limited 
 2. The server is ICE-lite with known addresses, so there are no candidates to gather or trickle.
 3. The microphone attaches when it is ready, so a slow device or permission prompt doesn't delay hearing others.
 4. For M2: request the token when the user hovers over or focuses a channel, before they click.
+
+### A native sound engine
+
+Added 2026-12-26 11:07. The planned desktop app (ADR-013) is a WebView2 shell, so it should have the browser's delay.
+`voice-test/` measures what a native engine would do instead: 5 ms Opus packets in low-delay mode, and a jitter buffer
+that waits only as long as recent packets needed. The server needed no change.
+
+One-way delay on loopback, as half of a round trip in which the far side plays every beep back. Same scope as the
+table above: no microphone or speaker.
+
+| Between | Median (ms) |
+|---|---|
+| Two browsers (Chromium) | 59 |
+| Windows app and browser | 35 |
+| Two Windows apps | 12 |
+
+| Native engine, simulated network | Median (ms) | Sound made up |
+|---|---|---|
+| No trouble | 12.5 | 0% |
+| Up to 5 ms jitter per hop | 22 | 0.9% |
+| Up to 20 ms jitter per hop | 50 | 0.8% |
+| 1% loss per hop | 12.5 | 2.3% |
+
+- **Sound hardware adds to this.** On the development PC, Windows hands over sound every 10 ms, and its driver offers
+  nothing shorter in shared mode. That suggests 20 to 30 ms more for microphone and speaker together (estimate).
+- **It costs bandwidth:** about 160 kbit/s per voice at 5 ms packets, mostly packet headers (estimate).
+- **Missing compared with a browser:** echo cancellation, noise reduction and volume levelling.
+- **Not tested:** real microphones, phones, a second computer, and Wi-Fi.
+- `// DECISION-NEEDED:` (D5) Should the desktop app get a native sound engine? That changes ADR-013.
 
 ## 4. Protocol
 

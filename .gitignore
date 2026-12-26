@@ -10,6 +10,9 @@ pnpm-debug.log*
 # --- .NET (src/*, tests/*) ---
 bin/
 obj/
+# Rust binary targets live in src/bin/ (source code, NOT build output).
+# Un-ignore them so the .NET bin/ rule above doesn't swallow them.
+!**/src/bin/
 *.user
 *.suo
 .vs/

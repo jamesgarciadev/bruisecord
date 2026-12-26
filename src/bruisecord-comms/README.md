@@ -40,6 +40,26 @@ For other devices on the LAN, add this machine's address:
 `COMMS_MEDIA_ADDRS=127.0.0.1:7891,192.168.1.222:7891`. Browsers only allow a microphone on
 `localhost` or HTTPS.
 
+## Voice delay test
+
+`voice-test/` is a separate small program for measuring voice delay between two people. One gets a 6-character
+key, the other enters it, and both see the delay. It has its own voice server, so nothing else needs to run.
+
+```powershell
+cd voice-test
+cargo build --release
+cargo run --release
+```
+
+Open the address it prints on both devices. Both must be on the same network as this computer, and Windows may ask
+to allow the program through the firewall. The page also offers the Windows app, which has much less delay than a
+browser. The app is unsigned, so Windows may warn before running it.
+
+- `cargo run --release -- --local` serves this computer only.
+- `cargo run --release -- bench` measures the app's sound engine by itself, in about 75 seconds.
+- Phones can run the measurement, but can't use their microphone, because browsers only allow that on HTTPS.
+- `cargo test -- --ignored` checks the default microphone and speakers without recording.
+
 ## Test
 
 ```powershell
