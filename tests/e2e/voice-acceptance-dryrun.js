@@ -33,8 +33,8 @@ const LIVEKIT_URL = 'ws://127.0.0.1:7880'
 const LIVEKIT_API_URL = 'http://127.0.0.1:7880'
 const ROOM = 'test-dryrun'
 const AUDIO_PUBLISHERS = 5
-const DURATION = '1m'
-const REPORT_FILE = 'docs/phase2-acceptance-dryrun.md'
+const DURATION = '30m'
+const REPORT_FILE = 'docs/phase2-acceptance-dryrun-results.md'
 
 // lk binary path (discovered in preflight)
 let LK_CMD = 'lk'
