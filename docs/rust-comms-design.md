@@ -18,12 +18,12 @@ with one HTTP port and one UDP port, and has no database.
 
 ### Decisions needed
 
-| # | Question | Until decided |
+| # | Question | Status |
 |---|---|---|
-| D1 | `// DECISION-NEEDED:` Bible ADR-015 and Q11 say v1 stays on LiveKit and a Rust SFU waits for a scale trigger. This project starts it now. Should the bible be amended? | Built alongside LiveKit; nothing depends on it |
-| D2 | `// DECISION-NEEDED:` Phase 3 needs camera and screen share, and this service is audio-only. After cutover, does LiveKit stay for video, or does comms grow video? | Audio-only; LiveKit keeps video |
-| D3 | `// DECISION-NEEDED:` M2 needs the token response to say which backend to use (§6). That changes a bible §6.3 contract. | Not changed |
-| D4 | `// DECISION-NEEDED:` In production, should comms have its own key and secret? Sharing LiveKit's means a token for one also works on the other. | Shared, so existing tokens work |
+| D1 | Bible ADR-015 and Q11 say v1 stays on LiveKit and a Rust SFU waits for a scale trigger. This project starts it now. Should the bible be amended? | **Resolved (bible v1.10):** amended — §1/§3.2/§3.3 aligned with revised ADR-015, Q11 closed |
+| D2 | Phase 3 needs camera and screen share, and this service is audio-only. After cutover, does LiveKit stay for video, or does comms grow video? | **Resolved (bible v1.10):** coexist — comms is audio-only; LiveKit keeps video/screen share |
+| D3 | M2 needs the token response to say which backend to use (§6). That changes a bible §6.3 contract. | **Resolved (bible v1.10):** additive — token + `voice.moved` gain `backend` (§6.3, §8.2) |
+| D4 | In production, should comms have its own key and secret? Sharing LiveKit's means a token for one also works on the other. | **Resolved (bible v1.10):** yes — separate `Comms__ApiKey`/`Comms__ApiSecret`; dev/CI falls back to LiveKit keys (§12.4) |
 | D5 | `// DECISION-NEEDED:` ADR-013 plans the desktop app as a WebView2 shell. Should it get a native sound engine, for about 12 ms of delay instead of 60 (§3)? | Only the `voice-test/` prototype exists |
 
 ## 2. Architecture
@@ -144,7 +144,10 @@ table above: no microphone or speaker.
   nothing shorter in shared mode. That suggests 20 to 30 ms more for microphone and speaker together (estimate).
 - **It costs bandwidth:** about 160 kbit/s per voice at 5 ms packets, mostly packet headers (estimate).
 - **Missing compared with a browser:** echo cancellation, noise reduction and volume levelling.
-- **Not tested:** real microphones, phones, a second computer, and Wi-Fi.
+- **Not tested:** conversation quality with real microphones, a second computer, and calls over the internet.
+- **Android uses the same engine** (added 2026-12-26 12:38): only sound input and output (AAudio), and one
+  screen, are Android code. In the owner's first test
+  on 2026-12-26, two Android phones measured 20 ms over the home network (one run, reported by the owner).
 - `// DECISION-NEEDED:` (D5) Should the desktop app get a native sound engine? That changes ADR-013.
 
 ## 4. Protocol

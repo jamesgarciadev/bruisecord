@@ -2,9 +2,9 @@
 
 > **Product:** **Bruisecord** — the user-facing name. Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
 > **Owner:** James Garcia
-> **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — brief `docs/rust-comms-task.md`, design in progress at `docs/rust-comms-design.md`). Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
-> **Last updated:** 2026-12-25
-> **Doc version:** 1.9
+> **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — `docs/rust-comms-task.md`, `docs/rust-comms-design.md`); M1 + the `voice-test/` latency prototype are committed and D1–D4 are resolved (v1.10: coexist model + server-selected token backend), M2 wiring deferred. Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
+> **Last updated:** 2026-12-26
+> **Doc version:** 1.10
 
 ---
 
@@ -48,7 +48,7 @@ A **self-hosted, private Discord-like app** for a small group (friends, team, ho
 
 **Target scale (v1):** ≤ 50 registered users, ≤ 25 concurrent participants in one voice channel, ≤ 10 concurrent video publishers per channel. Single VPS (Linode).
 
-**Ambition (beyond v1):** ship a native **Windows desktop client** (`.exe`), extend to **mobile** (Android + iOS), and — at scale — own the **media plane** with a self-built **Rust SFU** (the path Discord took from Go to Rust). See §3.3 Platform strategy and ADR-013/014/015. None of this is built in v1: v1 stays browser-only on LiveKit.
+**Ambition (beyond v1):** ship a native **Windows desktop client** (`.exe`), extend to **mobile** (Android + iOS), and — at scale — own the **media plane** with a self-built **Rust SFU** (the path Discord took from Go to Rust). See §3.3 Platform strategy and ADR-013/014/015. v1 ships browser-only: media runs on LiveKit, with a Rust audio plane (`bruisecord-comms`) being built in parallel (ADR-015). Native clients remain beyond v1.
 
 ---
 
@@ -105,7 +105,8 @@ In a mesh, each participant uploads one stream **per other participant**; with 8
 | Concern | Owner |
 |---|---|
 | Who is allowed into which voice channel | **Brucecord.Api** (mints LiveKit token after permission check) |
-| Moving audio/video bytes | **LiveKit** |
+| Moving audio bytes | **LiveKit** or **bruisecord-comms** (server-selected per channel, §6.3) |
+| Moving video/screen bytes | **LiveKit** |
 | Mute/deafen/camera/stream **state** shown in UI | **Brucecord.Api** gateway (`VoiceState`) — source of truth for the sidebar |
 | Actual track mute | **Client** via LiveKit SDK; server-enforced mute via LiveKit server API |
 | Device selection, volumes, VAD, PTT | **Client only** (stored in localStorage) |
@@ -124,7 +125,7 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | **Mobile — Android** | post-v1 (ADR-014) | **React Native** | LiveKit RN SDK, background voice, call controls, push |
 | **Mobile — iOS** | post-v1 (ADR-014) | **Native Swift / SwiftUI** | LiveKit iOS SDK, CallKit, background audio, push |
 
-**Context menus** are defined once per target and rendered natively per platform (§7.6). **Media plane:** LiveKit (Go) today; a self-built **Rust SFU** is the long-term ambition at scale (ADR-015), mirroring Discord's Go→Rust evolution. Mobile and desktop consume the identical gateway/REST contracts — adding a platform needs no server changes.
+**Context menus** are defined once per target and rendered natively per platform (§7.6). **Media plane:** LiveKit (Go) today; a self-built **Rust SFU** is in progress (ADR-015), mirroring Discord's Go→Rust evolution. Mobile and desktop consume the identical gateway/REST contracts — adding a platform needs no server changes.
 
 ---
 
@@ -146,7 +147,7 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | ADR-012 | **IDs: UUIDv7** for all entities | Sortable by time, safe to expose, no enumeration | Snowflake IDs, int identity |
 | ADR-013 | **Desktop client: native Windows `.exe` via a .NET WebView2 shell** (Phase 5) | Reuses the C#/.NET stack and the existing Vue web app; adds global push-to-talk, system tray, native context menus, and auto-update that a browser tab cannot | Tauri v2 (Rust — new toolchain, smaller binary), Electron (heavy, JS runtime) |
 | ADR-014 | **Mobile: React Native (Android) + native Swift/SwiftUI (iOS)** (post-v1 direction) | Owner's call: React Native for Android velocity + the LiveKit RN SDK; native iOS for platform polish (CallKit, background audio). Trade-off accepted: two mobile stacks to maintain | React Native on both (one codebase, less iOS polish), Flutter (not in our stack), native Kotlin Android |
-| ADR-015 | **Media plane: self-built Rust comms service** — *revised 2026-12-25 (owner directive): the build starts now; the original "post-v1, trigger-gated" stance is superseded. ADR-002 (LiveKit) remains the v1 media plane until the Rust plane is proven, then takes over.* | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the ceiling-raiser. Owner goals: quick join, minimal latency, properly tested. Integration strategy (replace vs coexist with LiveKit) is decided in `docs/rust-comms-design.md` | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
+| ADR-015 | **Media plane: self-built Rust comms service** — *revised 2026-12-25 (owner directive): the build starts now; the original "post-v1, trigger-gated" stance is superseded. ADR-002 (LiveKit) remains the v1 media plane; once the Rust plane is proven it takes over **voice audio**, while LiveKit keeps video/screen share (coexist, decided 2026-12-26).* | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the ceiling-raiser. Owner goals: quick join, minimal latency, properly tested. Integration strategy **decided 2026-12-26 (bible v1.10, D2): coexist** — comms owns voice audio, LiveKit owns video/screen share; video is the secondary transport (if it drops, audio must not; separate transports in the M2 voice store) | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
 
 ---
 
@@ -294,7 +295,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 **Join flow**
 1. User clicks a voice channel in the sidebar.
 2. If already in another voice channel → leave it first (one voice channel per user, across all guilds).
-3. Client → `POST /api/voice/{channelId}/token` → API checks membership, `UserLimit`, bans → returns `{ livekitUrl, token }`. Token grants: `roomJoin`, `room = channelId`, `canPublish`, `canSubscribe`, `canPublishData`, `identity = userId`, metadata `{ displayName, avatarUrl }`.
+3. Client → `POST /api/voice/{channelId}/token` → API checks membership, `UserLimit`, bans → returns `{ backend, url, token, livekitUrl }`. `backend` is `"livekit"` or `"comms"`, chosen **server-side** from config (global default LiveKit + optional per-channel/guild override for testing); the client never sends a preference. While a channel is occupied everyone gets the **same** backend (resolved from current voice state in Redis); config applies only when the channel is empty. `livekitUrl` is kept for one release so older bundles keep working — a client missing `backend` treats it as `"livekit"`. Token grants: `roomJoin`, `room = channelId`, `canPublish`, `canSubscribe`, `canPublishData`, `identity = userId`, metadata `{ displayName, avatarUrl }`.
 4. Client connects LiveKit `Room` with `adaptiveStream: true, dynacast: true`.
 5. Client publishes microphone track (respecting saved self-mute).
 6. Client sends `voice.state.update` over the gateway → API stores `VoiceState` → broadcasts `voice.state.updated` to the guild.
@@ -306,7 +307,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 
 **Connection panel** (above user panel) shows: `Voice Connected` (green) / `Connecting…` / `RTC Connecting` / `Reconnecting`, channel + guild name, ping (ms) from `RTCStatsReport` round-trip time, and buttons: camera, screen share, soundboard, disconnect.
 
-**Reconnect** — on network drop LiveKit auto-reconnects; UI shows `Reconnecting`. After 30 s → `Failed` with "Retry" button.
+**Reconnect** — on network drop the active backend reconnects; UI shows `Reconnecting`. After 30 s → `Failed` with "Retry" button.
 
 ### 6.4 Mute / Deafen
 | Action | Who | Effect | Icon state |
@@ -494,7 +495,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
 | `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
 | `voice.disconnected` | `{ reason: 'kicked' \| 'channel_deleted' \| 'moved' \| 'other_session' }` | Target user |
-| `voice.moved` | `{ toChannelId, token, livekitUrl }` | Target user |
+| `voice.moved` | `{ toChannelId, backend, url, token, livekitUrl }` | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
 | `typing.started` | `{ channelId, userId }` | Channel |
@@ -745,9 +746,12 @@ Start: 4 GB RAM / 2 vCPU shared. Video-heavy use → dedicated CPU 4 GB. Bandwid
 ASPNETCORE_ENVIRONMENT, ConnectionStrings__Postgres, Redis__ConnectionString,
 Jwt__SigningKey, Jwt__Issuer, Jwt__Audience,
 LiveKit__Url, LiveKit__ApiKey, LiveKit__ApiSecret, LiveKit__WebhookKey,
+Comms__ApiKey, Comms__ApiSecret,
 Storage__Endpoint, Storage__AccessKey, Storage__SecretKey, Storage__Bucket,
 App__RegistrationMode, App__PublicBaseUrl
 ```
+
+> `Comms__ApiKey` / `Comms__ApiSecret` are optional. If unset the API falls back to the LiveKit keys (local dev / CI only, with a startup warning); production **must** set separate Comms values so a token minted for one backend is rejected by the other (v1.10, D4).
 
 ### 12.5 Local dev
 `docker compose -f compose.dev.yml up` (postgres, redis, minio, livekit `--dev`); run API with `dotnet watch`, web with `vite`. WebRTC on LAN devices needs HTTPS — use `mkcert` or test via `localhost` only.
@@ -896,7 +900,7 @@ bruisecord2/
 | Q8 | SMTP provider for password reset / email verification | Phase 6 |
 | Q9 | Recording of voice sessions | Out of scope |
 | Q10 | Mobile direction | **Decided — ADR-014** (React Native Android + native Swift/SwiftUI iOS), post-v1 |
-| Q11 | ~~Self-built Rust SFU — what scale trigger starts it?~~ **Started 2026-12-25 by owner directive** (ADR-015 revised): crate scaffolded at `src/bruisecord-comms`, brief in `docs/rust-comms-task.md`, design in progress at `docs/rust-comms-design.md`. Remaining open question: replace vs coexist with LiveKit (design doc decides) | Trigger-gated stance superseded |
+| Q11 | ~~Self-built Rust SFU — what scale trigger starts it?~~ **Started 2026-12-25 by owner directive; resolved 2026-12-26 (v1.10)**: crate at `src/bruisecord-comms`, brief `docs/rust-comms-task.md`, design `docs/rust-comms-design.md`. **Coexist decided (D2)** — comms takes over voice audio; LiveKit keeps video/screen share | Trigger-gated stance superseded; coexist |
 | Q12 | Desktop auto-update channel (ADR-013) | Open — decide in Phase 5 |
 
 ---
@@ -926,6 +930,15 @@ bruisecord2/
 | 2026-12-06 | 1.7 | Status header re-corrected: Phase 2 voice core is **not started in code** (v1.6 "in progress" overstated it — the revamp deleted the legacy monorepo where voice lived); proven legacy voice pipeline recovered to `reference/legacy-voice/` as the Phase 2 port source |
 | 2026-12-06 | 1.8 | Phase 2 voice foundation built and compile-verified: server token endpoint (guild-scoped auth, HS256 signer 6/6 tests) + web client (LiveKit libs, audio + voice Pinia stores) all build clean; status header re-corrected |
 | 2026-12-25 | 1.9 | voice.state gateway slice (§6.3 step 6) end to end: hub method + VoiceStateService + RedisVoiceStateStore (§5.8) + voice.state.updated broadcast; web gateway wiring + sidebar participant rows for ALL voice channels; first vitest suite (6 tests); status header corrected, ADR-015 de-gated, Q11 decided |
+| 2026-12-26 | 1.10 | Rust comms D1–D4 resolved (architect review): §6.3 + `voice.moved` token contract gains server-selected `backend` (D3); separate `Comms__ApiKey/ApiSecret` (D4); §1/§3.2/§3.3 aligned with revised ADR-015; Q11 closed as **coexist** — comms audio, LiveKit video (D2); `voice-test/` latency prototype committed |
+
+### 2026-12-26 — v1.10 (Rust comms: D1–D4 decisions, coexist model, token backend contract)
+Architect review of `docs/rust-comms-design.md` decision items D1–D4 (Claude Opus 5.5 via the Hermes `claude` agent), approved by owner. M2 implementation remains deferred.
+- **D3 — token backend contract (§6.3, §8.2):** `POST /api/voice/{channelId}/token` returns `{ backend, url, token, livekitUrl }`; `backend` (`"livekit"` | `"comms"`) is chosen server-side and everyone in an occupied channel gets the same backend (resolved from Redis voice state). `livekitUrl` kept one release for back-compat. `voice.moved` gains `backend` + `url`.
+- **D4 — separate comms keys (§12.4):** `Comms__ApiKey` / `Comms__ApiSecret`; unset falls back to LiveKit keys (dev/CI + startup warning); production must set separate values so a token for one backend is rejected by the other.
+- **D2 — coexist model (ADR-015, Q11):** comms takes over voice audio; LiveKit keeps video/screen. Phase 3 rule: the video connection is optional/secondary — if it drops, audio must not; the M2 voice store models audio + video as separate transports.
+- **D1 — consistency edits (§1, §3.2, §3.3):** stale "v1 stays on LiveKit / ambition at scale" passages aligned with revised ADR-015; Q11 closed.
+- **voice-test latency prototype committed** (`2bbc14f`): standalone `src/bruisecord-comms/voice-test/` — 12 ms app-to-app one-way vs 59 ms browser-to-browser; `.gitignore` un-ignores Rust `src/bin/`. D5 (native desktop sound engine; changes ADR-013) stays open pending the owner's two-computer + phone tests.
 
 ### 2026-12-25 — v1.9 (voice.state gateway slice; ADR-015 de-gated)
 - **voice.state slice (§6.3 step 6) end-to-end:** `VoiceStateUpdate` hub method → `VoiceStateService` (404/400/403 validation via `RequireMembershipAsync`, mirrors `GuildMember.IsServerMuted`/`IsServerDeafened`, idempotent 30 s heartbeat = TTL refresh without broadcast) → `RedisVoiceStateStore` (§5.8: `voice:user:{userId}` JSON with 70 s TTL + `voice:guild:{guildId}` index set, stale entries pruned on read; the TTL carries a `// DECISION-NEEDED:` marker — §6.3 fixes the heartbeat, not the TTL) → `voice.state.updated` broadcast to the guild. `ReadyDto.voiceStates` retyped from `object` to `VoiceStateDto[]` and populated on ready.
