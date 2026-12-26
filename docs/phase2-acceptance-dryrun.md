@@ -41,8 +41,9 @@ curl -s http://127.0.0.1:5080/api/voice/test/token
 ### 3. Install `lk` CLI
 
 ```bash
-npm install -g @livekit/cli
-# or via Scoop: scoop install livekit
+# Windows (WinGet — preferred):
+winget install LiveKit.LiveKitCLI
+# or download from https://github.com/livekit/livekit-cli/releases/latest
 # Verify: lk --version
 ```
 
@@ -86,41 +87,24 @@ The `lk load-test` command below accepts raw tokens, so you can pre-generate the
 # Create a directory for results:
 mkdir -p tests/e2e
 
-# Run the load test — 5 participants, voice-only, 30 minutes, with audio publishing:
-lk load-test \
-  --url ws://127.0.0.1:7880 \
-  --room test-dryrun \
-  --token <token1> \
-  --token <token2> \
-  --token <token3> \
-  --token <token4> \
-  --token <token5> \
-  --duration 30m \
-  --publish "audio" \
-  --output test-dryrun.json
-```
-
-**What this does:**
-- Connects 5 participants to the `test-dryrun` room
-- Each publishes a silent audio track (simulates talking)
-- Runs for 30 minutes
-- Writes a JSON metrics report to `test-dryrun.json`
-
-If you don't have 5 real tokens, `lk load-test` also supports the `--count` flag to generate synthetic participants with auto-generated tokens:
-
-```bash
+# Run the load test — 5 participants, audio-only, 30 minutes:
+# Note: lk v3.0 uses `lk load-test` (alias for `lk perf load-test`)
+# with --audio-publishers / --subscribers (NOT --count).
 lk load-test \
   --url ws://127.0.0.1:7880 \
   --room test-dryrun \
   --api-key devkey \
   --api-secret devkey \
-  --count 5 \
+  --audio-publishers 5 \
   --duration 30m \
-  --publish "audio" \
   --output test-dryrun.json
 ```
 
-**The `--count` approach is preferred** — it auto-generates participant identities and uses the LiveKit dev credentials directly, no API call needed.
+**What this does:**
+- Connects 5 participants to the `test-dryrun` room
+- Each publishes an audio track and subscribes to all others (full mesh)
+- Runs for 30 minutes
+- Writes a JSON metrics report to `test-dryrun.json`
 
 ### Step 3: Watch metrics during the run
 

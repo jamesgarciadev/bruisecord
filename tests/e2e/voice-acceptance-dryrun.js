@@ -11,7 +11,7 @@
  * Requires:
  *   - Docker compose dev stack running (deploy/compose.dev.yml)
  *   - Brucecord API running on :5080
- *   - `lk` CLI installed (@livekit/cli)
+ *   - `lk` CLI installed (v3.0+; winget install LiveKit.LiveKitCLI)
  *
  * Results written to: docs/phase2-acceptance-dryrun.md
  */
@@ -25,7 +25,7 @@ const LIVEKIT_URL = 'ws://127.0.0.1:7880'
 const LIVEKIT_API_KEY = 'devkey'
 const LIVEKIT_API_SECRET = 'devkey'
 const ROOM = 'test-dryrun'
-const PARTICIPANT_COUNT = 5
+const AUDIO_PUBLISHERS = 5
 const DURATION = '30m'
 const RESULTS_FILE = 'tests/e2e/test-dryrun.json'
 const REPORT_FILE = 'docs/phase2-acceptance-dryrun.md'
@@ -70,14 +70,36 @@ function preflight() {
     console.log('  ⚠ API not responding — verify dotnet run is running on :5080')
   }
 
-  // 3. Check lk CLI
+  // 3. Find and check lk CLI
   console.log('Checking lk CLI...')
+  // Determine lk binary path
+  let lkCmd
   try {
     const version = quiet('lk --version')
-    console.log(`  ✓ lk CLI installed (${version.trim()})`)
-  } catch {
-    console.error('  ✗ lk CLI not found.\nInstall: npm install -g @livekit/cli')
-    process.exit(1)
+    lkCmd = 'lk'
+    console.log(`  OK lk CLI installed (${version.trim()})`)
+  } catch (_) {
+    // Try known Windows install locations
+    const candidates = [
+      'C:/Program Files/LiveKit CLI/lk.exe',
+      'C:/Program Files/LiveKit/lk.exe',
+      process.env.LOCALAPPDATA + '/Microsoft/WindowsApps/lk.exe',
+      process.env.LOCALAPPDATA + '/Temp/lk-cli/lk.exe'
+    ]
+    let found = false
+    for (const c of candidates) {
+      try {
+        const version = quiet('"' + c + '" --version')
+        lkCmd = '"' + c + '"'
+        console.log(`  OK lk CLI installed (${version.trim()}) at ${c}`)
+        found = true
+        break
+      } catch (__) { /* try next */ }
+    }
+    if (!found) {
+      console.error('  FAIL lk CLI not found.\nInstall: winget install LiveKit.LiveKitCLI')
+      process.exit(1)
+    }
   }
 
   console.log()
@@ -87,20 +109,20 @@ function preflight() {
 function runLoadTest() {
   console.log('=== Running lk load-test ===\n')
   console.log(`  Room: ${ROOM}`)
-  console.log(`  Participants: ${PARTICIPANT_COUNT}`)
+  console.log(`  Audio publishers: ${AUDIO_PUBLISHERS}`)
   console.log(`  Duration: ${DURATION}`)
   console.log(`  Output: ${RESULTS_FILE}\n`)
 
   const cmd = [
-    'lk load-test',
-    `--url ${LIVEKIT_URL}`,
-    `--room ${ROOM}`,
-    `--api-key ${LIVEKIT_API_KEY}`,
-    `--api-secret ${LIVEKIT_API_SECRET}`,
-    `--count ${PARTICIPANT_COUNT}`,
-    `--duration ${DURATION}`,
-    '--publish "audio"',
-    `--output ${RESULTS_FILE}`
+    lkCmd,
+    'load-test',
+    '--url', LIVEKIT_URL,
+    '--room', ROOM,
+    '--api-key', LIVEKIT_API_KEY,
+    '--api-secret', LIVEKIT_API_SECRET,
+    '--audio-publishers', String(AUDIO_PUBLISHERS),
+    '--duration', DURATION,
+    '--output', RESULTS_FILE
   ].join(' ')
 
   console.log('Starting 30-minute test. This will block.\n')
@@ -181,7 +203,7 @@ function analyzeResults() {
   metrics.packetLossPass = (metrics.packetLossIngress ?? 0) < 2 && (metrics.packetLossEgress ?? 0) < 2
   metrics.jitterPass = (metrics.jitterIngress ?? 0) < 30 && (metrics.jitterEgress ?? 0) < 30
   metrics.disconnectsPass = metrics.disconnects === 0
-  metrics.voiceStatesPass = metrics.redisVoiceStates === PARTICIPANT_COUNT
+  metrics.voiceStatesPass = metrics.redisVoiceStates === AUDIO_PUBLISHERS
   metrics.overallPass = metrics.packetLossPass && metrics.jitterPass && metrics.disconnectsPass && metrics.voiceStatesPass
 
   console.log('  Packet loss (ingress): ', metrics.packetLossIngress ?? 'N/A', metrics.packetLossPass ? '✓' : '✗')
@@ -215,7 +237,7 @@ function writeReport(metrics) {
   const report = [
     `# Phase 2 Voice — Acceptance Dry Run Results`,
     ``,
-    `> Synthetic 5-person, 30-minute voice room test.`,
+    `> Synthetic ${AUDIO_PUBLISHERS}-person, 30-minute voice room test.`,
     ``,
     `**Dry Run Date:** ${date}`,
     `**Platform:** Windows 11 (LAN loopback)`,
@@ -234,7 +256,7 @@ function writeReport(metrics) {
     `| Disconnects | ${metrics.disconnects} | 0 | ${cs(metrics.disconnectsPass)} |`,
     `| LiveKit CPU | ${metrics.liveKitCPU} | stable | N/A |`,
     `| LiveKit Memory | ${metrics.liveKitMemory} | stable | N/A |`,
-    `| Redis voice-state entries | ${metrics.redisVoiceStates} | ${PARTICIPANT_COUNT} | ${cs(metrics.voiceStatesPass)} |`,
+    `| Redis voice-state entries | ${metrics.redisVoiceStates} | ${AUDIO_PUBLISHERS} | ${cs(metrics.voiceStatesPass)} |`,
     ``,
     `### Observations`,
     ``,
