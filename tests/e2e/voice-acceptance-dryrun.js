@@ -147,26 +147,13 @@ function runLoadTest() {
 function postTestMetrics() {
   console.log('\n=== Post-Test Metrics ===\n')
 
-  // 1. LiveKit debug/vars for room stats
+  // 1. LiveKit debug/vars for room stats (use helper script to avoid shell quoting)
   let stats = { participants: 'N/A', bytesReceived: 0, bytesSent: 0, connections: 'N/A' }
   try {
-    var raw = quiet('curl -sf ' + LIVEKIT_API_URL + '/debug/vars')
-    if (raw) {
-      var parsed = JSON.parse(raw)
-      var roomKeys = Object.keys(parsed).filter(function(k) { return k.indexOf('rooms') >= 0 || k.indexOf('room') >= 0 })
-      for (var i = 0; i < roomKeys.length; i++) {
-        var val = parsed[roomKeys[i]]
-        if (val && typeof val === 'object' && val.name === ROOM) {
-          stats = {
-            participants: val.numParticipants || 'N/A',
-            bytesReceived: val.bytesReceived || 0,
-            bytesSent: val.bytesSent || 0,
-            connections: val.numConnections || 'N/A',
-            tracksPublished: val.numTracks || 0
-          }
-          break
-        }
-      }
+    var statsScript = path.join(__dirname, '..', 'scratch', 'lk-stats.js')
+    var output = quiet('node ' + statsScript + ' ' + ROOM + ' devkey devkey')
+    if (output && output.trim()) {
+      stats = JSON.parse(output.trim())
     }
   } catch (e) {
     console.log('  WARN Could not collect LiveKit stats: ' + e.message)
