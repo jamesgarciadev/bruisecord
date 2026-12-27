@@ -110,6 +110,29 @@ function preflight() {
     }
   }
 
+  // 4. Single-instance guard — overlapping load tests make results unattributable.
+  //    2026-12-27: two `lk` runs started 49 s apart against the same room overlapped
+  //    ~11 h past their duration; the recorded verdict was invalidated
+  //    ("INVALID, RERUN NEEDED" — see docs/phase2-acceptance-dryrun-results.md).
+  console.log('Checking for concurrent lk load tests...')
+  let lkProcList = ''
+  try {
+    lkProcList = process.platform === 'win32'
+      ? quiet('tasklist /FI "IMAGENAME eq lk.exe"')
+      : quiet('pgrep -x lk || true')
+  } catch (_) { /* process-list tool unavailable — treat as none */ }
+  const lkAlreadyRunning = process.platform === 'win32'
+    ? lkProcList.includes('lk.exe')
+    : lkProcList.trim().length > 0
+  if (lkAlreadyRunning) {
+    console.error('  FAIL an lk load test is already running — refusing to start a second one.')
+    console.error('  Overlapping runs against the same room make results unattributable')
+    console.error('  (see the 2026-12-27 INVALID verdict in ' + REPORT_FILE + ').')
+    console.error('  Wait for it to finish or stop it, then retry.')
+    process.exit(1)
+  }
+  console.log('  ✓ No concurrent lk load test')
+
   console.log()
 }
 
