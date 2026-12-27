@@ -75,7 +75,8 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
 
     public async Task<List<MemberDto>> ListMembersAsync(Guid actorId, Guid guildId, CancellationToken ct = default)
     {
-        await RequireMembershipAsync(actorId, guildId, ct);
+        if (await RequireMembershipAsync(actorId, guildId, ct) is null)
+            throw new AppException(403, "You are not a member of this guild.");
         var members = await repo.ListMembersAsync(guildId, ct);
         var presences = await presence.GetManyAsync(members.Select(m => m.UserId).ToList(), ct);
         return members
