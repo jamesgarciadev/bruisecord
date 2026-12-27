@@ -32,9 +32,6 @@ graphify-out/memory/
 .graphifyrc.local
 
 # --- Local toolchain / scratch (regenerable, never commit) ---
-scratch/spike-2client/creds.json
-scratch/spike-2client/profile-*/
-scratch/spike-2client/results-*.json
 AppData/
 node/
 NuGet/
@@ -45,6 +42,11 @@ pnpm-state/
 unsloth-tmp/
 Docker/log/
 dev-web.log
+
+# --- Voice harness runtime artifacts (tests/voice-harness; generated, never commit) ---
+tests/voice-harness/creds.json
+tests/voice-harness/profile-*/
+tests/voice-harness/results-*.json
 
 # --- Internal agent checkpoint (not for the repo) ---
 CHECKPOINT.md

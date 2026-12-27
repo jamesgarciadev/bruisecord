@@ -1,5 +1,5 @@
 # Kill leftover spike/test Edge browsers by user-data-dir pattern (never touches the user's main Edge).
-param([string[]]$Patterns = @('edge-test-profile', 'spike-2client'))
+param([string[]]$Patterns = @('edge-test-profile', 'voice-harness'))
 Get-CimInstance Win32_Process -Filter "name='msedge.exe'" |
   Where-Object {
     $cl = $_.CommandLine

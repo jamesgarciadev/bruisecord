@@ -1,4 +1,4 @@
-// Bruisecord — 2-client media spike driver (scratch tooling).
+// Bruisecord — 2-client media spike driver (tests/voice-harness).
 //
 // Proves real browser-to-browser media through the LIVE dev stack:
 //   API :5080 (tokens) + Vite :5173 (spike.html, /livekit signaling proxy) + LiveKit :7880/7881/7882 (media).
@@ -16,7 +16,7 @@
 //        INVALID  = any selected pair is TCP (7881) — acceptance artifact void per devops rule
 //        FAIL     = media never flowed / zero audio energy
 //
-// Usage: node scratch/spike-2client/run-spike.mjs [--seconds=90]
+// Usage: node tests/voice-harness/run-spike.mjs [--seconds=90]
 // Exit code: 0 PASS, 1 FAIL/INVALID, 2 setup error.
 
 import crypto from 'node:crypto'
