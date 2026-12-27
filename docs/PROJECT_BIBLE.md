@@ -730,16 +730,16 @@ The mic track is `unmuted` only when `effectiveMicOn` is true (VAD/PTT gating ma
 | `caddy` | caddy:2 | 80, 443 |
 | `web` | hearth-web (Nginx serving Vite build) | internal |
 | `api` | hearth-api | internal |
-| `livekit` | livekit/livekit-server | 7880 (via Caddy, WSS), **7881/tcp**, **50000–60000/udp** (or narrower range), TURN 3478/udp + 5349/tcp (TLS) |
+| `livekit` | livekit/livekit-server | 7880 internal (WSS via Caddy); **7881/tcp**, **7882/udp** (all media on one port; widen to 7882–7892 if it becomes a bottleneck), TURN 3478/udp; TURN/TLS 5349/tcp once there is a certificate |
 | `postgres` | postgres:16 | internal |
 | `redis` | redis:7 | internal |
-| `minio` | minio/minio | internal (presigned URLs via Caddy) |
+| `minio` | bitnamilegacy/minio (pinned; `minio/minio` left Docker Hub) | internal (presigned URLs via Caddy) |
 
 ### 12.2 Domains (example)
 `app.example.com` (web + `/api` + `/hubs`), `rtc.example.com` (LiveKit signaling), `turn.example.com` (TURN/TLS).
 
 ### 12.3 Linode sizing
-Start: 4 GB RAM / 2 vCPU shared. Video-heavy use → dedicated CPU 4 GB. Bandwidth is the real cost driver: one 720p simulcast publisher ≈ 1.5–2.5 Mbps up to the SFU; each subscriber pulls a layer. Open the UDP range in the Linode Cloud Firewall.
+Start: 4 GB RAM / 2 vCPU shared. Video-heavy use → dedicated CPU 4 GB. Bandwidth is the real cost driver: one 720p simulcast publisher ≈ 1.5–2.5 Mbps up to the SFU; each subscriber pulls a layer. Open 7881/tcp, 7882/udp and 3478/udp in the Linode Cloud Firewall.
 
 ### 12.4 Environment variables
 ```
@@ -769,7 +769,7 @@ bruisecord2/
 │  └─ bruisecord-web/       ← Vue 3 app
 │     └─ src/{components,views,stores,services/{api,gateway,media},composables,assets}
 ├─ tests/
-├─ deploy/ (compose.yml, Caddyfile, livekit.yaml)
+├─ deploy/ (compose.yml incl. the LiveKit config, compose.dev.yml, Caddyfile, Dockerfile.api)
 └─ .github/workflows/
 ```
 

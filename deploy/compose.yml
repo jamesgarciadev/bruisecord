@@ -67,7 +67,7 @@ services:
     networks: [bruisecord_net]
 
   livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server:v1.13.11
     restart: unless-stopped
     command: --config /etc/livekit.yaml
     configs:
@@ -109,7 +109,7 @@ services:
 
   minio:
     # minio/minio was removed from Docker Hub; same image as compose.dev.yml.
-    image: bitnamilegacy/minio:latest
+    image: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c   # 2025-05-24
     user: root   # the volume is root-owned
     restart: unless-stopped
     command: server /data --console-address ":9001"

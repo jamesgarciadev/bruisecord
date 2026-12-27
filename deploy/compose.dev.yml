@@ -40,7 +40,7 @@ services:
   minio:
     # NOTE: official minio/minio was deleted from Docker Hub (Sept 2026); quay.io now needs an account.
     # bitnamilegacy/minio is the same MinIO server, legacy Bitnami packaging. Revisit if MinIO returns.
-    image: bitnamilegacy/minio:latest
+    image: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c   # 2025-05-24
     container_name: bruisecord-minio
     # Bitnami image defaults to uid 1001; named volume is root-owned -> "file access denied". Run as root locally.
     user: root
@@ -61,7 +61,7 @@ services:
     networks: [bruisecord_net]
 
   livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server:v1.13.11
     container_name: bruisecord-livekit
     # node_ip = the address clients dial for WebRTC media (advertised in SDP). Auto-detected
     # inside the container it's a Docker-internal IP that LAN devices can't route to — set
