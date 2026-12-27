@@ -1,0 +1,664 @@
+// R3 channel-switching races (design v2). These run the REAL store, mic.ts and livekit.ts;
+// only the LiveKit Room class, the token request and the browser audio APIs are faked.
+// (voice.test.ts mocks mic.ts for its whole file, which would hide the mic-ownership bugs.)
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { DisconnectReason } from 'livekit-client'
+
+import { useAudioStore } from '@/stores/audio'
+import { useVoiceStore } from '@/stores/voice'
+
+interface Gate {
+  promise: Promise<void>
+  resolve: () => void
+  reject: (e: Error) => void
+}
+
+const h = vi.hoisted(() => {
+  const gate = (): Gate => {
+    let resolve!: () => void
+    let reject!: (e: Error) => void
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    promise.catch(() => undefined)
+    return { promise, resolve, reject }
+  }
+
+  /** Ordered record of connects, closes, chimes and gateway reports. */
+  const log: string[] = []
+  const rooms: FakeRoom[] = []
+  // Per-channel gates, consumed by the next call for that channel. Absent = succeed at once.
+  const tokenGates = new Map<string, Gate>()
+  const connectGates = new Map<string, Gate>()
+  const closeGates = new Map<string, Gate>()
+  const sdkMicGates = new Map<string, Gate>()
+
+  function take(map: Map<string, Gate>, key: string): Gate | undefined {
+    const g = map.get(key)
+    map.delete(key)
+    return g
+  }
+
+  interface FakeTrack {
+    stopped: boolean
+    stop: () => void
+  }
+  const makeTrack = (): FakeTrack => {
+    const t: FakeTrack = {
+      stopped: false,
+      stop: () => {
+        t.stopped = true
+      },
+    }
+    return t
+  }
+
+  class FakeRoom {
+    channel = ''
+    state: 'disconnected' | 'connecting' | 'connected' = 'disconnected'
+    closeCalls = 0
+    remoteParticipants = new Map()
+    pub: { track: FakeTrack; muted: boolean } | null = null
+    private handlers = new Map<string, Array<(...a: unknown[]) => void>>()
+    private pending: Gate | null = null
+
+    localParticipant = {
+      sid: 'local',
+      identity: 'user-1',
+      getTrackPublication: () => this.pub ?? undefined,
+      setMicrophoneEnabled: async (on: boolean) => {
+        if (!on) {
+          if (this.pub) this.pub.muted = true
+          return
+        }
+        if (this.pub) {
+          this.pub.muted = false
+          return
+        }
+        const g = take(sdkMicGates, this.channel)
+        if (g) await g.promise
+        this.pub = { track: makeTrack(), muted: false }
+      },
+      publishTrack: async (track: FakeTrack) => {
+        this.pub = { track, muted: false }
+      },
+      unpublishTrack: async (track: FakeTrack, stop?: boolean) => {
+        if (stop !== false) track.stop()
+        this.pub = null
+      },
+    }
+
+    constructor() {
+      rooms.push(this)
+    }
+
+    /** True while this room is transmitting the microphone. */
+    get micLive(): boolean {
+      return this.pub !== null && !this.pub.muted && !this.pub.track.stopped
+    }
+
+    on(event: string, cb: (...a: unknown[]) => void): this {
+      this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb])
+      return this
+    }
+
+    emit(event: string, ...args: unknown[]): void {
+      for (const cb of this.handlers.get(event) ?? []) cb(...args)
+    }
+
+    get handlerCount(): number {
+      return this.handlers.size
+    }
+
+    async connect(_url: string, token: string): Promise<void> {
+      this.channel = token.replace('token:', '')
+      this.state = 'connecting'
+      log.push(`connect:${this.channel}`)
+      const g = take(connectGates, this.channel)
+      if (g) {
+        this.pending = g
+        await g.promise
+      }
+      this.state = 'connected'
+    }
+
+    async disconnect(): Promise<void> {
+      this.closeCalls++
+      if (this.state === 'disconnected') return
+      const g = take(closeGates, this.channel)
+      if (g) await g.promise
+      if (this.state === 'connecting') this.pending?.reject(new Error('cancelled'))
+      const wasConnected = this.state === 'connected'
+      this.state = 'disconnected'
+      log.push(`closed:${this.channel}`)
+      if (wasConnected) this.emit('disconnected', 1)
+    }
+
+    /** The server ends this connection (kick, shutdown). */
+    serverClose(reason: number): void {
+      this.state = 'disconnected'
+      this.emit('disconnected', reason)
+    }
+  }
+
+  return {
+    gate,
+    log,
+    rooms,
+    tokenGates,
+    connectGates,
+    closeGates,
+    sdkMicGates,
+    take,
+    makeTrack,
+    FakeRoom,
+    gum: vi.fn<(c: unknown) => Promise<unknown>>(),
+  }
+})
+
+vi.mock('livekit-client', async (orig) => ({
+  ...(await orig<typeof import('livekit-client')>()),
+  Room: h.FakeRoom,
+}))
+vi.mock('@/lib/api', async (orig) => {
+  const real = await orig<typeof import('@/lib/api')>()
+  return {
+    ...real,
+    api: {
+      ...real.api,
+      post: async (path: string) => {
+        const channel = path.split('/')[3] ?? ''
+        const g = h.take(h.tokenGates, channel)
+        if (g) await g.promise
+        return { livekitUrl: null, token: `token:${channel}` }
+      },
+    },
+  }
+})
+vi.mock('@/lib/sounds', () => ({
+  playDeafenTone: vi.fn<() => void>(),
+  playJoinTone: () => h.log.push('chime:join'),
+  playLeaveTone: () => h.log.push('chime:leave'),
+  playMuteTone: vi.fn<() => void>(),
+  playUndeafenTone: vi.fn<() => void>(),
+  playUnmuteTone: vi.fn<() => void>(),
+  setToneContext: vi.fn<(ctx: unknown) => void>(),
+  setToneVolume: vi.fn<(volume: number) => void>(),
+}))
+vi.mock('@/lib/gateway', () => ({
+  gateway: {
+    voiceStateUpdate: async (channelId: string | null) => {
+      h.log.push(`report:${channelId}`)
+    },
+  },
+}))
+
+/** One getUserMedia request: `accept()` / `deny()` answers the permission prompt. */
+interface Prompt {
+  track: ReturnType<typeof h.makeTrack>
+  accept: () => void
+  deny: () => void
+}
+let prompts: Prompt[] = []
+let gainNodes: Array<{ gain: { value: number } }> = []
+
+class FakeAudioContext {
+  state = 'running'
+  resume = async (): Promise<void> => undefined
+  close = async (): Promise<void> => undefined
+  createMediaStreamSource = () => ({ connect: () => undefined, disconnect: () => undefined })
+  createGain = () => {
+    const node = { gain: { value: 1 }, connect: () => undefined, disconnect: () => undefined }
+    gainNodes.push(node)
+    return node
+  }
+  createMediaStreamDestination = () => {
+    const track = h.makeTrack()
+    return { stream: { getAudioTracks: () => [track] } }
+  }
+}
+
+const tick = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(0)
+}
+const seconds = async (n: number): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(n * 1000)
+}
+/** Rooms that attempted a connection to this channel, oldest first. */
+const roomsFor = (id: string) => h.rooms.filter((r) => r.channel === id)
+const room = (id: string, n = 0) => {
+  const r = roomsFor(id)[n]
+  if (!r) throw new Error(`no room #${n} for ${id}; log: ${h.log.join(' ')}`)
+  return r
+}
+const prompt = (n: number) => {
+  const p = prompts[n]
+  if (!p) throw new Error(`no mic prompt #${n}`)
+  return p
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+  setActivePinia(createPinia())
+  h.log.length = 0
+  h.rooms.length = 0
+  for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates]) m.clear()
+  prompts = []
+  gainNodes = []
+  h.gum.mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        const track = h.makeTrack()
+        prompts.push({
+          track,
+          accept: () => resolve({ getTracks: () => [track] }),
+          deny: () => reject(new DOMException('denied', 'NotAllowedError')),
+        })
+      }),
+  )
+  vi.stubGlobal('AudioContext', FakeAudioContext)
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: h.gum },
+  })
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+})
+
+afterEach(() => {
+  useVoiceStore().leave()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+// Both capture paths in mic.ts: gain 1 goes through the SDK's setMicrophoneEnabled(true);
+// any other gain goes through getUserMedia + a GainNode.
+interface MicPath {
+  name: string
+  gain: number
+  /** Arrange for A's mic start to stay pending; returns how to settle it later. */
+  hangA: () => { accept: () => void; fail: () => void }
+  /** Answer B's own prompt (no-op on the SDK path, where only A is gated). */
+  acceptB: () => void
+}
+
+const micPaths: MicPath[] = [
+  {
+    name: 'gain 1 (SDK path)',
+    gain: 1,
+    hangA: () => {
+      const g = h.gate()
+      h.sdkMicGates.set('A', g)
+      return { accept: g.resolve, fail: () => g.reject(new Error('mic failed')) }
+    },
+    acceptB: () => undefined,
+  },
+  {
+    name: 'gain 1.5 (getUserMedia path)',
+    gain: 1.5,
+    hangA: () => ({ accept: () => prompt(0).accept(), fail: () => prompt(0).deny() }),
+    acceptB: () => prompt(1).accept(),
+  },
+]
+
+describe.each(micPaths)('R3 mic ownership — $name', ({ gain, hangA, acceptB }) => {
+  async function switchWhileAHangs() {
+    useAudioStore().setInputGain(gain)
+    const a = hangA()
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    expect(voice.status).toBe('connected')
+    void voice.join('B')
+    await tick()
+    return { voice, a }
+  }
+
+  it("R3d: A's mic failing after the switch does not kill B's mic", async () => {
+    const { voice, a } = await switchWhileAHangs()
+    acceptB()
+    await tick()
+    expect(room('B').micLive).toBe(true)
+
+    a.fail()
+    await tick()
+
+    expect(room('B').micLive).toBe(true)
+    expect(voice.warnMsg).toBe('') // A's failure is not B's problem
+    expect(voice.status).toBe('connected')
+  })
+
+  it("R3f: A's prompt hangs, B works; a late accept for A is shut off and leaving stops B", async () => {
+    const { voice, a } = await switchWhileAHangs()
+    acceptB()
+    await tick()
+    expect(voice.channelId).toBe('B')
+    expect(room('B').micLive).toBe(true)
+
+    a.accept()
+    await tick()
+
+    expect(room('A').micLive).toBe(false)
+    expect(prompts[0]?.track.stopped ?? true).toBe(true) // A's captured device is released
+    expect(room('B').micLive).toBe(true)
+
+    voice.leave()
+    await tick()
+    expect(room('B').micLive).toBe(false)
+    expect(prompts[1]?.track.stopped ?? true).toBe(true)
+  })
+
+  it('R3f: leaving while the prompt is pending keeps the mic off when it is accepted', async () => {
+    useAudioStore().setInputGain(gain)
+    const a = hangA()
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    voice.leave()
+    a.accept()
+    await tick()
+    expect(room('A').micLive).toBe(false)
+    expect(prompts[0]?.track.stopped ?? true).toBe(true)
+  })
+
+  it('muting while the prompt is pending keeps the mic muted once it is accepted', async () => {
+    useAudioStore().setInputGain(gain)
+    const a = hangA()
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.toggleMic()
+    a.accept()
+    await tick()
+    expect(voice.micMuted).toBe(true)
+    expect(room('A').micLive).toBe(false)
+  })
+})
+
+describe('R3f — Chrome shares one prompt between A and B', () => {
+  it.each([
+    ['A first', [0, 1]],
+    ['B first', [1, 0]],
+  ])('both accepted together, %s: only B is live', async (_name, order) => {
+    useAudioStore().setInputGain(1.5)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.join('B')
+    await tick()
+    for (const i of order) prompt(i).accept()
+    await tick()
+
+    expect(room('A').micLive).toBe(false)
+    expect(prompt(0).track.stopped).toBe(true)
+    expect(room('B').micLive).toBe(true)
+    expect(prompt(1).track.stopped).toBe(false)
+
+    // The input-gain slider must control B's pipeline, not A's.
+    useAudioStore().setInputGain(0.5)
+    await tick()
+    expect(gainNodes.at(-1)?.gain.value).toBe(0.5)
+
+    voice.leave()
+    await tick()
+    expect(prompt(1).track.stopped).toBe(true)
+  })
+})
+
+describe('R3e — rejoining and superseded joins', () => {
+  it('A → leave → A: the second join waits for the first room to close, then connects', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    const closing = h.gate()
+    h.closeGates.set('A', closing)
+
+    voice.leave()
+    void voice.join('A')
+    await tick()
+    expect(roomsFor('A')).toHaveLength(1) // not connected while #1 is still open
+
+    closing.resolve()
+    await tick()
+    expect(roomsFor('A')).toHaveLength(2)
+    expect(voice.status).toBe('connected')
+    expect(voice.channelId).toBe('A')
+    expect(room('A', 1).closeCalls).toBe(0)
+  })
+
+  it('a join replaced while fetching its token never connects', async () => {
+    const token = h.gate()
+    h.tokenGates.set('A', token)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.join('B')
+    await tick()
+    expect(voice.status).toBe('connected') // a stuck token request does not hold B up
+
+    token.resolve()
+    await tick()
+    expect(roomsFor('A')).toHaveLength(0)
+    expect(voice.channelId).toBe('B')
+  })
+
+  it('a join replaced while connecting is aborted at once, before the next one connects', async () => {
+    h.connectGates.set('A', h.gate())
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.join('B')
+    await tick()
+    expect(h.log.filter((l) => /^(connect|closed):/.test(l))).toEqual([
+      'connect:A',
+      'closed:A',
+      'connect:B',
+    ])
+    expect(voice.status).toBe('connected')
+  })
+
+  it("A's saved deafen setting and failure do not reach B", async () => {
+    h.connectGates.set('A', h.gate())
+    const voice = useVoiceStore()
+    void voice.join('A', { startDeafened: true, startMuted: true })
+    await tick()
+    void voice.join('B')
+    await tick()
+    expect(voice.deafened).toBe(false)
+    expect(voice.micMuted).toBe(false)
+    expect(voice.errorMsg).toBe('')
+    expect(room('B').micLive).toBe(true)
+  })
+})
+
+describe('R3g — time limits', () => {
+  it("A's close hangs: B connects after 3 s, and A opening late is closed without touching B", async () => {
+    const connectA = h.gate()
+    h.connectGates.set('A', connectA)
+    h.closeGates.set('A', h.gate()) // the first disconnect() never finishes
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.join('B')
+    await seconds(2.9)
+    expect(roomsFor('B')).toHaveLength(0)
+    await seconds(0.2)
+    expect(voice.status).toBe('connected')
+    expect(voice.channelId).toBe('B')
+
+    connectA.resolve()
+    await tick()
+    expect(room('A').state).toBe('disconnected')
+    expect(room('A').handlerCount).toBe(0)
+    expect(voice.channelId).toBe('B')
+    expect(voice.status).toBe('connected')
+    expect(room('B').state).toBe('connected')
+    expect(room('B').micLive).toBe(true)
+  })
+
+  it('a connected room whose close hangs does not block the switch', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    h.closeGates.set('A', h.gate())
+    void voice.join('B')
+    await seconds(3.1)
+    expect(voice.status).toBe('connected')
+    expect(voice.channelId).toBe('B')
+  })
+
+  it('a connection that never opens fails after 20 s, and opening late does not revive it', async () => {
+    const connectA = h.gate()
+    h.connectGates.set('A', connectA)
+    h.closeGates.set('A', h.gate())
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await seconds(19.9)
+    expect(voice.status).toBe('connecting')
+    await seconds(0.2)
+    expect(voice.status).toBe('error')
+    expect(voice.errorMsg).not.toBe('')
+
+    connectA.resolve()
+    await tick()
+    expect(room('A').state).toBe('disconnected')
+    expect(voice.status).toBe('error')
+    expect(room('A').micLive).toBe(false)
+  })
+})
+
+describe('R3h — duplicate-identity kicks', () => {
+  it('rejoins once after a close that hit the limit, then reports an error', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    h.closeGates.set('A', h.gate())
+    voice.leave()
+    void voice.join('A')
+    await seconds(3.1)
+    expect(roomsFor('A')).toHaveLength(2)
+
+    room('A', 1).serverClose(DisconnectReason.DUPLICATE_IDENTITY)
+    await tick()
+    expect(roomsFor('A')).toHaveLength(3)
+    expect(voice.status).toBe('connected')
+    expect(voice.channelId).toBe('A')
+
+    room('A', 2).serverClose(DisconnectReason.DUPLICATE_IDENTITY)
+    await tick()
+    expect(roomsFor('A')).toHaveLength(3)
+    expect(voice.status).toBe('error')
+  })
+
+  it('does not rejoin on an ordinary duplicate (second tab)', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    room('A').serverClose(DisconnectReason.DUPLICATE_IDENTITY)
+    await tick()
+    expect(roomsFor('A')).toHaveLength(1)
+    expect(voice.status).toBe('error')
+    expect(voice.errorMsg).not.toBe('')
+  })
+})
+
+describe('R3i — leave()', () => {
+  it('cleans up immediately and reports the leave once, before a later join reports', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    const closing = h.gate()
+    h.closeGates.set('A', closing)
+    h.log.length = 0
+
+    voice.leave()
+    expect(voice.status).toBe('idle')
+    expect(voice.channelId).toBeNull()
+    expect(voice.participants).toEqual([])
+    expect(h.log).toEqual(['chime:leave', 'report:null'])
+    await tick()
+    expect(room('A').micLive).toBe(false) // even though the room has not closed yet
+
+    void voice.join('B')
+    closing.resolve()
+    await tick()
+    expect(h.log.filter((l) => /^(report|chime):/.test(l))).toEqual([
+      'chime:leave',
+      'report:null',
+      'chime:join',
+      'report:B',
+    ])
+  })
+
+  it('leaving while switching A → B still reports the leave of A', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    h.connectGates.set('B', h.gate())
+    void voice.join('B')
+    await tick()
+    // A switch is one leave chime and no report until B is joined.
+    expect(h.log.filter((l) => /^(report|chime):/.test(l))).toEqual([
+      'chime:join',
+      'report:A',
+      'chime:leave',
+    ])
+    h.log.length = 0
+    voice.leave()
+    await tick()
+    expect(h.log.filter((l) => l.startsWith('report:'))).toEqual(['report:null'])
+    expect(voice.status).toBe('idle')
+  })
+})
+
+describe('R3j — device change during a switch', () => {
+  it("A's pending rebuild never goes live after switching to B", async () => {
+    const audio = useAudioStore()
+    audio.setInputGain(1.5)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    prompt(0).accept()
+    await tick()
+
+    audio.setInputDevice('usb-mic') // rebuild: prompt 1 hangs
+    await tick()
+    void voice.join('B')
+    await tick()
+    prompt(2).accept()
+    await tick()
+    expect(room('B').micLive).toBe(true)
+
+    prompt(1).accept()
+    await tick()
+    expect(prompt(1).track.stopped).toBe(true)
+    expect(room('A').micLive).toBe(false)
+    expect(room('B').micLive).toBe(true)
+    voice.leave()
+    await tick()
+    expect(prompt(2).track.stopped).toBe(true)
+  })
+
+  it('a device change while the first prompt is pending ends with one live capture', async () => {
+    const audio = useAudioStore()
+    audio.setInputGain(1.5)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    audio.setInputDevice('usb-mic')
+    await tick()
+    // Answer every prompt as it appears.
+    for (let i = 0; i < prompts.length; i++) {
+      prompt(i).accept()
+      await tick()
+    }
+    expect(prompts.filter((p) => !p.track.stopped)).toHaveLength(1)
+    expect(h.gum).toHaveBeenLastCalledWith({
+      audio: expect.objectContaining({ deviceId: { exact: 'usb-mic' } }),
+    })
+    expect(room('A').micLive).toBe(true)
+  })
+})

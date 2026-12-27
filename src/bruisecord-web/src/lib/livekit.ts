@@ -28,10 +28,31 @@ function livekitSignalingUrl(): string {
   return `${proto}://${location.host}/livekit`
 }
 
-/** Connect to LiveKit and join a voice channel's room. Returns the connected Room client. */
-export async function joinVoiceChannel(channelId: string): Promise<Room> {
-  const { livekitUrl, token } = await fetchVoiceToken(channelId)
+/** Reject as soon as `signal` aborts, without waiting for `p`. */
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p
+  return new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(new DOMException('join superseded', 'AbortError'))
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    p.then(resolve, reject)
+  })
+}
+
+/**
+ * Connect to LiveKit and join a voice channel's room. Returns the connected Room client.
+ * `onRoom` receives the Room BEFORE it connects, so the caller can always close an attempt that
+ * is still in flight. Aborting `signal` during the token request means it never connects; after
+ * that point, cancel by calling the Room's disconnect().
+ */
+export async function joinVoiceChannel(
+  channelId: string,
+  opts: { signal?: AbortSignal; onRoom?: (room: Room) => void } = {},
+): Promise<Room> {
   const client = new Room()
+  opts.onRoom?.(client)
+  const { livekitUrl, token } = await abortable(fetchVoiceToken(channelId), opts.signal)
+  opts.signal?.throwIfAborted()
   // Cloud/production: the API returns a LiveKit URL to connect to directly. Local dev: no
   // url — fall back to this page's /livekit dev proxy path (works on localhost and Tailscale alike).
   await client.connect(livekitUrl ?? livekitSignalingUrl(), token)

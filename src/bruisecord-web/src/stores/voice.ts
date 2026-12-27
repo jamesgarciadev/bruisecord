@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { RoomEvent, Track } from 'livekit-client'
+import { DisconnectReason, RoomEvent, Track } from 'livekit-client'
 import type { Room } from 'livekit-client'
 import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
-import { startMic, stopMic } from '@/lib/mic'
+import { startMic } from '@/lib/mic'
 import type { MicHandle } from '@/lib/mic'
 import { micIsMuted, speakerSids } from '@/lib/participants'
 import type { ParticipantView } from '@/lib/participants'
@@ -35,6 +35,47 @@ export interface LastLeftInfo {
   guildName: string
 }
 
+/** Token + connect, just above livekit-client's own 15 s timeouts. */
+const CONNECT_LIMIT_MS = 20_000
+/** Closing a replaced room; after this the next join proceeds anyway. */
+const CLOSE_LIMIT_MS = 3_000
+
+interface JoinOpts {
+  startMuted?: boolean
+  startDeafened?: boolean
+}
+
+/** One join, from click to leave. Owns its room and mic; never touches another session's. */
+interface Session {
+  channelId: string
+  /** Aborted once this session is replaced or left. */
+  abort: AbortController
+  /** Set before connecting, so an attempt in flight can always be closed. */
+  room: Room | null
+  /** Settles when the connection attempt is over (and closed, if it opened too late). */
+  attempt: Promise<unknown>
+  mic: MicHandle | null
+  micBusy: boolean
+  micRestart: boolean
+  /** One automatic rejoin if our own unfinished close may get us kicked as a duplicate. */
+  mayRejoin: boolean
+}
+
+/** Resolves true if `p` settles within `ms`, false if the limit is hit first. */
+async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<false>((r) => {
+    timer = setTimeout(() => r(false), ms)
+  })
+  const done = p.then(
+    () => true,
+    () => true,
+  )
+  const inTime = await Promise.race([done, limit])
+  clearTimeout(timer)
+  return inTime
+}
+
 export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
@@ -62,7 +103,6 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- non-reactive LiveKit handles ----
   const room = shallowRef<Room | null>(null)
-  let micHandle: MicHandle | null = null
   let unlockCtx: AudioContext | null = null
   // trackSid -> attached <audio> element (+ owner identity), so we can retry play() after an
   // unlock tap and re-apply output routing / per-participant volumes live.
@@ -174,201 +214,273 @@ export const useVoiceStore = defineStore('voice', () => {
     return e instanceof Error ? e.message : String(e)
   }
 
-  // ---- join / leave (R3: intent + generation) ----
-  // R3 (architect review 2026-12-27): join()/leave() only record intent (desiredChannel)
-  // and bump a generation counter. Every await inside join() re-checks the generation:
-  // a superseded join closes the room it was building instead of leaking it (ghost), and
-  // a leave() during 'connecting' stops the join before the mic goes live. Last click
-  // always wins; two joins can never overlap.
-  let joinGen = 0
-  let desiredChannel: string | null = null
+  // ---- join / leave (R3 design v2) ----
+  // Each click creates a Session; `current` is the latest one, or null when out. Anything async
+  // re-checks `current === s` before writing to the store, so a replaced session can finish or
+  // fail at any time without being seen. A replaced session is aborted and closed at once, and
+  // the next one connects only after every earlier close finishes or hits CLOSE_LIMIT_MS. Mic
+  // start is not part of that wait: an ignored permission prompt must not block joining.
+  let current: Session | null = null
+  let closing: Promise<unknown> = Promise.resolve()
+  // Channels where a close hit the limit: the server may still see our old connection there.
+  const unclosedChannels = new Set<string>()
 
-  /** UI back to "not in a room" — used when the latest intent is "out" (leave). */
-  function resetToIdle(): void {
-    status.value = 'idle'
-    channelId.value = null
+  /** Abort a session: mic off now, room closed in the background (tracked by `closing`). */
+  function retire(s: Session): void {
+    s.abort.abort()
+    void s.mic?.stop()
+    s.mic = null
+    const closed = Promise.allSettled([s.room?.disconnect(), s.attempt])
+    closing = Promise.all([
+      closing,
+      settlesWithin(closed, CLOSE_LIMIT_MS).then((inTime) => {
+        if (!inTime) unclosedChannels.add(s.channelId)
+      }),
+    ])
   }
 
-  async function join(id: string, opts: { startMuted?: boolean; startDeafened?: boolean } = {}): Promise<void> {
+  function clearRoomState(): void {
+    room.value = null
+    deafened.value = false
+    soundLocked.value = false
+    for (const v of audioEls.values()) v.el.pause() // silent even if the old room is slow to close
+    audioEls.clear()
+    activeSpeakers.value = new Set()
+    updateAudioState()
+  }
+
+  /** End the current session: back to idle, or to the error state when `error` is given. */
+  function endSession(error?: string): void {
+    const s = current
+    if (!s) return
+    const wasInRoom = room.value !== null
+    if (wasInRoom) {
+      // Remember where we were so the UI can show a brief "left X" confirmation.
+      const ch = guilds.channels.find((c) => c.id === s.channelId)
+      lastLeft.value = ch
+        ? {
+            channelName: ch.name,
+            guildName: guilds.guilds.find((g) => g.id === ch.guildId)?.name ?? '',
+          }
+        : null
+      chimeLeave()
+    }
+    current = null
+    retire(s)
+    clearRoomState()
+    channelId.value = null
+    status.value = error === undefined ? 'idle' : 'error'
+    errorMsg.value = error ?? ''
+    // §6.3: announce the leave — also when a switch away from a reported channel never landed.
+    if (reportedChannel !== null) reportVoiceState()
+  }
+
+  async function join(id: string, opts: JoinOpts = {}): Promise<void> {
     // No-op only when already in — or actively connecting to — this exact channel.
-    // A click on a DIFFERENT channel always supersedes, even mid-join or mid-teardown
-    // (the old guards dropped it on stale status/channelId — R3's lost-last-click bug).
-    if (channelId.value === id && (room.value !== null || status.value === 'connecting')) return
-    const myGen = ++joinGen
-    desiredChannel = id
+    if (current?.channelId === id) return
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
+    if (room.value) chimeLeave() // channel switch
+    await startSession(id, opts, false)
+  }
+
+  async function startSession(id: string, opts: JoinOpts, isRejoin: boolean): Promise<void> {
+    const s: Session = {
+      channelId: id,
+      abort: new AbortController(),
+      room: null,
+      attempt: Promise.resolve(),
+      mic: null,
+      micBusy: false,
+      micRestart: false,
+      mayRejoin: false,
+    }
+    const old = current
+    current = s // before closing the old room, so its Disconnected event is already stale
+    if (old) retire(old)
+    clearRoomState()
     errorMsg.value = ''
     warnMsg.value = ''
     lastLeft.value = null
     micMuted.value = false
-    deafened.value = false
-    soundLocked.value = false
-    audioEls.clear()
-    updateAudioState()
-
-    // Bible §6.3 step 2: leave the current room BEFORE joining a new one. Nulling
-    // room.value first makes the old room's Disconnected handler a no-op (stale-room guard
-    // below), so a late teardown from the replaced room can't kill the new room's mic.
-    const old = room.value
-    room.value = null
-    if (old) {
-      chimeLeave() // channel switch: the old room's Disconnected handler is suppressed by the stale-room guard
-      void stopMic()
-      micHandle = null
-      await old.disconnect().catch(() => undefined)
-      // R3: intent may have changed while the old room was tearing down. Continuing would
-      // run a SECOND concurrent join (the ghost-room bug) — a superseded join just stops.
-      if (myGen !== joinGen) {
-        if (desiredChannel === null) resetToIdle()
-        return
-      }
-    }
-
-    status.value = 'connecting'
     channelId.value = id
-    try {
-      // Identity comes from the token (minted server-side from the authenticated user).
-      const r = await joinVoiceChannel(id)
-      if (myGen !== joinGen) {
-        // R3: superseded while connecting — close the room before it can ever go live.
-        await r.disconnect().catch(() => undefined)
-        if (desiredChannel === null) resetToIdle()
-        return
-      }
-      room.value = r
+    status.value = 'connecting'
 
-      r.on(RoomEvent.ParticipantConnected, () => refreshParticipants())
-      // B3: identity is the stable userId — do NOT forget per-participant volume on leave;
-      // bible §6.5 persists per-user volumes across sessions.
-      r.on(RoomEvent.ParticipantDisconnected, () => refreshParticipants())
-      r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
-        if (track.kind !== Track.Kind.Audio) return // voice-only; video tiling is Phase 3
-        const el = track.attach() as HTMLAudioElement
-        audioEls.set(publication.trackSid, { el, identity: p.identity })
-        applyOutputTo(el, p.identity)
-        // B4: playback actually started — clear the tap-to-enable banner (legacy behaviour).
-        el.addEventListener('playing', () => {
+    // Bible §6.3 step 2: leave the current room BEFORE joining a new one.
+    await closing
+    if (current !== s) return
+    s.mayRejoin = unclosedChannels.delete(id) && !isRejoin
+
+    try {
+      await connect(s)
+    } catch (e) {
+      if (current === s) endSession(errMsg(e))
+      return
+    }
+    const r = s.room
+    if (current !== s || !r) return
+
+    room.value = r
+    attachRoomHandlers(s, r)
+    // Saved self-mute / deafen (§6.3 step 5, Discord parity): set before the mic starts, which
+    // applies them. Silent — the join chime is enough.
+    deafened.value = opts.startDeafened === true
+    micMuted.value = deafened.value || opts.startMuted === true
+    refreshParticipants()
+    status.value = 'connected'
+    if (!isRejoin) chimeJoin()
+    reportVoiceState() // §6.3 step 6: don't wait for the mic prompt to show up in the channel
+    await runMic(s, r)
+  }
+
+  /** Connect the session's room within CONNECT_LIMIT_MS. A room that opens too late is closed. */
+  async function connect(s: Session): Promise<void> {
+    // Identity comes from the token (minted server-side from the authenticated user).
+    const joined = joinVoiceChannel(s.channelId, {
+      signal: s.abort.signal,
+      onRoom: (r) => {
+        s.room = r
+      },
+    })
+    s.attempt = joined.then((r) => {
+      s.room = r
+      return s.abort.signal.aborted ? r.disconnect() : undefined
+    })
+    s.attempt.catch(() => undefined) // failures are handled through `joined` below
+    if (!(await settlesWithin(joined, CONNECT_LIMIT_MS)))
+      throw new Error('Voice connection timed out. Please try again.')
+    await joined
+  }
+
+  function attachRoomHandlers(s: Session, r: Room): void {
+    const ifCurrent = (fn: () => void) => (): void => {
+      if (current === s) fn()
+    }
+    r.on(RoomEvent.ParticipantConnected, ifCurrent(refreshParticipants))
+    // B3: identity is the stable userId — do NOT forget per-participant volume on leave;
+    // bible §6.5 persists per-user volumes across sessions.
+    r.on(RoomEvent.ParticipantDisconnected, ifCurrent(refreshParticipants))
+    r.on(RoomEvent.TrackMuted, ifCurrent(refreshParticipants))
+    r.on(RoomEvent.TrackUnmuted, ifCurrent(refreshParticipants))
+    r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
+      if (current !== s || track.kind !== Track.Kind.Audio) return // voice-only; video is Phase 3
+      const el = track.attach() as HTMLAudioElement
+      audioEls.set(publication.trackSid, { el, identity: p.identity })
+      applyOutputTo(el, p.identity)
+      // B4: playback actually started — clear the tap-to-enable banner (legacy behaviour).
+      el.addEventListener(
+        'playing',
+        ifCurrent(() => {
           soundLocked.value = false
           updateAudioState()
-        })
-        el.addEventListener('pause', updateAudioState)
-        el.play().catch((e: unknown) => {
-          if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true
-          updateAudioState()
-        })
+        }),
+      )
+      el.addEventListener('pause', ifCurrent(updateAudioState))
+      el.play().catch((e: unknown) => {
+        if (current !== s) return
+        if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true
         updateAudioState()
       })
-      r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
-        audioEls.delete(publication.trackSid)
-        track.detach()
-        updateAudioState()
-      })
-      r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
-        activeSpeakers.value = speakerSids(speakers)
-      })
-      r.on(RoomEvent.TrackMuted, () => refreshParticipants())
-      r.on(RoomEvent.TrackUnmuted, () => refreshParticipants())
-      // Bible §11.1: surface LiveKit's automatic reconnection as its own state.
-      r.on(RoomEvent.Reconnecting, () => {
-        if (room.value === r) status.value = 'reconnecting'
-      })
-      r.on(RoomEvent.Reconnected, () => {
-        if (room.value === r) status.value = 'connected'
-      })
-      r.on(RoomEvent.Disconnected, () => {
-        // B1 stale-room guard: only tear down if THIS room is still the current one — a late
-        // Disconnected from a replaced room must not clobber the new join's state or mic.
-        if (room.value !== r) return
-        // Remember where we were so the UI can show a brief "left X" confirmation —
-        // channelId is cleared right below (guild data is still valid at this point).
-        const ch = guilds.channels.find((c) => c.id === channelId.value)
-        lastLeft.value = ch
-          ? {
-              channelName: ch.name,
-              guildName: guilds.guilds.find((g) => g.id === ch.guildId)?.name ?? '',
-            }
-          : null
-        chimeLeave()
-        void stopMic()
-        micHandle = null
-        status.value = 'idle'
-        deafened.value = false
-        channelId.value = null
-        room.value = null
-        audioEls.clear()
-        activeSpeakers.value = new Set()
-        updateAudioState()
-        reportVoiceState() // §6.3: channelId is null here — announce the leave
-      })
+      updateAudioState()
+    })
+    r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
+      track.detach()
+      if (current !== s) return
+      audioEls.delete(publication.trackSid)
+      updateAudioState()
+    })
+    r.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      if (current === s) activeSpeakers.value = speakerSids(speakers)
+    })
+    // Bible §11.1: surface LiveKit's automatic reconnection as its own state.
+    r.on(
+      RoomEvent.Reconnecting,
+      ifCurrent(() => {
+        status.value = 'reconnecting'
+      }),
+    )
+    r.on(
+      RoomEvent.Reconnected,
+      ifCurrent(() => {
+        status.value = 'connected'
+      }),
+    )
+    // Only server-initiated or network disconnects get past the guard: leave() and a switch
+    // replace `current` before closing the room.
+    r.on(RoomEvent.Disconnected, (reason) => {
+      if (current !== s) return
+      if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
+      else if (s.mayRejoin)
+        void startSession(
+          s.channelId,
+          { startMuted: micMuted.value, startDeafened: deafened.value },
+          true,
+        )
+      // Never rejoin here: two open tabs would keep kicking each other out.
+      else endSession('You joined this voice channel from another tab or device.')
+    })
+  }
 
-      refreshParticipants()
-      status.value = 'connected'
-      chimeJoin()
-
-      micHandle = await startMic(r, {
-        deviceId: audio.inputDeviceId || undefined,
-        gain: audio.inputGain,
-        noiseSuppression: audio.noiseSuppression,
-        audioContext: unlockCtx,
-      })
-      if (!micHandle) {
+  /**
+   * (Re)start the session's mic with the latest settings. A room has a single mic slot, so runs
+   * for one session never overlap: a call during a run makes that run restart when it can.
+   */
+  async function runMic(s: Session, r: Room): Promise<void> {
+    if (s.micBusy) {
+      s.micRestart = true
+      return
+    }
+    s.micBusy = true
+    try {
+      do {
+        s.micRestart = false
+        const old = s.mic
+        s.mic = null
+        await old?.stop()
+        if (current !== s) return
+        const mic = await startMic(r, {
+          deviceId: audio.inputDeviceId || undefined,
+          gain: audio.inputGain,
+          noiseSuppression: audio.noiseSuppression,
+          audioContext: unlockCtx,
+          signal: s.abort.signal,
+        })
+        if (current !== s) {
+          void mic?.stop()
+          return
+        }
+        s.mic = mic
+        mic?.setGain(audio.inputGain) // the slider may have moved while the prompt was open
         // Distinguish "browser won't give us a mic on this origin" (plain http from a
         // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
         // from a genuine permission/device problem, so the banner tells the truth.
-        warnMsg.value = window.isSecureContext
-          ? "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
-          : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
-      } else if (opts.startMuted) {
-        // Bible §6.3 step 5: respect the saved self-mute setting when joining.
-        micMuted.value = true
-        await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
-      }
-      // Saved deafen preference (Discord parity): re-apply on join, silently —
-      // the join chime already played; a deafen cue here would double up.
-      if (opts.startDeafened) await deafen({ cue: false })
-      // R3: re-check AFTER mic start (and the mute/deafen calls) — a Disconnect or switch
-      // landing anywhere in this window must close our room, not leave a live mic behind
-      // (the old code went 'connected' with the mic up after the user had left).
-      if (myGen !== joinGen) {
-        micHandle = null
-        // Only stop the shared mic pipeline when the user asked out; otherwise the
-        // winning join's startMic tears down whatever is active first (mic.ts).
-        if (desiredChannel === null) await stopMic()
-        await r.disconnect().catch(() => undefined)
-        if (desiredChannel === null) resetToIdle()
-        return
-      }
-      reportVoiceState() // §6.3 step 6: announce the joined state (flags are final here)
-    } catch (e) {
-      if (myGen !== joinGen) return // superseded; the newer intent owns the state
-      status.value = 'error'
-      errorMsg.value = errMsg(e)
-      void room.value?.disconnect().catch(() => undefined)
-      room.value = null
-      channelId.value = null
+        if (mic) warnMsg.value = ''
+        else
+          warnMsg.value = window.isSecureContext
+            ? "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+            : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
+        // The mic starts unmuted. Mute toggles made while busy only flip the flag; apply them.
+        let muted = false
+        while (mic && current === s && muted !== micMuted.value) {
+          muted = micMuted.value
+          await r.localParticipant.setMicrophoneEnabled(!muted).catch(() => undefined)
+        }
+      } while (s.micRestart && current === s)
+    } finally {
+      s.micBusy = false
     }
   }
 
   function leave(): void {
-    // R3: bump the generation so an in-flight join abandons at its next await — the mic
-    // never goes live after Disconnect — then close the current room; the Disconnected
-    // handler tears down mic + state. Still connecting (no room yet): reset the UI here;
-    // the abandoning join's superseded path agrees (idempotent).
-    joinGen++
-    desiredChannel = null
-    const r = room.value
-    if (r) {
-      void r.disconnect()
-    } else if (status.value === 'connecting') {
-      resetToIdle()
-    }
+    endSession()
   }
 
   // ---- §6.3 step 6: gateway voice-state reporting ----
   // Join/leave/mute/deafen changes are pushed over the gateway; the 30 s heartbeat re-sends the
   // current state (the server treats an identical payload as a TTL refresh — no broadcast). A
   // closed tab stops heart-beating and the Redis TTL reaps the ghost (§6.3).
+  let reportedChannel: string | null = null
   function reportVoiceState(): void {
+    reportedChannel = channelId.value
     const p = gateway.voiceStateUpdate(channelId.value, micMuted.value, deafened.value, false, false)
     p?.catch(() => undefined) // gateway down must not break voice
   }
@@ -379,16 +491,23 @@ export const useVoiceStore = defineStore('voice', () => {
       clearInterval(voiceHeartbeat)
       voiceHeartbeat = null
     }
-    if (inside) voiceHeartbeat = setInterval(reportVoiceState, 30_000)
+    if (inside) {
+      voiceHeartbeat = setInterval(() => {
+        if (room.value) reportVoiceState() // still connecting: nothing to refresh yet
+      }, 30_000)
+    }
   })
 
   async function toggleMic(): Promise<void> {
+    const s = current
     const lp = room.value?.localParticipant
-    if (!lp) return
+    if (!s || !lp) return
     micMuted.value = !micMuted.value
     const nowMuted = micMuted.value
     try {
-      await lp.setMicrophoneEnabled(!nowMuted)
+      // While the mic is still starting, runMic applies the flag once there is a track.
+      if (!s.micBusy) await lp.setMicrophoneEnabled(!nowMuted)
+      if (current !== s) return
       // Cue only after the SDK call succeeded — a failed toggle shouldn't click.
       if (audio.connectionSounds) {
         if (nowMuted) playMuteTone()
@@ -396,7 +515,7 @@ export const useVoiceStore = defineStore('voice', () => {
       }
       reportVoiceState() // §6.3 step 6: mute state changed
     } catch {
-      micMuted.value = !nowMuted // revert the flag if the SDK call failed
+      if (current === s) micMuted.value = !nowMuted // revert the flag if the SDK call failed
     }
   }
 
@@ -404,15 +523,18 @@ export const useVoiceStore = defineStore('voice', () => {
   // Deafen silences every remote audio element and auto-mutes the mic; undeafen
   // restores audio but deliberately leaves the mic muted (Discord behaviour —
   // the user must unmute explicitly).
-  async function deafen(opts: { cue?: boolean } = {}): Promise<void> {
+  async function deafen(): Promise<void> {
     if (deafened.value) return
+    const s = current
     deafened.value = true
     applyOutputToAll() // every attached element drops to volume 0 (see applyOutputTo)
     if (!micMuted.value) {
       micMuted.value = true
-      await room.value?.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+      // While the mic is still starting, runMic applies the flag once there is a track.
+      if (!s?.micBusy)
+        await room.value?.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
     }
-    if (opts.cue !== false && audio.connectionSounds) playDeafenTone()
+    if (current === s && audio.connectionSounds) playDeafenTone()
   }
 
   function undeafen(): void {
@@ -423,9 +545,10 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   async function toggleDeafen(): Promise<void> {
+    const s = current
     if (deafened.value) undeafen()
     else await deafen()
-    reportVoiceState() // §6.3 step 6: deaf state changed
+    if (current === s) reportVoiceState() // §6.3 step 6: deaf state changed
   }
 
   // ---- per-participant volume helpers (UI slider binds to these) ----
@@ -441,58 +564,24 @@ export const useVoiceStore = defineStore('voice', () => {
   // Input gain: live on the custom pipeline (no republish needed); no-op on the SDK path.
   watch(
     () => audio.inputGain,
-    (g) => micHandle?.setGain(g),
+    (g) => current?.mic?.setGain(g),
   )
 
   // Chime volume applies live - its own track, independent of voice/master volume.
   watch(() => audio.soundsVolume, (v) => setToneVolume(v))
 
-  // Input device change mid-session: rebuild the mic pipeline, preserving mute state.
+  // Input device OR noise-suppression change mid-session: rebuild the capture pipeline,
+  // preserving mute state (runMic serializes rapid changes and uses the latest settings).
   // DECISION (D2, docs/voice-wiring-plan.md §1): pass the unlocked AudioContext so live input
-  // gain survives the device change; mic.ts marks caller-provided contexts ownsCtx=false, so
-  // rebuilds never close the shared context. Runtime verification: plan R6 (A/B on mobile).
-  // Serialized: two rapid device changes can't interleave two startMic calls (which would
-  // double-publish the mic track); a change during a rebuild sets a pending flag and re-runs
-  // once with the latest deviceId.
-  let micRebuildQueued = false
-  let micRebuildPending = false
-
-  async function rebuildMicPipeline(): Promise<void> {
-    const r = room.value
-    if (!r || !inRoom.value) return
-    const keepMuted = micMuted.value
-    await stopMic()
-    micHandle = null
-    micHandle = await startMic(r, {
-      deviceId: audio.inputDeviceId || undefined,
-      gain: audio.inputGain,
-      noiseSuppression: audio.noiseSuppression,
-      audioContext: unlockCtx,
-    })
-    if (keepMuted && r.localParticipant) {
-      await r.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
-    }
-  }
-
-  // Input device OR noise-suppression change mid-session: rebuild the capture pipeline
-  // (serialized below, so rapid toggles can't interleave two startMic calls).
-  watch(() => [audio.inputDeviceId, audio.noiseSuppression], () => {
-    if (micRebuildQueued) {
-      micRebuildPending = true
-      return
-    }
-    micRebuildQueued = true
-    void (async () => {
-      try {
-        do {
-          micRebuildPending = false
-          await rebuildMicPipeline()
-        } while (micRebuildPending)
-      } finally {
-        micRebuildQueued = false
-      }
-    })()
-  })
+  // gain survives the device change; mic.ts never closes a caller-provided context.
+  // Runtime verification: plan R6 (A/B on mobile). Before the room is up there is nothing to
+  // rebuild: the first start reads the settings itself.
+  watch(
+    () => [audio.inputDeviceId, audio.noiseSuppression],
+    () => {
+      if (current && room.value) void runMic(current, room.value)
+    },
+  )
 
   // Output routing + master / per-participant volumes apply live to attached elements.
   watch(
