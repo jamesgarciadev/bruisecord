@@ -174,22 +174,28 @@ export const useVoiceStore = defineStore('voice', () => {
     return e instanceof Error ? e.message : String(e)
   }
 
-  // ---- join / leave ----
+  // ---- join / leave (R3: intent + generation) ----
+  // R3 (architect review 2026-12-27): join()/leave() only record intent (desiredChannel)
+  // and bump a generation counter. Every await inside join() re-checks the generation:
+  // a superseded join closes the room it was building instead of leaking it (ghost), and
+  // a leave() during 'connecting' stops the join before the mic goes live. Last click
+  // always wins; two joins can never overlap.
+  let joinGen = 0
+  let desiredChannel: string | null = null
+
+  /** UI back to "not in a room" — used when the latest intent is "out" (leave). */
+  function resetToIdle(): void {
+    status.value = 'idle'
+    channelId.value = null
+  }
+
   async function join(id: string, opts: { startMuted?: boolean; startDeafened?: boolean } = {}): Promise<void> {
-    // B1: ignore double-clicks while a join is in flight; no-op when re-joining the same room.
-    if (status.value === 'connecting') return
-    if (inRoom.value && channelId.value === id) return
-    // B1 / bible §6.3 step 2: leave the current room BEFORE joining a new one. Nulling
-    // room.value first makes the old room's Disconnected handler a no-op (stale-room guard
-    // below), so a late teardown from the replaced room can't kill the new room's mic.
-    const old = room.value
-    room.value = null
-    if (old) {
-      chimeLeave() // channel switch: the old room's Disconnected handler is suppressed by the stale-room guard
-      void stopMic()
-      micHandle = null
-      await old.disconnect().catch(() => undefined)
-    }
+    // No-op only when already in — or actively connecting to — this exact channel.
+    // A click on a DIFFERENT channel always supersedes, even mid-join or mid-teardown
+    // (the old guards dropped it on stale status/channelId — R3's lost-last-click bug).
+    if (channelId.value === id && (room.value !== null || status.value === 'connecting')) return
+    const myGen = ++joinGen
+    desiredChannel = id
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     errorMsg.value = ''
     warnMsg.value = ''
@@ -199,11 +205,36 @@ export const useVoiceStore = defineStore('voice', () => {
     soundLocked.value = false
     audioEls.clear()
     updateAudioState()
+
+    // Bible §6.3 step 2: leave the current room BEFORE joining a new one. Nulling
+    // room.value first makes the old room's Disconnected handler a no-op (stale-room guard
+    // below), so a late teardown from the replaced room can't kill the new room's mic.
+    const old = room.value
+    room.value = null
+    if (old) {
+      chimeLeave() // channel switch: the old room's Disconnected handler is suppressed by the stale-room guard
+      void stopMic()
+      micHandle = null
+      await old.disconnect().catch(() => undefined)
+      // R3: intent may have changed while the old room was tearing down. Continuing would
+      // run a SECOND concurrent join (the ghost-room bug) — a superseded join just stops.
+      if (myGen !== joinGen) {
+        if (desiredChannel === null) resetToIdle()
+        return
+      }
+    }
+
     status.value = 'connecting'
     channelId.value = id
     try {
       // Identity comes from the token (minted server-side from the authenticated user).
       const r = await joinVoiceChannel(id)
+      if (myGen !== joinGen) {
+        // R3: superseded while connecting — close the room before it can ever go live.
+        await r.disconnect().catch(() => undefined)
+        if (desiredChannel === null) resetToIdle()
+        return
+      }
       room.value = r
 
       r.on(RoomEvent.ParticipantConnected, () => refreshParticipants())
@@ -295,8 +326,21 @@ export const useVoiceStore = defineStore('voice', () => {
       // Saved deafen preference (Discord parity): re-apply on join, silently —
       // the join chime already played; a deafen cue here would double up.
       if (opts.startDeafened) await deafen({ cue: false })
+      // R3: re-check AFTER mic start (and the mute/deafen calls) — a Disconnect or switch
+      // landing anywhere in this window must close our room, not leave a live mic behind
+      // (the old code went 'connected' with the mic up after the user had left).
+      if (myGen !== joinGen) {
+        micHandle = null
+        // Only stop the shared mic pipeline when the user asked out; otherwise the
+        // winning join's startMic tears down whatever is active first (mic.ts).
+        if (desiredChannel === null) await stopMic()
+        await r.disconnect().catch(() => undefined)
+        if (desiredChannel === null) resetToIdle()
+        return
+      }
       reportVoiceState() // §6.3 step 6: announce the joined state (flags are final here)
     } catch (e) {
+      if (myGen !== joinGen) return // superseded; the newer intent owns the state
       status.value = 'error'
       errorMsg.value = errMsg(e)
       void room.value?.disconnect().catch(() => undefined)
@@ -306,7 +350,18 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   function leave(): void {
-    void room.value?.disconnect() // the Disconnected handler tears down mic + state
+    // R3: bump the generation so an in-flight join abandons at its next await — the mic
+    // never goes live after Disconnect — then close the current room; the Disconnected
+    // handler tears down mic + state. Still connecting (no room yet): reset the UI here;
+    // the abandoning join's superseded path agrees (idempotent).
+    joinGen++
+    desiredChannel = null
+    const r = room.value
+    if (r) {
+      void r.disconnect()
+    } else if (status.value === 'connecting') {
+      resetToIdle()
+    }
   }
 
   // ---- §6.3 step 6: gateway voice-state reporting ----

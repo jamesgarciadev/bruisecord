@@ -21,15 +21,42 @@ const m = vi.hoisted(() => {
     remoteParticipants: new Map(),
     disconnect,
   }
+  // R3 harness: per-channel fake rooms (own event maps + disconnect spy) so tests can tell
+  // which room the store actually ended up in — and spot ghost connections.
+  const makeRoom = (id: string) => {
+    const events = new Map<string, Array<(...args: unknown[]) => void>>()
+    const roomDisconnect = vi.fn<() => Promise<void>>(async () => undefined)
+    const room = {
+      on: (event: string, cb: (...args: unknown[]) => void) => {
+        const list = events.get(event) ?? []
+        list.push(cb)
+        events.set(event, list)
+      },
+      localParticipant: { sid: `local-sid-${id}`, identity: 'user-1', setMicrophoneEnabled },
+      remoteParticipants: new Map(),
+      disconnect: roomDisconnect,
+    }
+    return { id, room, events, disconnect: roomDisconnect }
+  }
+  const joinVoiceChannel = vi.fn<(channelId: string) => Promise<unknown>>(async () => fakeRoom)
+  const startMic = vi.fn<() => Promise<unknown>>(async () => null)
+  const stopMic = vi.fn<(handle: unknown) => Promise<void>>(async () => undefined)
   const voiceStateUpdate = vi.fn<(...args: unknown[]) => Promise<void>>(async (..._args: unknown[]) => undefined)
-  return { roomEvents, setMicrophoneEnabled, disconnect, fakeRoom, voiceStateUpdate }
+  return {
+    roomEvents,
+    setMicrophoneEnabled,
+    disconnect,
+    fakeRoom,
+    makeRoom,
+    joinVoiceChannel,
+    startMic,
+    stopMic,
+    voiceStateUpdate,
+  }
 })
 
-vi.mock('@/lib/livekit', () => ({ joinVoiceChannel: vi.fn<(channelId: string) => Promise<unknown>>(async () => m.fakeRoom) }))
-vi.mock('@/lib/mic', () => ({
-  startMic: vi.fn<() => Promise<unknown>>(async () => null),
-  stopMic: vi.fn<(handle: unknown) => Promise<void>>(async () => undefined),
-}))
+vi.mock('@/lib/livekit', () => ({ joinVoiceChannel: m.joinVoiceChannel }))
+vi.mock('@/lib/mic', () => ({ startMic: m.startMic, stopMic: m.stopMic }))
 vi.mock('@/lib/sounds', () => ({
   playDeafenTone: vi.fn<() => void>(),
   playJoinTone: vi.fn<() => void>(),
@@ -124,5 +151,109 @@ describe('voice store — §6.3 gateway reporting', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// ---- R3: fast channel switching (architect review 2026-12-27) ----
+// Three race conditions in join()/leave(), each pinned by a failing-first test.
+// joinVoiceChannel hands out controllable fake rooms; disconnect/join timing is gated so
+// the race windows are deterministic instead of timing-dependent.
+
+function deferredVoid() {
+  let resolve!: () => void
+  const promise = new Promise<void>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+describe('voice store — R3 fast channel switching', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    m.roomEvents.clear()
+  })
+
+  it('R3a: a quick A→B→A switch lands on A — the last click wins', async () => {
+    // The first join to A gets a room whose disconnect we gate, opening the window in
+    // which the old code dropped a click on A (stale channelId guard) and kept B.
+    const roomA = m.makeRoom('A')
+    const gate = deferredVoid()
+    roomA.disconnect.mockImplementation(() => gate.promise)
+    let aServed = false
+    m.joinVoiceChannel.mockImplementation(async (id: string) => {
+      if (id === 'A' && !aServed) {
+        aServed = true
+        return roomA.room
+      }
+      return m.makeRoom(id).room
+    })
+
+    const voice = useVoiceStore()
+    await voice.join('A')
+    expect(voice.channelId).toBe('A')
+
+    const pB = voice.join('B') // enters the gated teardown window (status/channelId stale = A)
+    await tick()
+    const pA = voice.join('A') // the LAST click — the old code drops it on the stale guard
+    gate.resolve()
+    await Promise.allSettled([pB, pA])
+    await tick()
+
+    expect(voice.channelId).toBe('A')
+    expect(voice.status).toBe('connected')
+    expect(m.joinVoiceChannel).not.toHaveBeenCalledWith('B')
+  })
+
+  it('R3b: a click inside the teardown window cannot spawn a second concurrent join', async () => {
+    const roomA = m.makeRoom('A')
+    const gate = deferredVoid()
+    roomA.disconnect.mockImplementation(() => gate.promise)
+    // Every room the store connects to, so a ghost (created but never disconnected while
+    // a different room is current) is caught.
+    const served: Array<{ id: string; disconnected: () => boolean }> = []
+    m.joinVoiceChannel.mockImplementation(async (id: string) => {
+      const r = id === 'A' && served.length === 0 ? roomA : m.makeRoom(id)
+      served.push({ id, disconnected: () => r.disconnect.mock.calls.length > 0 })
+      return r.room
+    })
+
+    const voice = useVoiceStore()
+    await voice.join('A')
+    const pB = voice.join('B') // teardown window opens
+    await tick()
+    const pC = voice.join('C') // third channel — the old code starts a SECOND join here
+    gate.resolve()
+    await Promise.allSettled([pB, pC])
+    await tick()
+
+    expect(voice.channelId).toBe('C')
+    const ghosts = served.filter((s) => s.id !== 'C' && !s.disconnected())
+    expect(ghosts).toEqual([])
+  })
+
+  it('R3c: leaving while a join is still connecting never starts the mic', async () => {
+    // The join to A is gated so the store sits in 'connecting' (room.value still null —
+    // the old leave() had nothing to close and the join then took the mic live anyway).
+    let releaseJoin!: (room: unknown) => void
+    const joinGate = new Promise<unknown>((res) => {
+      releaseJoin = res
+    })
+    m.joinVoiceChannel.mockImplementation(() => joinGate)
+
+    const voice = useVoiceStore()
+    const pJoin = voice.join('A') // status='connecting', room.value still null
+    await tick()
+    expect(voice.status).toBe('connecting')
+    voice.leave() // user clicks Disconnect before the room exists
+    releaseJoin(m.makeRoom('A').room) // the join completes anyway
+    await pJoin
+    await tick()
+
+    expect(m.startMic).not.toHaveBeenCalled() // mic must never go live after Disconnect
+    expect(voice.status).toBe('idle')
+    expect(voice.channelId).toBeNull()
   })
 })
