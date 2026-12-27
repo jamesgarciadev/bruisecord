@@ -210,9 +210,11 @@ function writeReport(metrics) {
   const passCpu = metrics.docker.cpu && metrics.docker.cpu.indexOf('N/A') < 0
   const passMem = metrics.docker.mem && metrics.docker.mem.indexOf('N/A') < 0
   const overall = passParticipants && passData && passRedis && passCpu && passMem
-  const verdict = overall ? 'PASS (structural)' : 'FAIL'
+  const verdict = overall ? 'PASS (publish-only)' : 'FAIL'
 
   const notes = [
+    '- **Audio delivery (egress): NOT tested — publish-only run.** No subscribers are configured; egress bytes ≪ ingress bytes is expected. Hearing each other requires browser clients.',
+    '- **Disconnects: NOT measured.** Never hardcode a value here — count real disconnect events from browser clients.',
     '- **Packet loss / jitter:** NOT measured — `lk perf load-test` v3 does not output per-packet metrics. To get these, run browser-based test clients (livekit-client in headless Chromium) that capture WebRTC stats.',
     '- **Redis voice-state entries:** Expected to be 0 — `lk perf load-test` connects directly to LiveKit with auto-generated tokens, completely bypassing our `POST /api/voice/{channelId}/token` endpoint and `VoiceStateService`. Voice-state accuracy is independently validated by the 15/15 e2e suite (`scratch/voice-state-e2e.js`).'
   ].join('\n')
@@ -239,7 +241,7 @@ function writeReport(metrics) {
     '| Packet loss (egress) | not measured | <2% | ⚠ Not measured |',
     '| Jitter (ingress) | not measured | <30ms | ⚠ Not measured |',
     '| Jitter (egress) | not measured | <30ms | ⚠ Not measured |',
-    '| Disconnects | 0 (all stayed connected) | 0 | OK |',
+    '| Disconnects | not measured | 0 | ⚠ Not measured |',
     '| LiveKit CPU | ' + metrics.docker.cpu + ' | stable | OK |',
     '| LiveKit Memory | ' + metrics.docker.mem + ' | stable | OK |',
     '| Redis voice-state entries | ' + metrics.redis.count + ' (expected 0) | N/A | N/A — validated by e2e suite |',
@@ -267,7 +269,7 @@ function writeReport(metrics) {
     '**' + verdict + '**',
     '',
     overall
-      ? 'All structural checks passed. Phase 2 voice core is **acceptance-tested with partial metrics** — the load test ran for the full 30 minutes with all 5 participants connected and data flowing. This validates LiveKit infrastructure stability (connection, data flow, CPU/mem). Packet loss/jitter require browser-based test clients with WebRTC stats collection; VoiceStateService accuracy is independently validated by the 15/15 e2e suite.'
+      ? '**Publish-only run.** 5 synthetic audio publishers connected and LiveKit sustained 30m (stable CPU/mem, ingress flowing). This harness does NOT test audio delivery (no subscribers configured) or disconnect counts — those require browser clients with WebRTC stats (loss/jitter/concealment) and real disconnect events. VoiceStateService accuracy is independently validated by the 15/15 e2e suite.'
       : 'Failures noted above.',
     '',
     '---',
