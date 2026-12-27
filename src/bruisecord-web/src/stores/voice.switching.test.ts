@@ -34,6 +34,13 @@ const h = vi.hoisted(() => {
   const connectGates = new Map<string, Gate>()
   const closeGates = new Map<string, Gate>()
   const sdkMicGates = new Map<string, Gate>()
+  const publishGates = new Map<string, Gate>()
+  const flags = { trackMuteFails: false, micCallFails: false }
+  /** Channels where a mic became audible (published unmuted, or unmuted), in order. */
+  const wentLive: string[] = []
+  const sdkCaptures: FakeTrack[] = []
+  /** Set to have remote audio arrive while connect() is still running. */
+  const early: { track: unknown; pub: unknown; participant: unknown }[] = []
 
   function take(map: Map<string, Gate>, key: string): Gate | undefined {
     const g = map.get(key)
@@ -55,37 +62,69 @@ const h = vi.hoisted(() => {
     return t
   }
 
+  /** Stands in for livekit-client's LocalAudioTrack (mute state travels with the publish). */
+  class FakeLocalAudioTrack {
+    isMuted = false
+    source = 'unknown'
+    constructor(
+      public media: FakeTrack,
+      public deviceId?: string,
+    ) {}
+    mute = async (): Promise<void> => {
+      if (flags.trackMuteFails) throw new Error('mute failed')
+      this.isMuted = true
+    }
+    unmute = async (): Promise<void> => {
+      this.isMuted = false
+    }
+    stop = (): void => this.media.stop()
+  }
+
   class FakeRoom {
     channel = ''
     state: 'disconnected' | 'connecting' | 'connected' = 'disconnected'
     closeCalls = 0
-    remoteParticipants = new Map()
-    pub: { track: FakeTrack; muted: boolean } | null = null
+    remoteParticipants = new Map<string, unknown>()
+    pub: { track: FakeLocalAudioTrack } | null = null
     private handlers = new Map<string, Array<(...a: unknown[]) => void>>()
     private pending: Gate | null = null
+
+    private capture = async (o: unknown): Promise<FakeLocalAudioTrack> => {
+      const g = take(sdkMicGates, this.channel)
+      if (g) await g.promise
+      const media = makeTrack()
+      sdkCaptures.push(media)
+      return new FakeLocalAudioTrack(
+        media,
+        (o as { deviceId?: { exact: string } } | undefined)?.deviceId?.exact,
+      )
+    }
 
     localParticipant = {
       sid: 'local',
       identity: 'user-1',
       getTrackPublication: () => this.pub ?? undefined,
-      setMicrophoneEnabled: async (on: boolean) => {
+      createTracks: async (o: { audio?: unknown }) => [await this.capture(o.audio)],
+      setMicrophoneEnabled: async (on: boolean, o?: unknown) => {
+        if (flags.micCallFails) throw new Error('sdk failure')
         if (!on) {
-          if (this.pub) this.pub.muted = true
-          return
+          await this.pub?.track.mute()
+        } else if (this.pub) {
+          await this.pub.track.unmute()
+          wentLive.push(this.channel) // like the SDK: an existing track keeps its device
+        } else {
+          await this.localParticipant.publishTrack(await this.capture(o))
         }
-        if (this.pub) {
-          this.pub.muted = false
-          return
-        }
-        const g = take(sdkMicGates, this.channel)
+      },
+      publishTrack: async (raw: FakeTrack | FakeLocalAudioTrack) => {
+        const track = raw instanceof FakeLocalAudioTrack ? raw : new FakeLocalAudioTrack(raw)
+        if (!track.isMuted) wentLive.push(this.channel)
+        const g = take(publishGates, this.channel)
         if (g) await g.promise
-        this.pub = { track: makeTrack(), muted: false }
+        this.pub = { track }
       },
-      publishTrack: async (track: FakeTrack) => {
-        this.pub = { track, muted: false }
-      },
-      unpublishTrack: async (track: FakeTrack, stop?: boolean) => {
-        if (stop !== false) track.stop()
+      unpublishTrack: async (raw: FakeTrack | FakeLocalAudioTrack, stop?: boolean) => {
+        if (stop !== false) raw.stop()
         this.pub = null
       },
     }
@@ -96,7 +135,7 @@ const h = vi.hoisted(() => {
 
     /** True while this room is transmitting the microphone. */
     get micLive(): boolean {
-      return this.pub !== null && !this.pub.muted && !this.pub.track.stopped
+      return this.pub !== null && !this.pub.track.isMuted && !this.pub.track.media.stopped
     }
 
     on(event: string, cb: (...a: unknown[]) => void): this {
@@ -122,6 +161,10 @@ const h = vi.hoisted(() => {
         await g.promise
       }
       this.state = 'connected'
+      for (const e of early) {
+        this.remoteParticipants.set('user-2', e.participant)
+        this.emit('trackSubscribed', e.track, e.pub, e.participant)
+      }
     }
 
     async disconnect(): Promise<void> {
@@ -151,9 +194,15 @@ const h = vi.hoisted(() => {
     connectGates,
     closeGates,
     sdkMicGates,
+    publishGates,
+    flags,
+    wentLive,
+    sdkCaptures,
+    early,
     take,
     makeTrack,
     FakeRoom,
+    FakeLocalAudioTrack,
     gum: vi.fn<(c: unknown) => Promise<unknown>>(),
   }
 })
@@ -161,6 +210,7 @@ const h = vi.hoisted(() => {
 vi.mock('livekit-client', async (orig) => ({
   ...(await orig<typeof import('livekit-client')>()),
   Room: h.FakeRoom,
+  LocalAudioTrack: h.FakeLocalAudioTrack,
 }))
 vi.mock('@/lib/api', async (orig) => {
   const real = await orig<typeof import('@/lib/api')>()
@@ -245,7 +295,13 @@ beforeEach(() => {
   setActivePinia(createPinia())
   h.log.length = 0
   h.rooms.length = 0
-  for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates]) m.clear()
+  for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates, h.publishGates])
+    m.clear()
+  h.flags.trackMuteFails = false
+  h.flags.micCallFails = false
+  h.wentLive.length = 0
+  h.sdkCaptures.length = 0
+  h.early.length = 0
   prompts = []
   gainNodes = []
   h.gum.mockImplementation(
@@ -660,5 +716,140 @@ describe('R3j — device change during a switch', () => {
       audio: expect.objectContaining({ deviceId: { exact: 'usb-mic' } }),
     })
     expect(room('A').micLive).toBe(true)
+  })
+})
+
+describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
+  /** Join A and answer its prompt, if this path shows one. */
+  async function joinA(opts: { startMuted?: boolean } = {}) {
+    useAudioStore().setInputGain(gain)
+    const voice = useVoiceStore()
+    void voice.join('A', opts)
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    return voice
+  }
+
+  it('joining muted publishes a muted mic; unmuting makes it live', async () => {
+    const voice = await joinA({ startMuted: true })
+    expect(room('A').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+    await voice.toggleMic()
+    expect(room('A').micLive).toBe(true)
+  })
+
+  it('muting while the mic is being published keeps it silent throughout', async () => {
+    const publishing = h.gate()
+    h.publishGates.set('A', publishing)
+    const voice = await joinA()
+    void voice.toggleMic()
+    publishing.resolve()
+    await tick()
+    expect(room('A').pub).not.toBeNull()
+    expect(voice.micMuted).toBe(true)
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('changing the input device while muted stays silent', async () => {
+    await joinA({ startMuted: true })
+    useAudioStore().setInputDevice('usb-mic')
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('a mic that cannot be muted before publishing is stopped, never published', async () => {
+    h.flags.trackMuteFails = true
+    const voice = await joinA({ startMuted: true })
+    expect(room('A').pub).toBeNull()
+    expect(h.wentLive).toEqual([])
+    expect([...prompts.map((p) => p.track), ...h.sdkCaptures].every((x) => x.stopped)).toBe(true)
+    expect(voice.warnMsg).not.toBe('')
+  })
+
+  it('a mic whose mute state cannot be set after publishing is stopped, with a warning', async () => {
+    h.flags.micCallFails = true
+    const voice = await joinA()
+    expect(room('A').pub).toBeNull()
+    expect([...prompts.map((p) => p.track), ...h.sdkCaptures].every((x) => x.stopped)).toBe(true)
+    expect(voice.warnMsg).not.toBe('')
+    expect(voice.status).toBe('connected')
+  })
+
+  it('deafening stops the mic if it cannot be muted; unmuting starts a new owned one', async () => {
+    const voice = await joinA()
+    expect(room('A').micLive).toBe(true)
+    h.flags.micCallFails = true
+    await voice.toggleDeafen()
+    await tick()
+    expect(voice.micMuted).toBe(true)
+    expect(room('A').micLive).toBe(false)
+
+    h.flags.micCallFails = false
+    await voice.toggleDeafen()
+    void voice.toggleMic()
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    h.closeGates.set('A', h.gate()) // the room is slow to close; the mic must not be
+    voice.leave()
+    await tick()
+    expect(room('A').micLive).toBe(false)
+  })
+})
+
+describe('input device change at gain 1', () => {
+  it('captures from the new device and releases the old one', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    useAudioStore().setInputDevice('usb-mic')
+    await tick()
+    expect(room('A').pub?.track.deviceId).toBe('usb-mic')
+    expect(room('A').micLive).toBe(true)
+    expect(h.sdkCaptures.map((c) => c.stopped)).toEqual([true, false])
+  })
+})
+
+describe('remote audio that arrives while connecting', () => {
+  function earlyAudio() {
+    const el = document.createElement('audio')
+    el.play = vi.fn<() => Promise<void>>(async () => undefined)
+    el.pause = vi.fn<() => void>()
+    const track = { kind: 'audio', attach: vi.fn<() => HTMLAudioElement>(() => el), detach: vi.fn<() => void>() }
+    const pub = { trackSid: 'TR_1', track }
+    const participant = {
+      sid: 'PA_2',
+      identity: 'user-2',
+      trackPublications: new Map([['TR_1', pub]]),
+      getTrackPublication: () => undefined,
+    }
+    h.early.push({ track, pub, participant })
+    return { el, track, pub, participant }
+  }
+
+  it('is played, and attached only once even if announced again', async () => {
+    const { el, track, pub, participant } = earlyAudio()
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    expect(track.attach).toHaveBeenCalledTimes(1)
+    expect(el.play).toHaveBeenCalledTimes(1)
+    expect(el.volume).toBe(1)
+
+    room('A').emit('trackSubscribed', track, pub, participant)
+    expect(track.attach).toHaveBeenCalledTimes(1)
+  })
+
+  it('is silent when joining deafened', async () => {
+    const { el } = earlyAudio()
+    void useVoiceStore().join('A', { startDeafened: true })
+    await tick()
+    expect(el.play).toHaveBeenCalledTimes(1)
+    expect(el.volume).toBe(0)
   })
 })

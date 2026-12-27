@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { DisconnectReason, RoomEvent, Track } from 'livekit-client'
-import type { Room } from 'livekit-client'
+import type { RemoteParticipant, RemoteTrack, RemoteTrackPublication, Room } from 'livekit-client'
 import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
 import { startMic } from '@/lib/mic'
@@ -34,6 +34,9 @@ export interface LastLeftInfo {
   channelName: string
   guildName: string
 }
+
+const MIC_FAILED =
+  "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
 
 /** Token + connect, just above livekit-client's own 15 s timeouts. */
 const CONNECT_LIMIT_MS = 20_000
@@ -106,7 +109,10 @@ export const useVoiceStore = defineStore('voice', () => {
   let unlockCtx: AudioContext | null = null
   // trackSid -> attached <audio> element (+ owner identity), so we can retry play() after an
   // unlock tap and re-apply output routing / per-participant volumes live.
-  const audioEls = new Map<string, { el: HTMLAudioElement; identity: string }>()
+  const audioEls = new Map<
+    string,
+    { el: HTMLAudioElement; identity: string; track: RemoteTrack }
+  >()
 
   // connecting | connected | reconnecting — the user is still in the room in all three.
   const inRoom = computed(() => status.value !== 'idle' && status.value !== 'error')
@@ -320,11 +326,11 @@ export const useVoiceStore = defineStore('voice', () => {
     if (current !== s || !r) return
 
     room.value = r
-    attachRoomHandlers(s, r)
-    // Saved self-mute / deafen (§6.3 step 5, Discord parity): set before the mic starts, which
-    // applies them. Silent — the join chime is enough.
+    // Saved self-mute / deafen (§6.3 step 5, Discord parity): set before any remote audio plays
+    // and before the mic starts, which both honour them. Silent — the join chime is enough.
     deafened.value = opts.startDeafened === true
     micMuted.value = deafened.value || opts.startMuted === true
+    attachRoomHandlers(s, r)
     refreshParticipants()
     status.value = 'connected'
     if (!isRejoin) chimeJoin()
@@ -361,10 +367,15 @@ export const useVoiceStore = defineStore('voice', () => {
     r.on(RoomEvent.ParticipantDisconnected, ifCurrent(refreshParticipants))
     r.on(RoomEvent.TrackMuted, ifCurrent(refreshParticipants))
     r.on(RoomEvent.TrackUnmuted, ifCurrent(refreshParticipants))
-    r.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
+    const playTrack = (
+      track: RemoteTrack,
+      publication: RemoteTrackPublication,
+      p: RemoteParticipant,
+    ): void => {
       if (current !== s || track.kind !== Track.Kind.Audio) return // voice-only; video is Phase 3
+      if (audioEls.get(publication.trackSid)?.track === track) return // already attached
       const el = track.attach() as HTMLAudioElement
-      audioEls.set(publication.trackSid, { el, identity: p.identity })
+      audioEls.set(publication.trackSid, { el, identity: p.identity, track })
       applyOutputTo(el, p.identity)
       // B4: playback actually started — clear the tap-to-enable banner (legacy behaviour).
       el.addEventListener(
@@ -381,7 +392,13 @@ export const useVoiceStore = defineStore('voice', () => {
         updateAudioState()
       })
       updateAudioState()
-    })
+    }
+    r.on(RoomEvent.TrackSubscribed, playTrack)
+    // People already talking may have been subscribed before connect() resolved, i.e. before
+    // this handler existed. Without this they would stay silent.
+    for (const p of r.remoteParticipants.values()) {
+      for (const pub of p.trackPublications.values()) if (pub.track) playTrack(pub.track, pub, p)
+    }
     r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
       track.detach()
       if (current !== s) return
@@ -420,6 +437,14 @@ export const useVoiceStore = defineStore('voice', () => {
     })
   }
 
+  /** Stop a mic that would not mute/unmute, rather than risk sending audio the UI calls muted. */
+  async function dropMic(s: Session): Promise<void> {
+    const mic = s.mic
+    s.mic = null
+    if (current === s) warnMsg.value = MIC_FAILED
+    await mic?.stop()
+  }
+
   /**
    * (Re)start the session's mic with the latest settings. A room has a single mic slot, so runs
    * for one session never overlap: a call during a run makes that run restart when it can.
@@ -453,16 +478,20 @@ export const useVoiceStore = defineStore('voice', () => {
         // Distinguish "browser won't give us a mic on this origin" (plain http from a
         // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
         // from a genuine permission/device problem, so the banner tells the truth.
-        if (mic) warnMsg.value = ''
-        else
-          warnMsg.value = window.isSecureContext
-            ? "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+        warnMsg.value = mic
+          ? ''
+          : window.isSecureContext
+            ? MIC_FAILED
             : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
-        // The mic starts unmuted. Mute toggles made while busy only flip the flag; apply them.
-        let muted = false
-        while (mic && current === s && muted !== micMuted.value) {
+        // startMic publishes muted. Toggles made while busy only flip the flag; apply it here.
+        let muted = true
+        while (s.mic && current === s && muted !== micMuted.value) {
           muted = micMuted.value
-          await r.localParticipant.setMicrophoneEnabled(!muted).catch(() => undefined)
+          try {
+            await r.localParticipant.setMicrophoneEnabled(!muted)
+          } catch {
+            await dropMic(s) // unknown mute state: off is the only safe one
+          }
         }
       } while (s.micRestart && current === s)
     } finally {
@@ -500,13 +529,15 @@ export const useVoiceStore = defineStore('voice', () => {
 
   async function toggleMic(): Promise<void> {
     const s = current
-    const lp = room.value?.localParticipant
-    if (!s || !lp) return
+    const r = room.value
+    if (!s || !r) return
     micMuted.value = !micMuted.value
     const nowMuted = micMuted.value
     try {
       // While the mic is still starting, runMic applies the flag once there is a track.
-      if (!s.micBusy) await lp.setMicrophoneEnabled(!nowMuted)
+      // Unmuting with no mic (it failed or was dropped) starts one we own, not an SDK default.
+      if (!s.micBusy && !s.mic && !nowMuted) void runMic(s, r)
+      else if (!s.micBusy) await r.localParticipant.setMicrophoneEnabled(!nowMuted)
       if (current !== s) return
       // Cue only after the SDK call succeeded — a failed toggle shouldn't click.
       if (audio.connectionSounds) {
@@ -531,8 +562,11 @@ export const useVoiceStore = defineStore('voice', () => {
     if (!micMuted.value) {
       micMuted.value = true
       // While the mic is still starting, runMic applies the flag once there is a track.
-      if (!s?.micBusy)
-        await room.value?.localParticipant.setMicrophoneEnabled(false).catch(() => undefined)
+      if (s && !s.micBusy) {
+        await room.value?.localParticipant
+          .setMicrophoneEnabled(false)
+          .catch(() => dropMic(s))
+      }
     }
     if (current === s && audio.connectionSounds) playDeafenTone()
   }

@@ -1,15 +1,15 @@
-import { Track } from 'livekit-client'
-import type { LocalParticipant, Room as LKRoom } from 'livekit-client'
+import { LocalAudioTrack, Track } from 'livekit-client'
+import type { LocalParticipant, LocalTrack, Room as LKRoom } from 'livekit-client'
 
 // Local mic capture pipeline for a LiveKit room.
-// Two paths:
-//   gain === 1 -> pure SDK path: setMicrophoneEnabled(true, {deviceId}) — the battle-tested
-//     route (proper source=MICROPHONE tagging; see docs/voice-debugging-notes.md).
-//   gain != 1  -> getUserMedia(deviceId) -> AudioContext GainNode -> MediaStreamDestination,
-//     published with an EXPLICIT source=MICROPHONE tag. Verified against livekit-client 2.26:
-//     setTrackEnabled() finds the existing publication by source and mutes/unmutes it in place,
-//     so the room's mute button keeps working on this track without spawning duplicates.
-
+// Two ways to capture:
+//   gain === 1 -> the SDK captures (createTracks), with its own source tagging and processing.
+//   gain != 1  -> getUserMedia(deviceId) -> AudioContext GainNode -> MediaStreamDestination.
+// Both then publish the same way, with source=MICROPHONE, so the SDK's setMicrophoneEnabled()
+// finds the publication by source and mutes/unmutes it in place.
+//
+// The mic is ALWAYS published muted. The caller unmutes it afterwards if the user isn't muted, so
+// no audio can go out while the user is (or just became) muted.
 //
 // Ownership: there is no module-level "active mic". Every start owns the pipeline it built and
 // can only ever clean up that one, so a slow or failed start for channel A cannot touch the mic
@@ -77,64 +77,52 @@ async function runningContext(
   return null
 }
 
-/** SDK path — device pinning + capture processing via options; the SDK tags the source. */
+/** A captured mic that isn't published yet. */
+interface Capture {
+  track: LocalTrack
+  setGain(g: number): void
+  /** Turn the device off and free audio resources. Synchronous and idempotent. */
+  release(): void
+}
+
+/** SDK path — device pinning + capture processing via options. */
 async function captureViaSdk(
   lp: LocalParticipant,
   opts: StartMicOpts,
   deviceId: string | undefined,
-): Promise<MicHandle | null> {
-  const stop = async (): Promise<void> => {
-    // Unpublish rather than mute: muting keeps the device captured, and a restart on another
-    // device would just unmute the old one.
-    const track = lp.getTrackPublication(Track.Source.Microphone)?.track
-    if (track) await lp.unpublishTrack(track, true).catch(() => undefined)
-    else await lp.setMicrophoneEnabled(false).catch(() => undefined)
-  }
-  await lp.setMicrophoneEnabled(
-    true,
-    captureOpts({ deviceId, noiseSuppression: opts.noiseSuppression }),
-  )
-  if (opts.signal?.aborted) {
-    await stop()
-    return null
-  }
-  return { setGain: () => undefined, stop }
+): Promise<Capture> {
+  const [track] = await lp.createTracks({
+    audio: captureOpts({ deviceId, noiseSuppression: opts.noiseSuppression }) ?? true,
+  })
+  if (!track) throw new Error('no audio track captured')
+  return { track, setGain: () => undefined, release: () => track.stop() }
 }
 
-/** Gain path — route capture through a WebAudio GainNode before publishing. */
+/** Gain path — route capture through a WebAudio GainNode. Null if superseded meanwhile. */
 async function captureViaGain(
   lp: LocalParticipant,
   opts: StartMicOpts,
   deviceId: string | undefined,
-): Promise<MicHandle | null> {
-  const { signal } = opts
+): Promise<Capture | null> {
   const constraints: MediaTrackConstraints = {}
   if (deviceId) constraints.deviceId = { exact: deviceId }
   if (opts.noiseSuppression !== undefined) constraints.noiseSuppression = opts.noiseSuppression
   const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints })
-
   const releaseDevice = (): void => stream.getTracks().forEach((t) => t.stop())
-  let teardownGraph = async (): Promise<void> => undefined
-  const stop = async (): Promise<void> => {
-    signal?.removeEventListener('abort', releaseDevice)
-    releaseDevice() // first and synchronous: the device is off even if unpublishing stalls
-    await teardownGraph()
-  }
-  // Free the device as soon as this start is superseded, even while an await below is stuck.
-  signal?.addEventListener('abort', releaseDevice)
 
   try {
-    if (signal?.aborted) {
-      await stop()
+    const running = await runningContext(opts.audioContext)
+    if (opts.signal?.aborted) {
+      releaseDevice()
+      if (running?.owned) void running.ctx.close().catch(() => undefined)
       return null
     }
-    const running = await runningContext(opts.audioContext)
     if (!running) {
       console.warn(
         '[mic] AudioContext not running (mobile autoplay policy?) — falling back to SDK mic path; input gain will apply after rejoin.',
       )
-      await stop()
-      return signal?.aborted ? null : await captureViaSdk(lp, opts, deviceId)
+      releaseDevice()
+      return await captureViaSdk(lp, opts, deviceId)
     }
 
     const { ctx, owned } = running
@@ -144,37 +132,70 @@ async function captureViaGain(
     const dest = ctx.createMediaStreamDestination()
     src.connect(gainNode)
     gainNode.connect(dest)
-    const track = dest.stream.getAudioTracks()[0]
-    teardownGraph = async () => {
-      if (track) await lp.unpublishTrack(track, true).catch(() => undefined)
-      src.disconnect()
-      gainNode.disconnect()
-      if (owned) await ctx.close().catch(() => undefined) // never close a borrowed context
-    }
-    if (!track) throw new Error('no audio track from gain pipeline')
-    if (signal?.aborted) {
-      await stop()
-      return null
-    }
-    await lp.publishTrack(track, { source: Track.Source.Microphone })
-    if (signal?.aborted) {
-      await stop()
-      return null
-    }
+    const output = dest.stream.getAudioTracks()[0]
+    if (!output) throw new Error('no audio track from gain pipeline')
+    const track = new LocalAudioTrack(output)
+    track.source = Track.Source.Microphone
+    let released = false
     return {
+      track,
       setGain(g: number): void {
         gainNode.gain.value = Math.min(2, Math.max(0, g))
       },
-      stop,
+      release(): void {
+        if (released) return
+        released = true
+        releaseDevice()
+        track.stop()
+        src.disconnect()
+        gainNode.disconnect()
+        if (owned) void ctx.close().catch(() => undefined) // never close a borrowed context
+      },
     }
   } catch (e) {
-    await stop()
+    releaseDevice()
     throw e
   }
 }
 
+/** Capture, mute, then publish. Null if `signal` aborted; throws on failure, device released. */
+async function openMic(
+  lp: LocalParticipant,
+  opts: StartMicOpts,
+  deviceId: string | undefined,
+): Promise<MicHandle | null> {
+  const { signal } = opts
+  const capture = await (opts.gain === 1 ? captureViaSdk : captureViaGain)(lp, opts, deviceId)
+  if (!capture) return null
+  const { track, release, setGain } = capture
+  const stop = async (): Promise<void> => {
+    signal?.removeEventListener('abort', release)
+    release() // first: the device is off even if unpublishing stalls
+    await lp.unpublishTrack(track, true).catch(() => undefined)
+  }
+  if (signal?.aborted) {
+    release()
+    return null
+  }
+  // Free the device as soon as this start is superseded, even while an await below is stuck.
+  signal?.addEventListener('abort', release)
+  try {
+    await track.mute()
+    if (!signal?.aborted) await lp.publishTrack(track, { source: Track.Source.Microphone })
+  } catch (e) {
+    await stop()
+    throw e
+  }
+  if (signal?.aborted) {
+    await stop()
+    return null
+  }
+  return { setGain, stop }
+}
+
 /**
- * Start a mic pipeline for this room per settings. Returns a handle the caller must stop(), or
+ * Start a mic pipeline for this room per settings, published MUTED — the caller unmutes it with
+ * setMicrophoneEnabled(true). Returns a handle the caller must stop(), or
  * null when no audio could be published (permission denied / device gone) or `opts.signal`
  * aborted first — callers tell those apart by checking the signal.
  *
@@ -188,10 +209,9 @@ async function captureViaGain(
 export async function startMic(room: LKRoom, opts: StartMicOpts): Promise<MicHandle | null> {
   const lp = room.localParticipant
   if (!lp) return null
-  const capture = opts.gain === 1 ? captureViaSdk : captureViaGain
 
   try {
-    return await capture(lp, opts, opts.deviceId)
+    return await openMic(lp, opts, opts.deviceId)
   } catch (e) {
     if (opts.signal?.aborted) return null
     if (!opts.deviceId || !isMissingDeviceError(e)) {
@@ -204,7 +224,7 @@ export async function startMic(room: LKRoom, opts: StartMicOpts): Promise<MicHan
     )
   }
   try {
-    return await capture(lp, opts, undefined)
+    return await openMic(lp, opts, undefined)
   } catch (e) {
     console.warn('mic start failed:', e)
     return null
