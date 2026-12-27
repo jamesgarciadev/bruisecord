@@ -622,7 +622,7 @@ Controls available to Moderator+ (or a channel moderator in their channel), surf
 | **Server mute / unmute user** | §6.4; LiveKit permissions | `GuildMember.IsServerMuted` |
 | **Server deafen / undeafen user** | §6.4 | `GuildMember.IsServerDeafened` |
 | **Stop user's camera / stream** | Server unpublishes that track via LiveKit API | — (one-shot) |
-| **Disconnect user** | LiveKit `RemoveParticipant` + `voice.disconnected { reason: 'kicked' }` | — |
+| **Disconnect user** | LiveKit `RemoveParticipant` + `voice.disconnected { reason: 'disconnected' }` | — |
 | **Move user** | Disconnect from current room, client joins the target channel (`voice.moved`) | — |
 | **Mute all** | Server-mute every participant below the actor's rank (e.g. during announcements) | Per member flags |
 | **Unmute all** | Lift server mutes applied by "Mute all" in this channel | Per member flags |
