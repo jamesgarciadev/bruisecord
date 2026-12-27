@@ -32,6 +32,9 @@ graphify-out/memory/
 .graphifyrc.local
 
 # --- Local toolchain / scratch (regenerable, never commit) ---
+scratch/spike-2client/creds.json
+scratch/spike-2client/profile-*/
+scratch/spike-2client/results-*.json
 AppData/
 node/
 NuGet/

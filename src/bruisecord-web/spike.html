@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Bruisecord — 2-client media spike</title>
+</head>
+<body style="font-family: ui-monospace, monospace; background:#111; color:#eee; padding:1rem">
+  <h3 style="margin-top:0">Bruisecord media spike harness</h3>
+  <p style="color:#888">Scratch tooling (untracked). Config injected by the CDP driver via
+  <code>Page.addScriptToEvaluateOnNewDocument</code>. Driver polls
+  <code>window.__SPIKE__.snapshot()</code>.</p>
+  <pre id="log"></pre>
+  <script type="module" src="/spike-main.js"></script>
+</body>
+</html>
