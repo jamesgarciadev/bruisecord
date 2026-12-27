@@ -47,6 +47,7 @@ public class VoiceStateService(
 
         // §5.8: ServerMute/ServerDeaf mirror the GuildMember flags (deafened implies muted, §6.4).
         var serverMute = member.IsServerMuted || member.IsServerDeafened;
+        var roomMute = await repo.IsRoomMutedAsync(channelId.Value, userId, ct);
 
         // Heartbeat refresh: same channel + same flags → renew TTL, track the new connection's
         // session id, keep JoinedAt, and stay quiet (no guild-wide broadcast for a no-op).
@@ -57,7 +58,8 @@ public class VoiceStateService(
             && existing.SelfVideo == selfVideo
             && existing.SelfStream == selfStream
             && existing.ServerMute == serverMute
-            && existing.ServerDeaf == member.IsServerDeafened)
+            && existing.ServerDeaf == member.IsServerDeafened
+            && existing.RoomMute == roomMute)
         {
             var refreshed = existing with { SessionId = sessionId };
             await store.UpsertAsync(refreshed, ct);
@@ -76,7 +78,8 @@ public class VoiceStateService(
             selfStream,
             serverMute,
             member.IsServerDeafened,
-            existing?.ChannelId == channelId ? existing.JoinedAt : DateTime.UtcNow);
+            existing?.ChannelId == channelId ? existing.JoinedAt : DateTime.UtcNow,
+            roomMute);
 
         await store.UpsertAsync(state, ct);
         await realtime.VoiceStateUpdatedAsync(channel.GuildId, state);

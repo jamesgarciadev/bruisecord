@@ -29,7 +29,7 @@ public class VoiceService(IGuildsRepository repo, GuildService guilds, IVoiceTok
             throw new AppException(403, "This account is disabled.");
 
         var result = tokens.Mint(roomId: channelId.ToString(), identity: userId.ToString(),
-            VoiceGrants.For(member.IsServerMuted, member.IsServerDeafened));
+            VoiceGrants.For(member.IsServerMuted, member.IsServerDeafened, await repo.IsRoomMutedAsync(channelId, userId, ct)));
         return new VoiceTokenDto(result.LivekitUrl, result.Token);
     }
 }

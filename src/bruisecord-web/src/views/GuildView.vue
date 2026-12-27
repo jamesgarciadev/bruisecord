@@ -187,7 +187,7 @@ function sidebarVoiceRows(c: ChannelDto): Array<{ key: string; userId: string; n
     key: v.userId,
     userId: v.userId,
     name: guilds.voiceStateName(v.userId, c.guildId),
-    micMuted: v.selfMute || v.serverMute,
+    micMuted: v.selfMute || v.serverMute || v.roomMute,
     speaking: false,
   }))
 }
@@ -225,8 +225,14 @@ function voiceChannelOf(userId: string): string | null {
   return voiceChannels.value.find((c) => c.id === id)?.id ?? null
 }
 
+/** Their report covers one channel. If they are in two, the other shows as not muted; muting there still works. */
+function isRoomMuted(userId: string, channelId: string | null): boolean {
+  const state = guilds.voiceStates[userId]
+  return state !== undefined && state.channelId === channelId && state.roomMute
+}
+
 const micLabel = computed(() =>
-  voice.serverMuted ? 'Muted by a moderator' : voice.micMuted ? 'Unmute' : 'Mute',
+  voice.micLock || (voice.micMuted ? 'Unmute' : 'Mute'),
 )
 const deafenLabel = computed(() =>
   voice.serverDeafened ? 'Deafened by a moderator' : voice.deafened ? 'Undeafen' : 'Deafen',
@@ -1197,6 +1203,7 @@ onUnmounted(() => {
       :me="myMember"
       :member="menuMember"
       :channel-id="memberMenu.channelId"
+      :room-muted="isRoomMuted(menuMember.userId, memberMenu.channelId)"
       :voice-channels="voiceChannels"
       :x="memberMenu.x"
       :y="memberMenu.y"

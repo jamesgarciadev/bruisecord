@@ -185,6 +185,8 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 
 `MemberRestriction { GuildId, UserId, IsServerMuted, IsServerDeafened }` keeps a mute or deafen while someone is out of the server; accepting an invite restores it.
 
+`ChannelRestriction { ChannelId, UserId, CreatedAt }`: a row is a Room Mute (§6.4). Deleted with the channel or the account, not with the membership.
+
 ### 5.4 Channel
 | Field | Type | Notes |
 |---|---|---|
@@ -242,6 +244,7 @@ Defined in §10.4, §10.5, §10.7 respectively (Postgres tables).
 | `SessionId` | string | One per connected client tab |
 | `SelfMute`, `SelfDeaf` | bool | |
 | `ServerMute`, `ServerDeaf` | bool | Mirrors GuildMember flags |
+| `RoomMute` | bool | A Room Mute in this channel; `ServerMute` keeps meaning the server-wide one |
 | `SelfVideo` | bool | Camera on |
 | `SelfStream` | bool | Screen share on |
 | `Speaking` | — | **Not stored.** Derived client-side from LiveKit `ActiveSpeakers` |
@@ -318,7 +321,8 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 |---|---|---|---|
 | **Self Mute** | self | Mic track muted (`track.mute()`, stops sending audio). Others see crossed-mic icon. | Mic slashed red |
 | **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores audio but leaves the mic muted until the user unmutes; unmuting while deafened also undeafens. Self Mute and Self Deafen are one saved setting each: joining, switching or leaving a channel never resets them. | Headphones slashed red |
-| **Server Mute** | Moderator+ | API removes the LiveKit permission to publish (`canPublish`), in every call the person has in that server; client cannot unmute. Never changes the person's own mute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
+| **Server Mute** | Moderator+ | API removes the LiveKit permission to publish (`canPublish`), in every call the person has in that server; client cannot unmute. Never changes the person's own mute. Persists across sessions until lifted. | Mic slashed red, "Muted in this server by a moderator" |
+| **Room Mute** | Moderator+ | The same, in one voice channel only (`ChannelRestriction`). Independent of Server Mute: someone can talk only when neither is set. Lasts until lifted, also after leaving the room or the server; a move doesn't carry it along. There is no Room Deafen | Mic slashed red, "Muted in this room by a moderator" |
 | **Server Deafen** | Moderator+ | Removes `canSubscribe` as well as `canPublish`, so it also implies server mute | Headphones slashed red with lock |
 | **Local mute (user)** | self, on someone else | Speaker icon on their volume bar in the voice channel → silent *for me only*; saved per `userId`, keeps their volume, not broadcast | Slashed speaker and "Muted by you", only on my screen |
 
@@ -541,6 +545,7 @@ Base: `/api` · JSON · camelCase · errors as RFC 7807 Problem Details.
 | PATCH | `/guilds/{id}/members/{userId}` | Nickname, role, serverMute, serverDeaf |
 | DELETE | `/guilds/{id}/members/@me` | Leave |
 | DELETE | `/guilds/{id}/members/{userId}` | Kick |
+| PUT | `/guilds/{id}/channels/{channelId}/members/{userId}/room-mute` | Room Mute, Moderator+: `{ muted }` → `{ muted, applied }`; repeating it retries the voice server and logs nothing new |
 | POST | `/guilds/{id}/members/{userId}/voice/disconnect` | Mod disconnect |
 | POST | `/guilds/{id}/members/{userId}/voice/move` | `{ fromChannelId, toChannelId }` → `{ outcome: 'moved' \| 'left' \| 'returned' \| 'unknown' }`, after up to 10 s; 409 while another move of that person is running |
 | GET / POST | `/guilds/{id}/channels` | |
@@ -626,6 +631,7 @@ Controls available to Moderator+ (or a channel moderator in their channel), surf
 | **Allow screen share** | If off, `screen_share` / `screen_share_audio` refused | `Channel.StreamingEnabled` |
 | **Allow soundboard** | If off, `soundboard.play` rejected + track source refused | `Channel.SoundboardEnabled` |
 | **Push-to-talk required** | Members must use PTT in this channel (client enforces, VAD disabled) | `Channel.RequirePushToTalk` |
+| **Room mute / unmute user** | §6.4; LiveKit permissions, in this channel only | `ChannelRestriction` |
 | **Server mute / unmute user** | §6.4; LiveKit permissions | `GuildMember.IsServerMuted` |
 | **Server deafen / undeafen user** | §6.4 | `GuildMember.IsServerDeafened` |
 | **Stop user's camera / stream** | Server unpublishes that track via LiveKit API | — (one-shot) |
@@ -698,7 +704,7 @@ The computed set is used both by the API (every action) and when minting the Liv
 ### 10.7 Audit log
 `AuditLogEntry { GuildId, ActorId, Action, TargetUserId?, ChannelId?, Reason?, Changes (jsonb), CreatedAt }`. `Changes` keeps the names as they were, and there are no foreign keys to users or channels, so an entry outlives both.
 
-`Action` values: `member.server_mute`, `member.server_unmute`, `member.server_deafen`, `member.server_undeafen`, `member.voice_disconnect`, `member.voice_move`, `member.kick`, `member.role_update`, `channel.create`, `channel.update`, `channel.delete`, `channel.lock`, `channel.unlock`, `channel.override_update`, `channel.moderator_add`, `channel.moderator_remove`, `channel.mute_all`, `channel.move_all`, `channel.clear`, `message.delete`, `soundboard.sound_create`, `soundboard.sound_delete`.
+`Action` values: `member.server_mute`, `member.server_unmute`, `member.server_deafen`, `member.server_undeafen`, `member.room_mute`, `member.room_unmute`, `member.voice_disconnect`, `member.voice_move`, `member.kick`, `member.role_update`, `channel.create`, `channel.update`, `channel.delete`, `channel.lock`, `channel.unlock`, `channel.override_update`, `channel.moderator_add`, `channel.moderator_remove`, `channel.mute_all`, `channel.move_all`, `channel.clear`, `message.delete`, `soundboard.sound_create`, `soundboard.sound_delete`.
 
 Viewable in **Server Settings → Audit Log** with filters by actor, action, channel. Retention 90 days.
 
@@ -868,6 +874,7 @@ bruisecord2/
 | **PTT Release Delay** | Push to Talk Release Delay | Time mic stays open after releasing the PTT key. |
 | **Refresh Token** | — | Long-lived httpOnly cookie used to get new access tokens. |
 | **Access Token** | — | Short-lived JWT proving identity to API and gateway. |
+| **Room Mute** | Room Mute | Moderator-enforced mute in one voice channel. |
 | **Server Mute / Server Deafen** | Server Mute / Server Deafen | Moderator-enforced mute/deafen the user cannot undo. |
 | **Session** | — | One logged-in client connection (one tab = one gateway session). |
 | **SFU (Selective Forwarding Unit)** | — | Media server that receives each stream once and forwards it to subscribers. |

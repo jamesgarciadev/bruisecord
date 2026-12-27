@@ -51,6 +51,11 @@ public class GuildsController(GuildService guilds, ChannelService channels, Invi
     public Task<IActionResult> Kick(Guid guildId, Guid userId, CancellationToken ct) =>
         AttemptAsync(async () => { await moderation.KickAsync(CurrentUserId, guildId, userId, AuditReason(), ct); return NoContent(); });
 
+    // PUT /api/guilds/{id}/channels/{channelId}/members/{userId}/room-mute — Moderator+
+    [HttpPut("api/guilds/{guildId:guid}/channels/{channelId:guid}/members/{userId:guid}/room-mute")]
+    public Task<IActionResult> RoomMute(Guid guildId, Guid channelId, Guid userId, [FromBody] RoomMuteRequest req, CancellationToken ct) =>
+        AttemptAsync(async () => Ok(await moderation.SetRoomMuteAsync(CurrentUserId, guildId, channelId, userId, req.Muted, AuditReason(), ct)));
+
     // POST /api/guilds/{id}/members/{userId}/voice/disconnect — Moderator+
     [HttpPost("api/guilds/{guildId:guid}/members/{userId:guid}/voice/disconnect")]
     public Task<IActionResult> Disconnect(Guid guildId, Guid userId, CancellationToken ct) =>

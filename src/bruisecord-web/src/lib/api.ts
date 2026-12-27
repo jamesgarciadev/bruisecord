@@ -51,6 +51,8 @@ export interface VoiceStateDto {
   userId: string; guildId: string; channelId: string | null; sessionId: string
   selfMute: boolean; selfDeaf: boolean; selfVideo: boolean; selfStream: boolean
   serverMute: boolean; serverDeaf: boolean; joinedAt: string
+  /** Muted by a moderator in this channel only; serverMute is the server-wide one. */
+  roomMute: boolean
 }
 
 export interface InvitePreviewDto { code: string; guildName: string; guildIconKey: string | null; memberCount: number }
@@ -85,7 +87,7 @@ let accessToken: string | null = null
 export function setAccessToken(token: string | null): void { accessToken = token }
 export function getAccessToken(): string | null { return accessToken }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 async function rawRequest<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extra }
@@ -179,6 +181,9 @@ export const api = {
   listMembers: (guildId: string) => request<MemberDto[]>('GET', `/api/guilds/${guildId}/members`),
   updateMember: (guildId: string, userId: string, body: { nickname?: string | null; role?: string | null; serverMuted?: boolean | null; serverDeafened?: boolean | null }) =>
     request<MemberUpdateResult>('PATCH', `/api/guilds/${guildId}/members/${userId}`, body),
+  setRoomMute: (guildId: string, channelId: string, userId: string, muted: boolean) =>
+    request<{ muted: boolean; applied: boolean }>(
+      'PUT', `/api/guilds/${guildId}/channels/${channelId}/members/${userId}/room-mute`, { muted }),
   disconnectMember: (guildId: string, userId: string) =>
     request<void>('POST', `/api/guilds/${guildId}/members/${userId}/voice/disconnect`),
   /** Answers when the move is over, which can take 10 seconds. */

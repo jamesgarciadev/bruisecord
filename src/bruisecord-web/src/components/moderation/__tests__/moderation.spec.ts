@@ -61,9 +61,9 @@ beforeEach(() => {
 
 describe('MemberMenu', () => {
   const voiceChannels = [{ id: 'v1', name: 'General' }, { id: 'v2', name: 'Lounge' }]
-  const open = (actor: string, target: Partial<MemberDto> = {}, inVoice = true) =>
+  const open = (actor: string, target: Partial<MemberDto> = {}, inVoice = true, roomMuted = false) =>
     mount(MemberMenu, {
-      props: { me: me(actor), member: member(target), channelId: inVoice ? 'v1' : null, voiceChannels, x: 10, y: 10 },
+      props: { me: me(actor), member: member(target), channelId: inVoice ? 'v1' : null, roomMuted, voiceChannels, x: 10, y: 10 },
       global: { stubs: { teleport: true } },
     })
   const labels = (w: ReturnType<typeof open>): string[] =>
@@ -75,7 +75,7 @@ describe('MemberMenu', () => {
     await flushPromises()
   }
 
-  const voice = ['Server Mute', 'Server Deafen', 'Disconnect', 'Lounge']
+  const voice = ['Room Mute', 'Server Mute', 'Server Deafen', 'Disconnect', 'Lounge']
   it.each([
     ['Member', 'Member', []],
     ['Moderator', 'Member', voice],
@@ -94,11 +94,31 @@ describe('MemberMenu', () => {
     expect(labels(open('Moderator', {}, false))).toEqual(['Server Mute', 'Server Deafen'])
   })
 
+  const ticks = (w: ReturnType<typeof open>): Record<string, string | undefined> =>
+    Object.fromEntries(w.findAll('[role="menuitemcheckbox"]').map((b) => [b.text(), b.attributes('aria-checked')]))
+
+  it('Room Mute: for the channel it was opened in, with its own tick', async () => {
+    reply = () => ({ status: 200, body: { muted: true, applied: true } })
+    await click(open('Moderator'), 'Room Mute')
+    expect(calls[0]).toMatchObject({ method: 'PUT', path: '/api/guilds/g1/channels/v1/members/ann/room-mute', body: { muted: true } })
+    const muted = open('Moderator', {}, true, true)
+    expect(ticks(muted)).toEqual({ 'Room Mute': 'true', 'Server Mute': 'false', 'Server Deafen': 'false' })
+    await click(muted, 'Room Mute')
+    expect(calls[1]?.body).toEqual({ muted: false })
+    expect(notice()).toBe('')
+  })
+
+  it('says when a Room Mute is saved but not in effect yet', async () => {
+    reply = () => ({ status: 200, body: { muted: true, applied: false } })
+    await click(open('Moderator'), 'Room Mute')
+    expect(notice()).toContain('Saved, but the voice server can')
+  })
+
   it('mutes, shows the current state, and unmutes', async () => {
     await click(open('Moderator'), 'Server Mute')
     expect(calls[0]).toMatchObject({ method: 'PATCH', path: '/api/guilds/g1/members/ann', body: { serverMuted: true } })
     const muted = open('Moderator', { serverMuted: true })
-    expect(muted.find('[role="menuitemcheckbox"]').attributes('aria-checked')).toBe('true')
+    expect(ticks(muted)).toEqual({ 'Room Mute': 'false', 'Server Mute': 'true', 'Server Deafen': 'false' })
     await click(muted, 'Server Mute')
     expect(calls[1]?.body).toEqual({ serverMuted: false })
     expect(notice()).toBe('')
@@ -148,7 +168,7 @@ describe('MemberMenu', () => {
     const order: string[] = []
     const w = mount(MemberMenu, {
       props: {
-        me: me('Admin'), member: member(), channelId: 'v1', voiceChannels, x: 10, y: 10,
+        me: me('Admin'), member: member(), channelId: 'v1', roomMuted: false, voiceChannels, x: 10, y: 10,
         onKick: () => order.push('kick'),
         onClose: () => order.push('close'),
       },
@@ -238,18 +258,22 @@ describe('ServerSettings', () => {
         entry(4, { action: 'member.something_new' }),
         entry(5, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'moved' } }),
         entry(6, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'left' } }),
+        entry(7, { action: 'member.room_mute', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
+        entry(8, { action: 'member.room_unmute', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
       ],
     })
     const w = open('Moderator', 'log')
     await flushPromises()
     const rows = w.findAll('li').map((l) => l.text())
-    expect(rows[0]).toContain('Me muted Ann')
+    expect(rows[0]).toContain('Me server-muted Ann')
     expect(rows[0]).toContain('too loud')
     expect(rows[1]).toContain("Me changed Ann's role from Member to Admin")
     expect(rows[2]).toContain('Me disconnected Ann from General')
     expect(rows[3]).toContain('Me: member.something_new (Ann)')
     expect(rows[4]).toContain('Me moved Ann from A to B')
     expect(rows[5]).toContain("Me tried to move Ann from A to B (they left but didn't arrive)")
+    expect(rows[6]).toContain('Me muted Ann in General')
+    expect(rows[7]).toContain('Me lifted the room mute of Ann in General')
   })
 
   it('loads older entries from where it left off', async () => {

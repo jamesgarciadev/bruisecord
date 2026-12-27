@@ -58,8 +58,8 @@ async function load(before?: string): Promise<void> {
 watch(active, (t) => { if (t === 'log') void load() }, { immediate: true })
 
 const VERBS: Record<string, string> = {
-  'member.server_mute': 'muted',
-  'member.server_unmute': 'unmuted',
+  'member.server_mute': 'server-muted',
+  'member.server_unmute': 'lifted the server mute of',
   'member.server_deafen': 'deafened',
   'member.server_undeafen': 'undeafened',
   'member.kick': 'kicked',
@@ -68,6 +68,8 @@ function describe(e: AuditLogEntryDto): string {
   const { actor, target, channel, before, after, from, to, outcome } = e.changes
   if (e.action === 'member.role_update') return `${actor} changed ${target}'s role from ${before} to ${after}`
   if (e.action === 'member.voice_disconnect') return `${actor} disconnected ${target} from ${channel ?? 'voice'}`
+  if (e.action === 'member.room_mute') return `${actor} muted ${target} in ${channel}`
+  if (e.action === 'member.room_unmute') return `${actor} lifted the room mute of ${target} in ${channel}`
   if (e.action === 'member.voice_move') {
     if (outcome === 'moved') return `${actor} moved ${target} from ${from} to ${to}`
     const why = { left: "they left but didn't arrive", returned: 'they came back' }[outcome ?? ''] ?? 'result unknown'

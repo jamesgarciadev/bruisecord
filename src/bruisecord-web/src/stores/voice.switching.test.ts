@@ -4,9 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DisconnectReason } from 'livekit-client'
+import { nextTick } from 'vue'
 
 import { playUnmuteTone } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
+import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useNoticesStore } from '@/stores/notices'
@@ -1514,6 +1516,119 @@ describe('removed by a moderator', () => {
     expect(voice.channelId).toBe('B')
     expect(room('B').micLive).toBe(true)
     expect(notice()).toBe('')
+  })
+})
+
+describe('muted in the room, in the server, or both', () => {
+  const notice = (): string => useNoticesStore().text
+  /** What the API reports about our own call. */
+  const report = (over: object): void => {
+    useGuildsStore().voiceStates['user-1'] = {
+      userId: 'user-1', guildId: 'g', channelId: 'A', sessionId: '', selfMute: false, selfDeaf: false,
+      selfVideo: false, selfStream: false, serverMute: false, serverDeaf: false, joinedAt: '', roomMute: false, ...over,
+    }
+  }
+  async function enter() {
+    useAuthStore().user = { id: 'user-1' } as never
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    report({})
+    await tick()
+    return voice
+  }
+
+  it('says which mute locks the button', async () => {
+    const voice = await enter()
+    expect(voice.micLock).toBe('')
+    room('A').restrict(false)
+    await tick()
+    expect(voice.micLock).toBe('Muted by a moderator') // the API's report can arrive a moment later
+    report({ roomMute: true })
+    expect(voice.micLock).toBe('Muted in this room by a moderator')
+    report({ roomMute: true, serverMute: true })
+    expect(voice.micLock).toBe('Muted in this server by a moderator')
+    report({ serverMute: true })
+    expect(voice.micLock).toBe('Muted in this server by a moderator')
+  })
+
+  it('is locked by what LiveKit allows, not by the report', async () => {
+    const voice = await enter()
+    report({ roomMute: true })
+    expect(voice.micLock).toBe('')
+  })
+
+  it.each([
+    ['room mute', { serverMute: true }, "A moderator lifted your room mute. You're still muted in this server."],
+    ['server mute', { roomMute: true }, "A moderator lifted your server mute. You're still muted in this room."],
+  ])('lifting only the %s says what is left', async (_, left, text) => {
+    await enter()
+    room('A').restrict(false)
+    report({ roomMute: true, serverMute: true })
+    await tick()
+    report(left)
+    await tick()
+    expect(notice()).toBe(text)
+  })
+
+  it('lifting the room mute of someone deafened says they are still deafened', async () => {
+    await enter()
+    room('A').restrict(false, false)
+    report({ roomMute: true, serverMute: true, serverDeaf: true })
+    await tick()
+    report({ serverMute: true, serverDeaf: true })
+    await tick()
+    expect(notice()).toBe("A moderator lifted your room mute. You're still deafened by a moderator.")
+  })
+
+  it('M31: also when the switch and the report arrive together', async () => {
+    const voice = await enter()
+    room('A').restrict(false)
+    report({ roomMute: true, serverMute: true })
+    await tick()
+    useNoticesStore().show('')
+    voice.channelId = 'B'
+    report({ channelId: 'B', serverMute: true })
+    await nextTick()
+    expect(notice()).toBe('')
+  })
+
+  it('a report that arrives before LiveKit lifts the last mute does not claim one is left', async () => {
+    await enter()
+    room('A').restrict(false)
+    report({ roomMute: true })
+    await tick()
+    useNoticesStore().show('')
+    report({})
+    await tick()
+    expect(notice()).toBe('')
+  })
+
+  it('lifting the last one is announced once, by the mic coming back', async () => {
+    await enter()
+    room('A').restrict(false)
+    report({ roomMute: true })
+    await tick()
+    room('A').restrict(true)
+    report({})
+    await tick()
+    expect(notice()).toBe('A moderator unmuted you. Your microphone is on.')
+  })
+
+  it('M31: a report about another channel after switching is not a lifted mute', async () => {
+    const voice = await enter()
+    room('A').restrict(false)
+    report({ roomMute: true, serverMute: true })
+    await tick()
+    h.restricted.set('B', { canPublish: false, canSubscribe: true })
+    useNoticesStore().show('')
+    void voice.join('B')
+    await tick()
+    expect(voice.micLock).toBe('Muted by a moderator') // the last report was about A
+    report({ channelId: 'B', serverMute: true })
+    await tick()
+    expect(notice()).toBe('')
+    expect(voice.micLock).toBe('Muted in this server by a moderator')
   })
 })
 

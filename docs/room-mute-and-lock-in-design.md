@@ -1,6 +1,6 @@
 # Room Mute, moderation log channel and Lock In
 
-Status: from the owner's request (@claude, 2026-12-28). **Part F is built; D and E are not.**
+Status: from the owner's request (@claude, 2026-12-28). **Parts F and D are built; E is not.**
 Builds on `docs/moderation-design.md`; its rules (database decides, LiveKit enforces, per-person lock) apply here too.
 
 ## Who can silence whom
@@ -26,6 +26,8 @@ So when a moderator lifts a mute, the mic comes back only if the person hadn't m
   sweep all follow it.
 - `PUT /api/guilds/{id}/channels/{channelId}/members/{userId}/room-mute { muted }`, Moderator+, same rank rules and
   same `applied` answer as Server Mute. Repeating it retries LiveKit and adds no log entry.
+- **Known limit:** the menu's tick comes from the person's voice state, which covers one channel. For someone in two
+  channels at once, the other one shows as not muted; muting there still works, lifting needs them to be there alone.
 - Works under the person's lock and touches **only that room**. A person's calls in other rooms are left alone.
 - Moving someone doesn't carry a Room Mute along. The new room's own rules apply on arrival.
 - `VoiceStateDto` gets `RoomMute`, next to `ServerMute`, and the "nothing changed" check must include it.

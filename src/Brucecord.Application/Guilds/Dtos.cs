@@ -18,7 +18,7 @@ public record PresenceDto(Guid UserId, string Presence, string? CustomStatusText
 /// `voice.state.updated` event; `ChannelId: null` means the user left voice (§6.3).</summary>
 public record VoiceStateDto(Guid UserId, Guid GuildId, Guid? ChannelId, string SessionId,
     bool SelfMute, bool SelfDeaf, bool SelfVideo, bool SelfStream,
-    bool ServerMute, bool ServerDeaf, DateTime JoinedAt);
+    bool ServerMute, bool ServerDeaf, DateTime JoinedAt, bool RoomMute = false);
 
 // Request DTOs
 public record CreateGuildRequest(string Name);

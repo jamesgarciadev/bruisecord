@@ -9,6 +9,9 @@ public class EfGuildsRepository(BrucecordDbContext db) : IGuildsRepository
     public Task<User?> FindUserAsync(Guid id, CancellationToken ct = default) =>
         db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
 
+    public Task<bool> IsRoomMutedAsync(Guid channelId, Guid userId, CancellationToken ct = default) =>
+        db.ChannelRestrictions.AnyAsync(r => r.ChannelId == channelId && r.UserId == userId, ct);
+
     public Task<List<Guild>> ListGuildsForUserAsync(Guid userId, CancellationToken ct = default) =>
         db.GuildMembers.Where(m => m.UserId == userId).Select(m => m.Guild).ToListAsync(ct);
 

@@ -30,20 +30,8 @@ public class ModerationTests
     private Task<HttpResponseMessage> Deafen(User actor, TestGuild g, User target, bool on = true) =>
         _w.Patch(actor, g, target, new { serverDeafened = on });
 
-    private async Task Sweep()
-    {
-        using var scope = _w.Api.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<VoiceEnforcer>().SweepAsync();
-    }
-
-    private async Task<VoiceGrants> NewTokenGrants(User user, Guid channelId)
-    {
-        var res = await ModerationWorld.Json(await _w.Client(user).PostAsync($"/api/voice/{channelId}/token", null));
-        var part = res.GetProperty("token").GetString()!.Split('.')[1].Replace('-', '+').Replace('_', '/');
-        var json = Encoding.UTF8.GetString(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '=')));
-        var video = JsonDocument.Parse(json).RootElement.GetProperty("video");
-        return new VoiceGrants(video.GetProperty("canPublish").GetBoolean(), video.GetProperty("canSubscribe").GetBoolean());
-    }
+    private Task Sweep() => _w.Sweep();
+    private Task<VoiceGrants> NewTokenGrants(User user, Guid channelId) => _w.NewTokenGrants(user, channelId);
 
     // ---- M1 ----
 

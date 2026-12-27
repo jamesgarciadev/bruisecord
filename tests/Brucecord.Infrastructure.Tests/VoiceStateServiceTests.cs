@@ -355,6 +355,7 @@ public class FakeGuildsRepository : IGuildsRepository
     public GuildMember? Member;
 
     public Task<User?> FindUserAsync(Guid id, CancellationToken ct = default) => Task.FromResult<User?>(null);
+    public Task<bool> IsRoomMutedAsync(Guid channelId, Guid userId, CancellationToken ct = default) => Task.FromResult(false);
     public Task<List<Guild>> ListGuildsForUserAsync(Guid userId, CancellationToken ct = default) => Task.FromResult(new List<Guild>());
     public Task<Guild?> FindGuildAsync(Guid id, CancellationToken ct = default) => Task.FromResult<Guild?>(null);
     public Task AddGuildAsync(Guild guild, CancellationToken ct = default) => Task.CompletedTask;

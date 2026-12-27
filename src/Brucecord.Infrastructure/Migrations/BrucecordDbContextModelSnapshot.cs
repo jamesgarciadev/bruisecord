@@ -138,6 +138,24 @@ namespace Brucecord.Infrastructure.Migrations
                     b.ToTable("Channels");
                 });
 
+            modelBuilder.Entity("Brucecord.Domain.ChannelRestriction", b =>
+                {
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ChannelId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ChannelRestrictions");
+                });
+
             modelBuilder.Entity("Brucecord.Domain.Guild", b =>
                 {
                     b.Property<Guid>("Id")
@@ -467,6 +485,25 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Navigation("Guild");
 
                     b.Navigation("Parent");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.ChannelRestriction", b =>
+                {
+                    b.HasOne("Brucecord.Domain.Channel", "Channel")
+                        .WithMany()
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Brucecord.Domain.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Channel");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Guild", b =>

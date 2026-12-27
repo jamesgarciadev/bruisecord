@@ -125,6 +125,19 @@ public class AuditLogEntry : BaseEntity
     public string Changes { get; set; } = "{}";          // jsonb
 }
 
+/// <summary>
+/// A Room Mute: the person may not talk in this voice channel. Not tied to membership, so leaving the guild
+/// doesn't clear it.
+/// </summary>
+public class ChannelRestriction
+{
+    public Guid ChannelId { get; set; }
+    public Channel Channel { get; set; } = null!;
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 /// <summary>A server mute/deafen kept while the person is out of the guild, so rejoining doesn't clear it.</summary>
 public class MemberRestriction
 {

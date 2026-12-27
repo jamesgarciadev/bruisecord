@@ -17,6 +17,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<MemberRestriction> MemberRestrictions => Set<MemberRestriction>();
+    public DbSet<ChannelRestriction> ChannelRestrictions => Set<ChannelRestriction>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -123,6 +124,15 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
         {
             e.HasKey(r => new { r.GuildId, r.UserId });
             e.HasOne(r => r.Guild).WithMany().HasForeignKey(r => r.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(r => r.User).WithMany().HasForeignKey(r => r.UserId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<ChannelRestriction>(e =>
+        {
+            e.HasKey(r => new { r.ChannelId, r.UserId });
+            e.HasOne(r => r.Channel).WithMany().HasForeignKey(r => r.ChannelId)
              .OnDelete(DeleteBehavior.Cascade);
             e.HasOne(r => r.User).WithMany().HasForeignKey(r => r.UserId)
              .OnDelete(DeleteBehavior.Cascade);

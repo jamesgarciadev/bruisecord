@@ -13,6 +13,8 @@ const props = defineProps<{
   member: MemberDto
   /** The voice channel of this server they are in; what Disconnect and Move are about. */
   channelId: string | null
+  /** Room Mute is set for them in that channel. */
+  roomMuted: boolean
   voiceChannels: Array<{ id: string; name: string }>
   x: number
   y: number
@@ -47,11 +49,19 @@ async function run(action: () => Promise<unknown>): Promise<void> {
 }
 
 function update(change: { serverMuted?: boolean; serverDeafened?: boolean; role?: string }): void {
+  save(() => api.updateMember(props.member.guildId, props.member.userId, change))
+}
+
+function save(request: () => Promise<{ applied: boolean }>): void {
   void run(async () => {
-    const { applied } = await api.updateMember(props.member.guildId, props.member.userId, change)
+    const { applied } = await request()
     if (!applied)
       notices.show("Saved, but the voice server can't be reached, so it isn't in effect yet. It will be retried.")
   })
+}
+
+function toggleRoomMute(channelId: string): void {
+  save(() => api.setRoomMute(props.member.guildId, channelId, props.member.userId, !props.roomMuted))
 }
 
 function move(toId: string): void {
@@ -96,9 +106,21 @@ const row = 'flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left text
       </p>
       <template v-if="canModerate">
         <button
+          v-if="channelId"
+          role="menuitemcheckbox"
+          :aria-checked="roomMuted"
+          :class="row"
+          :title="`Only in ${channelName(channelId)}`"
+          @click="channelId && toggleRoomMute(channelId)"
+        >
+          <MicOff :size="16" class="shrink-0" /> Room Mute
+          <Check v-if="roomMuted" :size="14" class="ml-auto shrink-0" />
+        </button>
+        <button
           role="menuitemcheckbox"
           :aria-checked="member.serverMuted"
           :class="row"
+          title="In every voice channel of this server"
           @click="update({ serverMuted: !member.serverMuted })"
         >
           <MicOff :size="16" class="shrink-0" /> Server Mute

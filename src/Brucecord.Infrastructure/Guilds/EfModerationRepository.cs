@@ -14,8 +14,12 @@ public class EfModerationRepository(BrucecordDbContext db) : IModerationReposito
                        join gm in db.GuildMembers on c.GuildId equals gm.GuildId
                        where c.Id == channelId && c.Type == ChannelType.Voice
                              && gm.UserId == userId && gm.User.DisabledAt == null
-                       select new { gm.IsServerMuted, gm.IsServerDeafened }).FirstOrDefaultAsync();
-        return m is null ? null : new VoiceAccess(VoiceGrants.For(m.IsServerMuted, m.IsServerDeafened));
+                       select new
+                       {
+                           gm.IsServerMuted, gm.IsServerDeafened,
+                           IsRoomMuted = db.ChannelRestrictions.Any(r => r.ChannelId == channelId && r.UserId == userId),
+                       }).FirstOrDefaultAsync();
+        return m is null ? null : new VoiceAccess(VoiceGrants.For(m.IsServerMuted, m.IsServerDeafened, m.IsRoomMuted));
     }
 
     public Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds) =>
@@ -49,6 +53,13 @@ public class EfModerationRepository(BrucecordDbContext db) : IModerationReposito
     public void AddRestriction(MemberRestriction restriction) => db.MemberRestrictions.Add(restriction);
 
     public void RemoveRestriction(MemberRestriction restriction) => db.MemberRestrictions.Remove(restriction);
+
+    public Task<ChannelRestriction?> FindRoomMuteAsync(Guid channelId, Guid userId, CancellationToken ct = default) =>
+        db.ChannelRestrictions.FirstOrDefaultAsync(r => r.ChannelId == channelId && r.UserId == userId, ct);
+
+    public void AddRoomMute(ChannelRestriction roomMute) => db.ChannelRestrictions.Add(roomMute);
+
+    public void RemoveRoomMute(ChannelRestriction roomMute) => db.ChannelRestrictions.Remove(roomMute);
 
     // Tracked, so it is saved together with the kick.
     public async Task RemoveInvitesByAsync(Guid guildId, Guid creatorId, CancellationToken ct = default) =>

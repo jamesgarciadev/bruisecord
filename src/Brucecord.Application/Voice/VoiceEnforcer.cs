@@ -108,17 +108,26 @@ public class VoiceEnforcer(
     {
         var applied = await ForEachCallAsync(userId, guildId, channelId => ReconcileLockedAsync(userId, channelId));
 
-        var state = await states.GetAsync(userId);
-        if (state?.GuildId == guildId)
-        {
-            var updated = state with { ServerMute = muted || deafened, ServerDeaf = deafened };
-            if (updated != state)
-            {
-                await states.UpsertAsync(updated);
-                await gateway.VoiceStateUpdatedAsync(guildId, updated);
-            }
-        }
+        await UpdateStateAsync(userId, s => s.GuildId == guildId, s => s with { ServerMute = muted || deafened, ServerDeaf = deafened });
         return applied;
+    }
+
+    /// <summary>After a Room Mute change: the same, for that channel only. Their other calls are left alone.</summary>
+    public async Task<bool> ApplyRoomMuteLockedAsync(Guid userId, Guid channelId, bool muted)
+    {
+        var applied = await TryAsync(() => ReconcileLockedAsync(userId, channelId)); // fine if they aren't in it
+        await UpdateStateAsync(userId, s => s.ChannelId == channelId, s => s with { RoomMute = muted });
+        return applied;
+    }
+
+    /// <summary>Changes what others see about someone in a call.</summary>
+    private async Task UpdateStateAsync(Guid userId, Func<VoiceStateDto, bool> matches, Func<VoiceStateDto, VoiceStateDto> change)
+    {
+        if (await states.GetAsync(userId) is not { } state || !matches(state)) return;
+        var updated = change(state);
+        if (updated == state) return;
+        await states.UpsertAsync(updated);
+        await gateway.VoiceStateUpdatedAsync(state.GuildId, updated);
     }
 
     /// <summary>

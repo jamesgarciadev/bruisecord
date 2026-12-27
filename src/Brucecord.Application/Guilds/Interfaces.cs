@@ -6,6 +6,7 @@ namespace Brucecord.Application.Guilds;
 public interface IGuildsRepository
 {
     Task<User?> FindUserAsync(Guid id, CancellationToken ct = default);
+    Task<bool> IsRoomMutedAsync(Guid channelId, Guid userId, CancellationToken ct = default);
     Task<List<Guild>> ListGuildsForUserAsync(Guid userId, CancellationToken ct = default);
     Task<Guild?> FindGuildAsync(Guid id, CancellationToken ct = default);
     Task AddGuildAsync(Guild guild, CancellationToken ct = default);

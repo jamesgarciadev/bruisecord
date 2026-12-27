@@ -20,6 +20,11 @@ public record MoveMemberRequest(Guid FromChannelId, Guid ToChannelId);
 /// <summary>`Outcome`: moved, left, returned or unknown (see <see cref="MoveOutcome"/>).</summary>
 public record MoveMemberResult(string Outcome);
 
+public record RoomMuteRequest(bool Muted);
+
+/// <summary>`Applied` as in <see cref="MemberUpdateResult"/>.</summary>
+public record RoomMuteResult(bool Muted, bool Applied);
+
 public record AuditQuery(Guid? Actor, string? Action, Guid? ChannelId, Guid? Before);
 
 /// <summary>Shares its unit of work with <see cref="IGuildsRepository"/>: that one's SaveChanges saves both.</summary>
@@ -36,6 +41,9 @@ public interface IModerationRepository
     Task<MemberRestriction?> FindRestrictionAsync(Guid guildId, Guid userId, CancellationToken ct = default);
     void AddRestriction(MemberRestriction restriction);
     void RemoveRestriction(MemberRestriction restriction);
+    Task<ChannelRestriction?> FindRoomMuteAsync(Guid channelId, Guid userId, CancellationToken ct = default);
+    void AddRoomMute(ChannelRestriction roomMute);
+    void RemoveRoomMute(ChannelRestriction roomMute);
     Task RemoveInvitesByAsync(Guid guildId, Guid creatorId, CancellationToken ct = default);
 }
 
@@ -46,12 +54,14 @@ public static class AuditActions
     public const string Unmute = "member.server_unmute";
     public const string Deafen = "member.server_deafen";
     public const string Undeafen = "member.server_undeafen";
+    public const string RoomMute = "member.room_mute";
+    public const string RoomUnmute = "member.room_unmute";
     public const string Disconnect = "member.voice_disconnect";
     public const string Move = "member.voice_move";
     public const string Kick = "member.kick";
     public const string RoleUpdate = "member.role_update";
 
-    public static readonly string[] Voice = [Mute, Unmute, Deafen, Undeafen, Disconnect, Move];
+    public static readonly string[] Voice = [Mute, Unmute, Deafen, Undeafen, RoomMute, RoomUnmute, Disconnect, Move];
 }
 
 /// <summary>
@@ -120,6 +130,30 @@ public class ModerationService(
         var dto = await ToDtoAsync(target);
         if (changed) await gateway.MemberUpdatedAsync(guildId, dto);
         return new MemberUpdateResult(dto, applied);
+    }
+
+    /// <summary>
+    /// Stops someone talking in one voice channel, or lets them again (docs/room-mute-and-lock-in-design.md,
+    /// part D). Independent of a server mute: they can talk only when neither is set.
+    /// </summary>
+    public async Task<RoomMuteResult> SetRoomMuteAsync(Guid actorId, Guid guildId, Guid channelId, Guid targetId,
+        bool muted, string? reason, CancellationToken ct = default)
+    {
+        using var _ = await locks.AcquireAsync(targetId, ct);
+        var (actor, target) = await LoadAsync(actorId, guildId, targetId, ct);
+        RequireRank(actor, target, GuildRole.Moderator);
+        var channel = await VoiceChannelAsync(guildId, channelId, ct);
+
+        var existing = await moderation.FindRoomMuteAsync(channelId, targetId, ct);
+        if (muted != (existing is not null))
+        {
+            if (existing is null) moderation.AddRoomMute(new ChannelRestriction { ChannelId = channelId, UserId = targetId });
+            else moderation.RemoveRoomMute(existing);
+            Log(actor, target, muted ? AuditActions.RoomMute : AuditActions.RoomUnmute, reason, new { channel = channel.Name }, channelId);
+            await repo.SaveChangesAsync(ct);
+        }
+        // Applied even when nothing changed, so repeating a request retries it.
+        return new RoomMuteResult(muted, await voice.ApplyRoomMuteLockedAsync(targetId, channelId, muted));
     }
 
     /// <summary>Removes someone from their call. Not a ban: they can come straight back.</summary>

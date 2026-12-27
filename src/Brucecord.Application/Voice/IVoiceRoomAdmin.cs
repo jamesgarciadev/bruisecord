@@ -3,9 +3,9 @@ namespace Brucecord.Application.Voice;
 /// <summary>What someone may do in a call. The voice server enforces it, not the client.</summary>
 public record VoiceGrants(bool CanPublish, bool CanSubscribe)
 {
-    /// <summary>The only place that turns server mute/deafen into grants. Deafened always counts as muted.</summary>
-    public static VoiceGrants For(bool serverMuted, bool serverDeafened) =>
-        new(CanPublish: !serverMuted && !serverDeafened, CanSubscribe: !serverDeafened);
+    /// <summary>The only place that turns moderators' mutes and deafens into grants. Deafened always counts as muted.</summary>
+    public static VoiceGrants For(bool serverMuted, bool serverDeafened, bool roomMuted) =>
+        new(CanPublish: !serverMuted && !serverDeafened && !roomMuted, CanSubscribe: !serverDeafened);
 }
 
 /// <summary>Someone in a call, as the voice server sees them. <c>Sid</c> is unique per connection.</summary>

@@ -164,7 +164,7 @@ async function flow(alice, bob) {
   await alice.shot('menu')
   await alice.click(item('Server Mute'))
   await bob.sees('muted: he is told', says('A moderator muted you.'))
-  await bob.sees('muted: button locked', `${button('Muted by a moderator')}?.getAttribute('aria-disabled') === 'true'`)
+  await bob.sees('muted: button locked', `${button('Muted in this server by a moderator')}?.getAttribute('aria-disabled') === 'true'`)
   await bob.shot('muted')
 
   await act('Lounge', inChannel('General'))
@@ -172,12 +172,17 @@ async function flow(alice, bob) {
   await alice.sees('moved: Alice gets the result', says('Moved Bob to Lounge.'))
   await alice.sees('moved: he is in Lounge', inChannel('Lounge'))
   check('moved: and not in General', !(await alice.js(`!!${inChannel('General')}`)))
-  await bob.sees('moved: still muted', button('Muted by a moderator'))
+  await bob.sees('moved: still muted', button('Muted in this server by a moderator'))
 
+  await act('Room Mute', inChannel('Lounge'))
   await act('Server Mute')
+  await bob.sees('room mute on top: lifting the server mute says what is left', says("You're still muted in this room."))
+  await bob.sees('room mute: button locked', `${button('Muted in this room by a moderator')}?.getAttribute('aria-disabled') === 'true'`)
+  await bob.shot('room-muted')
+  await act('Room Mute', inChannel('Lounge'))
   await bob.sees('unmuted: mic back on', says('A moderator unmuted you. Your microphone is on.'))
   await act('Server Deafen')
-  await bob.sees('deafened: both buttons locked', `${button('Deafened by a moderator')} && ${button('Muted by a moderator')}`)
+  await bob.sees('deafened: both buttons locked', `${button('Deafened by a moderator')} && ${button('Muted in this server by a moderator')}`)
   await act('Server Deafen')
   await bob.sees('undeafened', says('A moderator undeafened you.'))
 
@@ -207,6 +212,7 @@ async function flow(alice, bob) {
   await alice.click(exact('[role=tab]', 'Moderation Log'))
   const log = `document.querySelector('[role=dialog]').innerText`
   await alice.sees('log: the kick with its reason', `/kicked Bob[^]*läuft 🎉/.test(${log})`)
+  await alice.sees('log: the room mute', `${log}.includes('muted Bob in Lounge')`)
   await alice.sees('log: the move', `${log}.includes('moved Bob from General to Lounge')`)
   await alice.sees('log: the disconnect', `${log}.includes('disconnected Bob from Lounge')`)
   await alice.shot('log')

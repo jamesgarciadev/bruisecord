@@ -157,6 +157,9 @@ public class ModerationWorld : IAsyncLifetime
     public Task<HttpResponseMessage> Move(User actor, TestGuild g, User target, Guid from, Guid to) =>
         Client(actor).PostAsJsonAsync($"/api/guilds/{g.Id}/members/{target.Id}/voice/move", new { fromChannelId = from, toChannelId = to });
 
+    public Task<HttpResponseMessage> RoomMute(User actor, TestGuild g, User target, Guid? channel = null, bool on = true) =>
+        Client(actor).PutAsJsonAsync($"/api/guilds/{g.Id}/channels/{channel ?? g.VoiceChannelId}/members/{target.Id}/room-mute", new { muted = on });
+
     public Task<HttpResponseMessage> Kick(User actor, TestGuild g, User target) =>
         Client(actor).DeleteAsync($"/api/guilds/{g.Id}/members/{target.Id}");
 
@@ -180,6 +183,26 @@ public class ModerationWorld : IAsyncLifetime
         if (webhook) await Webhook("participant_joined", channelId, user, sid);
         return sid;
     }
+
+    /// <summary>What a token minted right now would let this person do.</summary>
+    public async Task<VoiceGrants> NewTokenGrants(User user, Guid channelId)
+    {
+        var res = await Json(await Client(user).PostAsync($"/api/voice/{channelId}/token", null));
+        var part = res.GetProperty("token").GetString()!.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        var json = Encoding.UTF8.GetString(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '=')));
+        var video = JsonDocument.Parse(json).RootElement.GetProperty("video");
+        return new VoiceGrants(video.GetProperty("canPublish").GetBoolean(), video.GetProperty("canSubscribe").GetBoolean());
+    }
+
+    public async Task Sweep()
+    {
+        using var scope = Api.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<VoiceEnforcer>().SweepAsync();
+    }
+
+    public async Task<Guid> NewChannel(TestGuild g, string type = "voice") =>
+        (await Json(await Client(g.Owner).PostAsJsonAsync($"/api/guilds/{g.Id}/channels",
+            new { name = "c" + Guid.NewGuid().ToString("N")[..6], type }))).GetProperty("id").GetGuid();
 
     /// <summary>What the client itself reports over the gateway.</summary>
     public async Task ReportVoiceState(User user, Guid? channelId)

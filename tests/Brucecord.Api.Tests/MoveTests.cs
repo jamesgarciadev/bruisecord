@@ -18,9 +18,7 @@ public class MoveTests
         _w.Live.FailRemovals = 0;
     }
 
-    private async Task<Guid> NewChannel(TestGuild g, string type = "voice") =>
-        (await ModerationWorld.Json(await _w.Client(g.Owner).PostAsJsonAsync($"/api/guilds/{g.Id}/channels",
-            new { name = "c" + Guid.NewGuid().ToString("N")[..6], type }))).GetProperty("id").GetGuid();
+    private Task<Guid> NewChannel(TestGuild g, string type = "voice") => _w.NewChannel(g, type);
 
     private void Drop(User user, Guid channel) => _w.Voice.Calls.TryRemove((channel, user.Id), out _);
     private bool In(User user, Guid channel) => _w.Voice.Calls.ContainsKey((channel, user.Id));
@@ -139,6 +137,9 @@ public class MoveTests
         var move = _w.Move(g.Owner, g, target, g.VoiceChannelId, to);
         await Task.Delay(ModerationWorld.Timings.Leave / 2);
         Assert.True(In(target, g.VoiceChannelId));
+        await Task.Delay(ModerationWorld.Timings.Leave); // halfway between the two limits
+        Assert.False(In(target, g.VoiceChannelId)); // removed when leaving is overdue, not when the move is over
+        Assert.False(move.IsCompleted);
         Assert.Equal("left", await Outcome(move));
         Assert.Empty(_w.Voice.Calls);
         Assert.Equal("left", Assert.Single(await _w.Audit(g.Owner, g)).GetProperty("changes").GetProperty("outcome").GetString());

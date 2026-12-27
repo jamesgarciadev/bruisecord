@@ -137,6 +137,27 @@ export const useVoiceStore = defineStore('voice', () => {
   // enforced. Separate from the settings above, which it never changes. Deafened includes muted.
   const serverMuted = ref(false)
   const serverDeafened = ref(false)
+  /** Our call as the API reports it: says which mute it is, not whether it is in force. */
+  const ownState = computed(() => {
+    const state = guilds.voiceStates[auth.user?.id ?? '']
+    return state && state.channelId === channelId.value ? state : null
+  })
+  /** Why a moderator's mute locks the mic button; '' when it doesn't. */
+  const micLock = computed(() => {
+    if (!serverMuted.value) return ''
+    if (ownState.value?.serverMute) return 'Muted in this server by a moderator'
+    if (ownState.value?.roomMute) return 'Muted in this room by a moderator'
+    return 'Muted by a moderator'
+  })
+  // Lifting one of two mutes changes nothing for LiveKit, so only the report can tell.
+  watch(ownState, (now, before) => {
+    if (!now || before?.channelId !== now.channelId || !serverMuted.value) return
+    const still = now.serverDeaf ? 'still deafened by a moderator' : 'still muted in this server'
+    if (before.roomMute && !now.roomMute && now.serverMute)
+      notices.show(`A moderator lifted your room mute. You're ${still}.`)
+    else if (before.serverMute && !now.serverMute && !before.serverDeaf && now.roomMute)
+      notices.show("A moderator lifted your server mute. You're still muted in this room.")
+  })
   // Camera is OFF by default — the user opts in per session (Phase 3 will surface the toggle).
   const soundLocked = ref(false) // browser blocked autoplay; banner offers a tap-to-unlock
   const audioState = ref('no remote audio yet') // live diagnostic: how many remote <audio> els are playing
@@ -796,6 +817,7 @@ export const useVoiceStore = defineStore('voice', () => {
     deafened,
     serverMuted,
     serverDeafened,
+    micLock,
     soundLocked,
     audioState,
     activeSpeakers,
