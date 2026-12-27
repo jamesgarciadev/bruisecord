@@ -1,6 +1,6 @@
 # Moderation design (Phase 3, part 1)
 
-Status: **final for slice A** (@claude, 2026-12-28, v3: M17 and M18 added). Slice A is built; slice B is in progress.
+Status: **final for slice A** (@claude, 2026-12-28, v3: M17 and M18 added). Slices A and B are built; C is next.
 Bible sections: §5.3, §6.3, §6.4, §8.2, §9, §10. Where this differs, the bible gets updated with the code
 (list at the end).
 

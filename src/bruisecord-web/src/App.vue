@@ -3,6 +3,7 @@ import { watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
 import InviteDialog from '@/components/invite/InviteDialog.vue'
+import NoticeToast from '@/components/moderation/NoticeToast.vue'
 import { useInviteStore } from '@/stores/invite'
 
 const route = useRoute()
@@ -27,4 +28,5 @@ watch(
 <template>
   <RouterView />
   <InviteDialog />
+  <NoticeToast />
 </template>

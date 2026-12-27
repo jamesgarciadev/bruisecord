@@ -183,6 +183,8 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | `IsServerDeafened` | bool | Set by moderators |
 | `JoinedAt` | datetime | |
 
+`MemberRestriction { GuildId, UserId, IsServerMuted, IsServerDeafened }` keeps a mute or deafen while someone is out of the server; accepting an invite restores it.
+
 ### 5.4 Channel
 | Field | Type | Notes |
 |---|---|---|
@@ -303,6 +305,8 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 
 **Leave** — "Disconnect" button (phone icon) in the voice panel, joining another channel, closing tab, or logout. API also cleans up from LiveKit webhook `participant_left` and a Redis TTL heartbeat (30 s) so ghosts never stick in the sidebar.
 
+**Join tokens** last 2 minutes and carry the person's current permissions. LiveKit can't revoke one, so every `participant_joined` webhook is re-checked against the database, and a server-side sweep repeats that for everyone every 30 s.
+
 **Speaking indicator** — green ring on avatar driven by LiveKit `ActiveSpeakersChanged` + `isSpeaking`; local user's ring driven by our own VAD (§6.5).
 
 **Connection panel** (above user panel) shows: `Voice Connected` (green) / `Connecting…` / `RTC Connecting` / `Reconnecting`, channel + guild name, ping (ms) from `RTCStatsReport` round-trip time, and buttons: camera, screen share, soundboard, disconnect.
@@ -314,8 +318,8 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 |---|---|---|---|
 | **Self Mute** | self | Mic track muted (`track.mute()`, stops sending audio). Others see crossed-mic icon. | Mic slashed red |
 | **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores audio but leaves the mic muted until the user unmutes; unmuting while deafened also undeafens. Self Mute and Self Deafen are one saved setting each: joining, switching or leaving a channel never resets them. | Headphones slashed red |
-| **Server Mute** | Moderator+ | API calls LiveKit `MutePublishedTrack` (mic) and sets `ServerMute`; client cannot unmute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
-| **Server Deafen** | Moderator+ | Like self deafen, enforced; also implies server mute | Headphones slashed red with lock |
+| **Server Mute** | Moderator+ | API removes the LiveKit permission to publish (`canPublish`), in every call the person has in that server; client cannot unmute. Never changes the person's own mute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
+| **Server Deafen** | Moderator+ | Removes `canSubscribe` as well as `canPublish`, so it also implies server mute | Headphones slashed red with lock |
 | **Local mute (user)** | self, on someone else | Right-click user → "Mute" → that person's audio set to 0 *for me only*; not broadcast | Small mic-slash icon next to them, only on my screen |
 
 **Hotkeys (default, rebindable):** `Ctrl+Shift+M` mute toggle, `Ctrl+Shift+D` deafen toggle. Push-to-talk key: unbound by default.
@@ -491,11 +495,11 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 |---|---|---|
 | `ready` | `{ user, guilds[], channels[], voiceStates[], presences[] }` | Connecting client |
 | `guild.created` / `guild.updated` / `guild.deleted` | Guild | Members |
-| `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member | Guild |
+| `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member, with `guildId`, `serverMuted`, `serverDeafened` | Guild |
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
 | `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
 | `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
-| `voice.moved` | `{ toChannelId, backend, url, token, livekitUrl }` | Target user |
+| `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
 | `typing.started` | `{ channelId, userId }` | Channel |
@@ -615,11 +619,11 @@ Controls available to Moderator+ (or a channel moderator in their channel), surf
 | **Allow screen share** | If off, `screen_share` / `screen_share_audio` refused | `Channel.StreamingEnabled` |
 | **Allow soundboard** | If off, `soundboard.play` rejected + track source refused | `Channel.SoundboardEnabled` |
 | **Push-to-talk required** | Members must use PTT in this channel (client enforces, VAD disabled) | `Channel.RequirePushToTalk` |
-| **Server mute / unmute user** | §6.4; LiveKit `MutePublishedTrack` | `GuildMember.IsServerMuted` |
+| **Server mute / unmute user** | §6.4; LiveKit permissions | `GuildMember.IsServerMuted` |
 | **Server deafen / undeafen user** | §6.4 | `GuildMember.IsServerDeafened` |
 | **Stop user's camera / stream** | Server unpublishes that track via LiveKit API | — (one-shot) |
 | **Disconnect user** | LiveKit `RemoveParticipant` + `voice.disconnected { reason: 'kicked' }` | — |
-| **Move user** | Disconnect from current room, issue token for target channel (`voice.moved`) | — |
+| **Move user** | Disconnect from current room, client joins the target channel (`voice.moved`) | — |
 | **Mute all** | Server-mute every participant below the actor's rank (e.g. during announcements) | Per member flags |
 | **Unmute all** | Lift server mutes applied by "Mute all" in this channel | Per member flags |
 | **Move all** | Move everyone below actor's rank to another voice channel | — |
@@ -685,7 +689,7 @@ The computed set is used both by the API (every action) and when minting the Liv
 - Every moderation action writes an **AuditLogEntry** (§10.7).
 
 ### 10.7 Audit log
-`AuditLogEntry { GuildId, ActorId, Action, TargetUserId?, ChannelId?, Reason?, Changes (jsonb), CreatedAt }`
+`AuditLogEntry { GuildId, ActorId, Action, TargetUserId?, ChannelId?, Reason?, Changes (jsonb), CreatedAt }`. `Changes` keeps the names as they were, and there are no foreign keys to users or channels, so an entry outlives both.
 
 `Action` values: `member.server_mute`, `member.server_unmute`, `member.server_deafen`, `member.server_undeafen`, `member.voice_disconnect`, `member.voice_move`, `member.kick`, `member.role_update`, `channel.create`, `channel.update`, `channel.delete`, `channel.lock`, `channel.unlock`, `channel.override_update`, `channel.moderator_add`, `channel.moderator_remove`, `channel.mute_all`, `channel.move_all`, `channel.clear`, `message.delete`, `soundboard.sound_create`, `soundboard.sound_delete`.
 

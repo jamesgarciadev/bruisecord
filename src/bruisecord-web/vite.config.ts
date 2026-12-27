@@ -74,6 +74,6 @@ export default defineConfig({
   // Unit tests (vitest + jsdom) — bible §16: "unit tests for domain rules".
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.{test,spec}.ts'],
   },
 })

@@ -21,6 +21,7 @@ import {
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useNoticesStore } from '@/stores/notices'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
 // reference/legacy-voice/web/views/HomeView.vue onto the guild-scoped token endpoint:
@@ -78,6 +79,8 @@ interface Session {
   micRestart: boolean
   /** Mute state last applied to the room's mic; compared with micMuted to find work to do. */
   micSentMuted: boolean
+  /** A moderator's mute made LiveKit drop our mic track, so the mic we hold is dead. */
+  micRevoked: boolean
   /** One automatic rejoin if our own unfinished close may get us kicked as a duplicate. */
   mayRejoin: boolean
 }
@@ -101,6 +104,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
   const guilds = useGuildsStore()
+  const notices = useNoticesStore()
 
   // ---- connection state ----
   const status = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'>('idle')
@@ -120,6 +124,10 @@ export const useVoiceStore = defineStore('voice', () => {
   const micMuted = ref(deafened.value || loadFlag(MUTE_KEY))
   watch(micMuted, (on) => saveFlag(MUTE_KEY, on), { flush: 'sync' })
   watch(deafened, (on) => saveFlag(DEAFEN_KEY, on), { flush: 'sync' })
+  // A moderator's mute/deafen in the current call, read from LiveKit's permissions: what is really
+  // enforced. Separate from the settings above, which it never changes. Deafened includes muted.
+  const serverMuted = ref(false)
+  const serverDeafened = ref(false)
   // Camera is OFF by default — the user opts in per session (Phase 3 will surface the toggle).
   const soundLocked = ref(false) // browser blocked autoplay; banner offers a tap-to-unlock
   const audioState = ref('no remote audio yet') // live diagnostic: how many remote <audio> els are playing
@@ -171,7 +179,8 @@ export const useVoiceStore = defineStore('voice', () => {
         name: displayNameFor(p.identity, isYou),
         isYou,
         speaking: activeSpeakers.value.has(p.sid),
-        micMuted: micIsMuted(p),
+        // Someone muted by a moderator has no mic track at all.
+        micMuted: micIsMuted(p) || p.permissions?.canPublish === false,
       }
     })
   })
@@ -269,6 +278,8 @@ export const useVoiceStore = defineStore('voice', () => {
 
   function clearRoomState(): void {
     room.value = null
+    serverMuted.value = false
+    serverDeafened.value = false
     soundLocked.value = false
     for (const v of audioEls.values()) v.el.pause() // silent even if the old room is slow to close
     audioEls.clear()
@@ -293,6 +304,7 @@ export const useVoiceStore = defineStore('voice', () => {
       chimeLeave()
     }
     current = null
+    endedChannel = s.channelId
     retire(s)
     clearRoomState()
     channelId.value = null
@@ -320,6 +332,7 @@ export const useVoiceStore = defineStore('voice', () => {
       micBusy: false,
       micRestart: false,
       micSentMuted: true,
+      micRevoked: false,
       mayRejoin: false,
     }
     const old = current
@@ -328,6 +341,7 @@ export const useVoiceStore = defineStore('voice', () => {
     clearRoomState()
     errorMsg.value = ''
     warnMsg.value = ''
+    removalReason = null
     lastLeft.value = null
     channelId.value = id
     status.value = 'connecting'
@@ -352,8 +366,61 @@ export const useVoiceStore = defineStore('voice', () => {
     status.value = 'connected'
     if (!isRejoin) chimeJoin()
     reportVoiceState() // §6.3 step 6: don't wait for the mic prompt to show up in the channel
-    await restartMic(s, r)
+    s.micRestart = true
+    await followPermissions(s, r) // the token may already carry a moderator's mute
+    await updateMic(s, r)
   }
+
+  // ---- moderation (docs/moderation-design.md, slice B) ----
+
+  /** Follow what LiveKit currently lets us do. Does nothing if that hasn't changed. */
+  async function followPermissions(s: Session, r: Room): Promise<void> {
+    const allowed = r.localParticipant.permissions
+    const muted = allowed?.canPublish === false
+    const deaf = allowed?.canSubscribe === false
+    const [wasMuted, wasDeaf] = [serverMuted.value, serverDeafened.value]
+    if (muted === wasMuted && deaf === wasDeaf) return
+    serverMuted.value = muted
+    serverDeafened.value = deaf
+    if (muted) s.micRevoked = true
+
+    if ((muted && !wasMuted) || (deaf && !wasDeaf)) {
+      notices.show(deaf ? 'A moderator deafened you.' : 'A moderator muted you.')
+      if (audio.connectionSounds) (deaf ? playDeafenTone : playMuteTone)()
+      await updateMic(s, r)
+      return
+    }
+    await updateMic(s, r)
+    if (current !== s || serverMuted.value !== muted || serverDeafened.value !== deaf) return
+    const lifted = wasDeaf && !deaf ? 'A moderator undeafened you.' : 'A moderator unmuted you.'
+    let now = ''
+    if (muted) now = " You're still muted by a moderator."
+    else if (micMuted.value) now = " You're still muted by your own setting."
+    else if (s.mic && !s.micSentMuted) now = ' Your microphone is on.'
+    notices.show(lifted + now)
+    if (audio.connectionSounds) (wasDeaf && !deaf ? playUndeafenTone : playUnmuteTone)()
+  }
+
+  // The API's reason for ending our call comes over the gateway, before or after LiveKit closes the
+  // room. Only LiveKit ends the call; the reason just explains it, so a late one can't end a new call.
+  let removalReason: string | null = null
+  let endedChannel: string | null = null
+  function explainRemoval(reason: string | null): void {
+    if (reason === 'disconnected') notices.show('A moderator disconnected you from voice. You can join again.')
+    else if (reason === 'channel_deleted') notices.show('That voice channel was deleted.')
+    else if (reason === null) notices.show('You were removed from the voice channel.')
+    // 'kicked' and 'left': the guilds store says which server it was.
+  }
+  watch(
+    () => guilds.voiceDisconnected,
+    (e) => {
+      // Sent to every tab; only the one that is, or just was, in that channel has anything to explain.
+      if (!e || e.channelId !== (current?.channelId ?? endedChannel)) return
+      if (current) removalReason = e.reason
+      else explainRemoval(e.reason)
+    },
+    { flush: 'sync' },
+  )
 
   /** Connect the session's room within CONNECT_LIMIT_MS. A room that opens too late is closed. */
   async function connect(s: Session): Promise<void> {
@@ -384,6 +451,13 @@ export const useVoiceStore = defineStore('voice', () => {
     r.on(RoomEvent.ParticipantDisconnected, ifCurrent(refreshParticipants))
     r.on(RoomEvent.TrackMuted, ifCurrent(refreshParticipants))
     r.on(RoomEvent.TrackUnmuted, ifCurrent(refreshParticipants))
+    r.on(
+      RoomEvent.ParticipantPermissionsChanged,
+      ifCurrent(() => {
+        refreshParticipants()
+        void followPermissions(s, r)
+      }),
+    )
     const playTrack = (
       track: RemoteTrack,
       publication: RemoteTrackPublication,
@@ -442,7 +516,10 @@ export const useVoiceStore = defineStore('voice', () => {
     // replace `current` before closing the room.
     r.on(RoomEvent.Disconnected, (reason) => {
       if (current !== s) return
-      if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
+      if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+        endSession()
+        explainRemoval(removalReason)
+      } else if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
       else if (s.mayRejoin) void startSession(s.channelId, true)
       // Never rejoin here: two open tabs would keep kicking each other out.
       else endSession('You joined this voice channel from another tab or device.')
@@ -481,6 +558,7 @@ export const useVoiceStore = defineStore('voice', () => {
       return
     }
     s.mic = mic
+    if (s.micRevoked) return // muted by a moderator meanwhile; updateMic cleans up
     // startMic publishes muted. With no mic there is nothing to apply until the next click.
     s.micSentMuted = mic ? true : micMuted.value
     // The slider may have moved while the prompt was open.
@@ -505,6 +583,19 @@ export const useVoiceStore = defineStore('voice', () => {
     s.micBusy = true
     try {
       while (current === s) {
+        if (s.micRevoked) {
+          s.micRevoked = false
+          s.micSentMuted = true
+          const dead = s.mic
+          s.mic = null
+          await dead?.stop()
+          // An unmute that was under way may have made the SDK open a mic of its own.
+          const stray = r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
+          if (stray) await r.localParticipant.unpublishTrack(stray, true).catch(() => undefined)
+          continue
+        }
+        // Wait for the moderator; followPermissions calls again when it is lifted.
+        if (serverMuted.value) return
         const mute = micMuted.value
         if (s.micRestart || (!mute && s.micSentMuted && !s.mic)) {
           // Unmuting with no mic (it failed or was dropped) starts one we own.
@@ -518,6 +609,7 @@ export const useVoiceStore = defineStore('voice', () => {
           s.micSentMuted = mute
         } catch {
           if (current !== s) return
+          if (s.micRevoked) continue // not a failure: a moderator's mute got there first
           await dropMic(s)
           if (current === s) reportVoiceState()
         }
@@ -562,8 +654,10 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- mute / deafen buttons (bible §6.4) ----
   // Both work at any time. Outside a call, or while still connecting, they just change the
-  // setting; the mic and audio elements pick it up when they start.
+  // setting; the mic and audio elements pick it up when they start. A moderator's mute or deafen
+  // locks the button.
   async function toggleMic(): Promise<void> {
+    if (serverMuted.value) return
     const muted = !micMuted.value
     micMuted.value = muted
     if (!muted && deafened.value) {
@@ -574,6 +668,7 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   async function toggleDeafen(): Promise<void> {
+    if (serverDeafened.value) return
     deafened.value = !deafened.value
     if (deafened.value) micMuted.value = true
     applyOutputToAll()
@@ -646,6 +741,8 @@ export const useVoiceStore = defineStore('voice', () => {
     lastLeft,
     micMuted,
     deafened,
+    serverMuted,
+    serverDeafened,
     soundLocked,
     audioState,
     activeSpeakers,

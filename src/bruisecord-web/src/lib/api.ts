@@ -30,9 +30,19 @@ export interface ChannelDto {
 }
 
 export interface MemberDto {
-  userId: string; username: string; displayName: string | null; nickname: string | null
+  guildId: string; userId: string; username: string; displayName: string | null; nickname: string | null
   role: string; presence: string; avatarKey: string | null; joinedAt: string
+  serverMuted: boolean; serverDeafened: boolean
 }
+
+/** A moderation log entry (§10.7). `changes` keeps the names as they were at the time. */
+export interface AuditLogEntryDto {
+  id: string; actorId: string; action: string; targetUserId: string | null; channelId: string | null
+  reason: string | null; changes: Record<string, string | null>; createdAt: string
+}
+
+/** `applied` false: saved, but the voice server couldn't be reached. The server keeps retrying. */
+export interface MemberUpdateResult { member: MemberDto; applied: boolean }
 
 export interface PresenceDto { userId: string; presence: string; customStatusText: string | null }
 
@@ -77,8 +87,8 @@ export function getAccessToken(): string | null { return accessToken }
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 
-async function rawRequest<T>(method: Method, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+async function rawRequest<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extra }
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`
   const res = await fetch(path, {
     method,
@@ -117,16 +127,18 @@ async function tryRefresh(): Promise<boolean> {
   return refreshPromise
 }
 
-async function request<T>(method: Method, path: string, body?: unknown, retry = true): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, retry = true, extra?: Record<string, string>): Promise<T> {
   try {
-    return await rawRequest<T>(method, path, body)
+    return await rawRequest<T>(method, path, body, extra)
   } catch (err) {
     if (err instanceof ApiError && err.status === 401 && retry && !path.startsWith('/api/auth/')) {
-      if (await tryRefresh()) return request<T>(method, path, body, false)
+      if (await tryRefresh()) return request<T>(method, path, body, false, extra)
     }
     throw err
   }
 }
+
+export const AUDIT_PAGE = 50
 
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
@@ -166,7 +178,16 @@ export const api = {
     request<void>('DELETE', `/api/channels/${channelId}`),
   listMembers: (guildId: string) => request<MemberDto[]>('GET', `/api/guilds/${guildId}/members`),
   updateMember: (guildId: string, userId: string, body: { nickname?: string | null; role?: string | null; serverMuted?: boolean | null; serverDeafened?: boolean | null }) =>
-    request<MemberDto>('PATCH', `/api/guilds/${guildId}/members/${userId}`, body),
+    request<MemberUpdateResult>('PATCH', `/api/guilds/${guildId}/members/${userId}`, body),
+  disconnectMember: (guildId: string, userId: string) =>
+    request<void>('POST', `/api/guilds/${guildId}/members/${userId}/voice/disconnect`),
+  // Percent-encoded: headers can't carry accents or emoji.
+  kickMember: (guildId: string, userId: string, reason: string) =>
+    request<void>('DELETE', `/api/guilds/${guildId}/members/${userId}`, undefined, true,
+      reason ? { 'X-Audit-Reason': encodeURIComponent(reason) } : undefined),
+  /** Newest first, AUDIT_PAGE at a time. */
+  auditLog: (guildId: string, before?: string) =>
+    request<AuditLogEntryDto[]>('GET', `/api/guilds/${guildId}/audit-log${before ? `?before=${before}` : ''}`),
   leaveGuild: (guildId: string) => request<void>('DELETE', `/api/guilds/${guildId}/members/@me`),
 
   // ---- invites ----

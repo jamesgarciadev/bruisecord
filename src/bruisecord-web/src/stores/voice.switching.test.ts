@@ -6,6 +6,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { DisconnectReason } from 'livekit-client'
 
 import { useAudioStore } from '@/stores/audio'
+import { useGuildsStore } from '@/stores/guilds'
+import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 
 interface Gate {
@@ -36,6 +38,8 @@ const h = vi.hoisted(() => {
   const sdkMicGates = new Map<string, Gate>()
   const publishGates = new Map<string, Gate>()
   const muteCallGates = new Map<string, Gate>() // the next setMicrophoneEnabled() call
+  /** Channels whose token already carries a server mute/deafen. */
+  const restricted = new Map<string, { canPublish: boolean; canSubscribe: boolean }>()
   const flags = { trackMuteFails: false, micCallFails: false }
   /** Channels where a mic became audible (published unmuted, or unmuted), in order. */
   const wentLive: string[] = []
@@ -104,6 +108,7 @@ const h = vi.hoisted(() => {
     localParticipant = {
       sid: 'local',
       identity: 'user-1',
+      permissions: { canPublish: true, canSubscribe: true },
       getTrackPublication: () => this.pub ?? undefined,
       createTracks: async (o: { audio?: unknown }) => [await this.capture(o.audio)],
       setMicrophoneEnabled: async (on: boolean, o?: unknown) => {
@@ -124,14 +129,19 @@ const h = vi.hoisted(() => {
       },
       publishTrack: async (raw: FakeTrack | FakeLocalAudioTrack) => {
         const track = raw instanceof FakeLocalAudioTrack ? raw : new FakeLocalAudioTrack(raw)
+        const refuse = (): void => {
+          if (!this.localParticipant.permissions.canPublish) throw new Error('insufficient permissions')
+        }
+        refuse()
         if (!track.isMuted) wentLive.push(this.channel)
         const g = take(publishGates, this.channel)
         if (g) await g.promise
+        refuse()
         this.pub = { track }
       },
       unpublishTrack: async (raw: FakeTrack | FakeLocalAudioTrack, stop?: boolean) => {
         if (stop !== false) raw.stop()
-        this.pub = null
+        if (this.pub?.track === raw) this.pub = null
       },
     }
 
@@ -167,6 +177,7 @@ const h = vi.hoisted(() => {
         await g.promise
       }
       this.state = 'connected'
+      this.localParticipant.permissions = restricted.get(this.channel) ?? { canPublish: true, canSubscribe: true }
       for (const e of early) {
         this.remoteParticipants.set('user-2', e.participant)
         this.emit('trackSubscribed', e.track, e.pub, e.participant)
@@ -185,6 +196,17 @@ const h = vi.hoisted(() => {
       if (wasConnected) this.emit('disconnected', 1)
     }
 
+    /** A moderator's mute/deafen, as LiveKit applies it: no publish permission drops our tracks. */
+    restrict(canPublish: boolean, canSubscribe = true): void {
+      const prev = this.localParticipant.permissions
+      this.localParticipant.permissions = { canPublish, canSubscribe }
+      if (!canPublish) {
+        this.pub?.track.stop()
+        this.pub = null
+      }
+      this.emit('participantPermissionsChanged', prev, this.localParticipant)
+    }
+
     /** The server ends this connection (kick, shutdown). */
     serverClose(reason: number): void {
       this.state = 'disconnected'
@@ -201,6 +223,7 @@ const h = vi.hoisted(() => {
     closeGates,
     sdkMicGates,
     publishGates,
+    restricted,
     flags,
     lastReport: null as { channelId: string | null; muted: boolean; deafened: boolean } | null,
     muteCallGates,
@@ -306,6 +329,7 @@ beforeEach(() => {
   h.rooms.length = 0
   for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates, h.publishGates, h.muteCallGates])
     m.clear()
+  h.restricted.clear()
   h.flags.trackMuteFails = false
   h.flags.micCallFails = false
   h.wentLive.length = 0
@@ -1128,6 +1152,270 @@ describe.each(micPaths)('mute and deafen are one saved setting — $name', ({ ga
     await tick()
     expect(voice.micMuted).toBe(false)
     expect(room('A').micLive).toBe(true)
+  })
+})
+
+describe.each(micPaths)('muted by a moderator — $name', ({ gain }) => {
+  const notice = (): string => useNoticesStore().text
+  const devicesOn = (): number =>
+    [...prompts.map((p) => p.track), ...h.sdkCaptures].filter((t) => !t.stopped).length
+  async function enter(id: string) {
+    const voice = useVoiceStore()
+    void voice.join(id)
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(voice.status).toBe('connected')
+    return voice
+  }
+  /** The mic was turned off, so coming back needs the device again. */
+  async function lift(id: string, n = 0): Promise<void> {
+    room(id, n).restrict(true)
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+  }
+  beforeEach(() => useAudioStore().setInputGain(gain))
+
+  it('turns the mic off, releases the device and locks the button, without a warning', async () => {
+    const voice = await enter('A')
+    expect(room('A').micLive).toBe(true)
+    room('A').restrict(false)
+    await tick()
+    expect(devicesOn()).toBe(0)
+    expect(voice.serverMuted).toBe(true)
+    expect(notice()).toBe('A moderator muted you.')
+    expect(voice.warnMsg).toBe('')
+
+    await voice.toggleMic()
+    expect(voice.micMuted).toBe(false) // their own setting is untouched
+    expect(localStorage.getItem('bruisecord.muted')).not.toBe('1')
+  })
+
+  it('lifting it brings the mic back for someone who had not muted themselves', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false)
+    await tick()
+    await lift('A')
+    expect(voice.serverMuted).toBe(false)
+    expect(room('A').micLive).toBe(true)
+    expect(notice()).toBe('A moderator unmuted you. Your microphone is on.')
+  })
+
+  it('lifting it leaves someone who had muted themselves muted, and unmuting then works', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    room('A').restrict(false)
+    await tick()
+    h.wentLive.length = 0
+    await lift('A')
+    expect(h.wentLive).toEqual([])
+    expect(voice.micMuted).toBe(true)
+    expect(notice()).toBe("A moderator unmuted you. You're still muted by your own setting.")
+
+    void voice.toggleMic()
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+  })
+
+  it('while the mic is still starting: nothing goes live, no warning, and lifting it recovers', async () => {
+    const g = h.gate()
+    if (gain === 1) h.sdkMicGates.set('A', g)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    room('A').restrict(false)
+    await tick()
+    g.resolve()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(h.wentLive).toEqual([])
+    expect(devicesOn()).toBe(0)
+    expect(voice.warnMsg).toBe('')
+    await lift('A')
+    expect(room('A').micLive).toBe(true)
+  })
+
+  it('muted and unmuted again before the mic finished starting: ends live', async () => {
+    h.publishGates.set('A', h.gate())
+    const g = h.publishGates.get('A')
+    const voice = await enter('A')
+    room('A').restrict(false)
+    room('A').restrict(true)
+    g?.resolve()
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    expect(voice.warnMsg).toBe('')
+  })
+
+  it('muted and unmuted while a click is being applied: the dropped mic is replaced', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    const slow = h.gate()
+    h.muteCallGates.set('A', slow)
+    void voice.toggleMic()
+    await tick()
+    room('A').restrict(false)
+    room('A').restrict(true)
+    slow.resolve()
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    expect(devicesOn()).toBe(1)
+  })
+
+  it('joining while muted never asks for the mic; lifting it starts one', async () => {
+    h.restricted.set('A', { canPublish: false, canSubscribe: true })
+    const voice = await enter('A')
+    expect(voice.serverMuted).toBe(true)
+    expect(voice.warnMsg).toBe('')
+    expect(prompts).toHaveLength(0)
+    expect(h.sdkCaptures).toHaveLength(0)
+    await lift('A')
+    expect(room('A').micLive).toBe(true)
+  })
+
+  it('switching to a server where they are not muted unlocks everything', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false, false)
+    await tick()
+    await enter('B')
+    expect([voice.serverMuted, voice.serverDeafened]).toEqual([false, false])
+    expect(room('B').micLive).toBe(true)
+  })
+
+  it('is unlocked while still connecting elsewhere', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false, false)
+    h.connectGates.set('B', h.gate())
+    void voice.join('B')
+    await tick()
+    expect(voice.status).toBe('connecting')
+    expect([voice.serverMuted, voice.serverDeafened]).toEqual([false, false])
+  })
+
+  it('a click that fails because of the mute does not change their own setting', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    const slow = h.gate()
+    h.muteCallGates.set('A', slow)
+    void voice.toggleMic()
+    await tick()
+    room('A').restrict(false)
+    h.flags.micCallFails = true
+    slow.resolve()
+    await tick()
+    expect(voice.micMuted).toBe(false)
+    expect(voice.warnMsg).toBe('')
+  })
+
+  it('shows someone else muted by a moderator as muted, though they have no mic track', async () => {
+    const voice = await enter('A')
+    room('A').remoteParticipants.set('user-2', {
+      sid: 'r2',
+      identity: 'user-2',
+      permissions: { canPublish: false, canSubscribe: true },
+      getTrackPublication: () => undefined,
+      trackPublications: new Map(),
+    })
+    room('A').emit('participantPermissionsChanged')
+    expect(voice.remoteViews.map((v) => v.micMuted)).toEqual([true])
+  })
+
+  it('deafened: both buttons are locked and neither setting changes', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false, false)
+    await tick()
+    expect(notice()).toBe('A moderator deafened you.')
+    await voice.toggleDeafen()
+    await voice.toggleMic()
+    expect([voice.deafened, voice.micMuted]).toEqual([false, false])
+    room('A').restrict(false, true) // a separate mute stays
+    await tick()
+    expect(notice()).toBe("A moderator undeafened you. You're still muted by a moderator.")
+    expect(voice.serverMuted).toBe(true)
+  })
+})
+
+describe('removed by a moderator', () => {
+  const notice = (): string => useNoticesStore().text
+  const gatewaySays = (reason: string, channelId = 'A'): void => {
+    useGuildsStore().voiceDisconnected = { channelId, reason }
+  }
+  async function enter(id: string) {
+    const voice = useVoiceStore()
+    void voice.join(id)
+    await tick()
+    return voice
+  }
+
+  it.each(['voice server first', 'gateway first'])('ends calmly and says why — %s', async (order) => {
+    const voice = await enter('A')
+    if (order === 'gateway first') gatewaySays('disconnected')
+    expect(voice.status).toBe('connected') // only the voice server ends a call
+    room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+    if (order === 'voice server first') gatewaySays('disconnected')
+    await seconds(5)
+    expect([voice.status, voice.errorMsg]).toEqual(['idle', ''])
+    expect(roomsFor('A')).toHaveLength(1) // no automatic rejoin
+    expect(notice()).toBe('A moderator disconnected you from voice. You can join again.')
+  })
+
+  it('says so even without a reason from the server', async () => {
+    await enter('A')
+    room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+    expect(notice()).toBe('You were removed from the voice channel.')
+  })
+
+  it('explains a deleted channel, also when the page left it first', async () => {
+    const voice = await enter('A')
+    voice.leave()
+    gatewaySays('channel_deleted')
+    expect(notice()).toBe('That voice channel was deleted.')
+  })
+
+  it('M18: being removed from another channel neither ends this call nor explains its end', async () => {
+    const voice = await enter('A')
+    gatewaySays('disconnected', 'B') // another tab was in B
+    await tick()
+    expect([voice.status, voice.channelId]).toEqual(['connected', 'A'])
+    expect(room('A').micLive).toBe(true)
+    expect(notice()).toBe('')
+
+    room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+    expect(notice()).toBe('You were removed from the voice channel.')
+  })
+
+  it('a reason from an earlier call does not explain a later one', async () => {
+    const voice = await enter('A')
+    gatewaySays('disconnected')
+    voice.leave()
+    await enter('A')
+    room('A', 1).serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+    expect(notice()).toBe('You were removed from the voice channel.')
+  })
+
+  it('M18: a tab that is not in the call says nothing', async () => {
+    useVoiceStore()
+    gatewaySays('disconnected')
+    expect(notice()).toBe('')
+  })
+
+  it('removed from A during a switch to B: B carries on', async () => {
+    const voice = await enter('A')
+    void voice.join('B')
+    room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+    gatewaySays('disconnected')
+    await tick()
+    expect(voice.status).toBe('connected')
+    expect(voice.channelId).toBe('B')
+    expect(room('B').micLive).toBe(true)
+    expect(notice()).toBe('')
   })
 })
 

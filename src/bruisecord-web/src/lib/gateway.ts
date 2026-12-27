@@ -27,6 +27,8 @@ export type GatewayEvents = {
   'channel.deleted': { id: string; guildId: string }
   'presence.updated': { userId: string; presence: string; customStatusText: string | null }
   'voice.state.updated': import('@/lib/api').VoiceStateDto
+  /** 'disconnected' (by a moderator) | 'kicked' | 'left' | 'channel_deleted' */
+  'voice.disconnected': { channelId: string; reason: string }
 }
 
 type Handler<K extends keyof GatewayEvents> = (payload: GatewayEvents[K]) => void

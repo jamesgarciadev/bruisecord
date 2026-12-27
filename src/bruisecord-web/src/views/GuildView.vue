@@ -21,6 +21,7 @@ import {
   Menu,
   Mic,
   MicOff,
+  MoreVertical,
   Pencil,
   PhoneOff,
   Plus,
@@ -35,11 +36,15 @@ import {
 
 import AppShell from '@/components/layout/AppShell.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
+import KickDialog from '@/components/moderation/KickDialog.vue'
+import MemberMenu from '@/components/moderation/MemberMenu.vue'
+import ServerSettings from '@/components/moderation/ServerSettings.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
+import { canActOn, isAtLeast } from '@/lib/permissions'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,10 +72,10 @@ const activeChannel = computed(() => {
 })
 
 const presenceClass = (presence: string): string => {
-  switch (presence) {
+  switch (presence.toLowerCase()) { // the API sends 'Online', 'DoNotDisturb', ...
     case 'online': return 'bg-status-online'
     case 'idle': return 'bg-status-idle'
-    case 'dnd': return 'bg-status-dnd'
+    case 'donotdisturb': return 'bg-status-dnd'
     default: return 'bg-status-offline'
   }
 }
@@ -169,17 +174,53 @@ async function createCategory(): Promise<void> {
 /** Sidebar rows for a voice channel: the connected channel uses the live LiveKit board
  *  (sid keys + speaking ring); other channels use §5.8 gateway voice states (speaking is only
  *  known for our own room — §5.8: derived client-side from ActiveSpeakers, never stored). */
-function sidebarVoiceRows(c: ChannelDto): Array<{ key: string; name: string; micMuted: boolean; speaking: boolean }> {
+function sidebarVoiceRows(c: ChannelDto): Array<{ key: string; userId: string; name: string; micMuted: boolean; speaking: boolean }> {
   if (voice.channelId === c.id) {
-    return voice.participants.map((p) => ({ key: p.sid, name: p.name, micMuted: p.micMuted, speaking: p.speaking }))
+    return voice.participants.map((p) => ({ key: p.sid, userId: p.identity, name: p.name, micMuted: p.micMuted, speaking: p.speaking }))
   }
   return guilds.voiceStatesForChannel(c.id).map((v) => ({
     key: v.userId,
+    userId: v.userId,
     name: guilds.voiceStateName(v.userId, c.guildId),
     micMuted: v.selfMute || v.serverMute,
     speaking: false,
   }))
 }
+
+// ---- moderation (docs/moderation-design.md, slice B) --------------------------
+
+const memberMenu = ref<{ userId: string; x: number; y: number } | null>(null)
+const kickTarget = ref<MemberDto | null>(null)
+const serverSettingsOpen = ref(false)
+const memberById = (id: string): MemberDto | undefined =>
+  guilds.workspace?.members.find((m) => m.userId === id)
+const menuMember = computed(() => (memberMenu.value ? memberById(memberMenu.value.userId) : undefined))
+
+function canModerate(userId: string): boolean {
+  const m = memberById(userId)
+  return m !== undefined && canActOn(myMember.value, m, 'Moderator')
+}
+
+function openMemberMenu(userId: string, e: MouseEvent): void {
+  if (!canModerate(userId)) return // nothing to offer: leave the browser's own menu alone
+  e.preventDefault()
+  // The keyboard's menu key and a tap on "more" have no useful pointer position.
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  memberMenu.value = { userId, x: e.clientX || box.left, y: e.clientY || box.bottom }
+}
+
+function inVoiceHere(userId: string): boolean {
+  const here = guilds.workspace?.channels ?? []
+  if (guilds.voiceStates[userId]?.guildId === guildId.value) return true
+  return here.some((c) => c.id === voice.channelId) && voice.participants.some((p) => p.identity === userId)
+}
+
+const micLabel = computed(() =>
+  voice.serverMuted ? 'Muted by a moderator' : voice.micMuted ? 'Unmute' : 'Mute',
+)
+const deafenLabel = computed(() =>
+  voice.serverDeafened ? 'Deafened by a moderator' : voice.deafened ? 'Undeafen' : 'Deafen',
+)
 
 async function removeChannel(c: ChannelDto): Promise<void> {
   if (!guilds.workspace) return
@@ -356,6 +397,16 @@ watch(
   },
 )
 
+// Removed from this server, or it was deleted: don't stay on its address.
+watch(
+  () => guilds.guilds.some((g) => g.id === guildId.value),
+  (present, wasPresent) => {
+    if (present || !wasPresent) return
+    const next = guilds.guilds[0]
+    void router.replace(next ? { name: 'guild', params: { guildId: next.id } } : '/')
+  },
+)
+
 // Brief "left X" confirmation after a disconnect (the voice store sets lastLeft in
 // its Disconnected handler); hides itself after a few seconds.
 const disconnectFlash = ref(false)
@@ -448,9 +499,15 @@ onUnmounted(() => {
           <button :class="menuRowActive" @click="createInviteLink()">
             <UserPlus :size="16" class="shrink-0" /> Invite to Server
           </button>
-          <button disabled :class="menuRowDisabled" title="Coming in a later phase">
+          <button
+            v-if="isAtLeast(myMember, 'Moderator')"
+            :class="menuRowActive"
+            @click="guildMenuOpen = false; serverSettingsOpen = true"
+          >
             <Settings :size="16" class="shrink-0" /> Server Settings
-            <span class="ml-auto rounded bg-black/25 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-muted">Soon</span>
+          </button>
+          <button v-else disabled :class="menuRowDisabled" title="Requires Moderator or higher">
+            <Settings :size="16" class="shrink-0" /> Server Settings
           </button>
           <button
             v-if="canManageChannels"
@@ -578,6 +635,7 @@ onUnmounted(() => {
                 v-for="p in sidebarVoiceRows(c)"
                 :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
+                @contextmenu="openMemberMenu(p.userId, $event)"
               >
                 <span
                   class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
@@ -625,6 +683,7 @@ onUnmounted(() => {
                 v-for="p in sidebarVoiceRows(c)"
                 :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
+                @contextmenu="openMemberMenu(p.userId, $event)"
               >
                 <span
                   class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
@@ -668,11 +727,12 @@ onUnmounted(() => {
         <!-- Mic + device chevron -->
         <button
           class="rounded p-1 transition-colors hover:bg-hover hover:text-body"
-          :class="voice.micMuted ? 'text-danger' : 'text-muted'"
-          :title="voice.micMuted ? 'Unmute' : 'Mute'"
+          :class="[voice.micMuted || voice.serverMuted ? 'text-danger' : 'text-muted', voice.serverMuted && 'cursor-not-allowed opacity-60']"
+          :title="micLabel"
+          :aria-disabled="voice.serverMuted"
           @click="voice.toggleMic()"
         >
-          <MicOff v-if="voice.micMuted" :size="17" />
+          <MicOff v-if="voice.micMuted || voice.serverMuted" :size="17" />
           <Mic v-else :size="17" />
         </button>
         <!-- Input quick menu: device / profile / volume / level (Discord-style popover). -->
@@ -687,11 +747,12 @@ onUnmounted(() => {
              remote audio and auto-mutes the mic; undeafen leaves the mic muted. -->
         <button
           class="rounded p-1 transition-colors hover:bg-hover hover:text-body"
-          :class="voice.deafened ? 'text-danger' : 'text-muted'"
-          :title="voice.deafened ? 'Undeafen' : 'Deafen'"
+          :class="[voice.deafened || voice.serverDeafened ? 'text-danger' : 'text-muted', voice.serverDeafened && 'cursor-not-allowed opacity-60']"
+          :title="deafenLabel"
+          :aria-disabled="voice.serverDeafened"
           @click="voice.toggleDeafen()"
         >
-          <HeadphoneOff v-if="voice.deafened" :size="17" />
+          <HeadphoneOff v-if="voice.deafened || voice.serverDeafened" :size="17" />
           <Headphones v-else :size="17" />
         </button>
         <!-- Output quick menu: device / volume (Discord-style popover). -->
@@ -818,6 +879,7 @@ onUnmounted(() => {
               :key="p.sid"
               class="flex items-center gap-2 rounded-lg bg-floating px-3 py-2"
               :class="p.speaking ? 'ring-2 ring-status-online' : ''"
+              @contextmenu="openMemberMenu(p.identity, $event)"
             >
               <span
                 class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-composer text-[10px] font-bold"
@@ -891,23 +953,25 @@ onUnmounted(() => {
       <button
         type="button"
         class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
-        :class="voice.micMuted ? 'text-danger' : 'text-muted'"
-        :title="voice.micMuted ? 'Unmute' : 'Mute'"
-        :aria-label="voice.micMuted ? 'Unmute' : 'Mute'"
+        :class="[voice.micMuted || voice.serverMuted ? 'text-danger' : 'text-muted', voice.serverMuted && 'cursor-not-allowed opacity-60']"
+        :title="micLabel"
+          :aria-disabled="voice.serverMuted"
+        :aria-label="micLabel"
         @click="voice.toggleMic()"
       >
-        <MicOff v-if="voice.micMuted" :size="17" />
+        <MicOff v-if="voice.micMuted || voice.serverMuted" :size="17" />
         <Mic v-else :size="17" />
       </button>
       <button
         type="button"
         class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
-        :class="voice.deafened ? 'text-danger' : 'text-muted'"
-        :title="voice.deafened ? 'Undeafen' : 'Deafen'"
-        :aria-label="voice.deafened ? 'Undeafen' : 'Deafen'"
+        :class="[voice.deafened || voice.serverDeafened ? 'text-danger' : 'text-muted', voice.serverDeafened && 'cursor-not-allowed opacity-60']"
+        :title="deafenLabel"
+          :aria-disabled="voice.serverDeafened"
+        :aria-label="deafenLabel"
         @click="voice.toggleDeafen()"
       >
-        <HeadphoneOff v-if="voice.deafened" :size="17" />
+        <HeadphoneOff v-if="voice.deafened || voice.serverDeafened" :size="17" />
         <Headphones v-else :size="17" />
       </button>
       <button
@@ -931,7 +995,8 @@ onUnmounted(() => {
           <li
             v-for="m in guilds.workspace.members"
             :key="m.userId"
-            class="flex items-center gap-2 rounded px-2 py-1 hover:bg-hover"
+            class="group flex items-center gap-2 rounded px-2 py-1 hover:bg-hover"
+            @contextmenu="openMemberMenu(m.userId, $event)"
           >
             <span class="relative shrink-0">
               <span class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold">
@@ -945,11 +1010,21 @@ onUnmounted(() => {
             </span>
             <span class="min-w-0 flex-1 truncate text-sm text-body">{{ guilds.displayName(m) }}</span>
             <span
-              v-if="m.role === 'Owner'"
+              v-if="m.role !== 'Member'"
               class="rounded bg-floating px-1 text-[10px] font-semibold text-header"
             >
-              Owner
+              {{ m.role }}
             </span>
+            <!-- For touch and keyboard, which may have no right-click. -->
+            <button
+              v-if="canModerate(m.userId)"
+              class="shrink-0 rounded p-0.5 text-muted hover:text-body lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100"
+              :aria-label="`Actions for ${guilds.displayName(m)}`"
+              aria-haspopup="menu"
+              @click="openMemberMenu(m.userId, $event)"
+            >
+              <MoreVertical :size="15" />
+            </button>
           </li>
         </ul>
         <p v-else class="px-2 text-sm">Loading members…</p>
@@ -1120,6 +1195,25 @@ onUnmounted(() => {
         </div>
       </form>
     </div>
+    <MemberMenu
+      v-if="memberMenu && menuMember && myMember"
+      :me="myMember"
+      :member="menuMember"
+      :in-voice="inVoiceHere(menuMember.userId)"
+      :x="memberMenu.x"
+      :y="memberMenu.y"
+      @kick="kickTarget = menuMember ?? null"
+      @close="memberMenu = null"
+    />
+    <KickDialog v-if="kickTarget" :member="kickTarget" @close="kickTarget = null" />
+    <ServerSettings
+      v-if="serverSettingsOpen && guilds.workspace && myMember"
+      :guild-id="guilds.workspace.guild.id"
+      :guild-name="guilds.workspace.guild.name"
+      :me="myMember"
+      :members="guilds.workspace.members"
+      @close="serverSettingsOpen = false"
+    />
     <!-- User settings overlay (gear in the user panel) -->
     <SettingsOverlay v-if="settingsOpen" @close="settingsOpen = false" />
   </AppShell>

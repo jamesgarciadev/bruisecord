@@ -15,6 +15,8 @@ import {
   type VoiceStateDto,
 } from '@/lib/api'
 import { connectGateway, onGatewayEvent, type GatewayEvents } from '@/lib/gateway'
+import { useAuthStore } from '@/stores/auth'
+import { useNoticesStore } from '@/stores/notices'
 
 export interface GuildWorkspace {
   guild: GuildDto
@@ -30,6 +32,8 @@ export const useGuildsStore = defineStore('guilds', () => {
   const membersLoaded = ref<Record<string, boolean>>({})
   const presence = ref<Record<string, PresenceDto>>({})
   const voiceStates = ref<Record<string, VoiceStateDto>>({}) // keyed by userId (§5.8)
+  /** Why the server last ended our call (§8.2 voice.disconnected); the voice store explains it. */
+  const voiceDisconnected = ref<GatewayEvents['voice.disconnected'] | null>(null)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
 
@@ -108,8 +112,18 @@ export const useGuildsStore = defineStore('guilds', () => {
     else channels.value.push(channel)
   }
 
-  function upsertMember(guildId: string, member: MemberDto): void {
-    const list = members.value[guildId] ?? (members.value[guildId] = [])
+  /** We are no longer in this guild, or it no longer exists. */
+  function dropGuild(id: string): void {
+    guilds.value = guilds.value.filter((g) => g.id !== id)
+    channels.value = channels.value.filter((c) => c.guildId !== id)
+    delete members.value[id]
+    delete membersLoaded.value[id]
+    if (activeGuildId.value === id) activeGuildId.value = guilds.value[0]?.id ?? null
+  }
+
+  function upsertMember(member: MemberDto): void {
+    const list = members.value[member.guildId]
+    if (!list) return // not loaded yet; loading it will include them
     const idx = list.findIndex((m) => m.userId === member.userId)
     if (idx >= 0) list[idx] = member
     else list.push(member)
@@ -146,35 +160,22 @@ export const useGuildsStore = defineStore('guilds', () => {
       const idx = guilds.value.findIndex((x) => x.id === g.id)
       if (idx >= 0) guilds.value[idx] = g
     })
-    on('guild.deleted', ({ id }) => {
-      guilds.value = guilds.value.filter((g) => g.id !== id)
-      channels.value = channels.value.filter((c) => c.guildId !== id)
-      delete members.value[id]
-      if (activeGuildId.value === id) activeGuildId.value = guilds.value[0]?.id ?? null
-    })
+    on('guild.deleted', ({ id }) => dropGuild(id))
     on('channel.created', upsertChannel)
     on('channel.updated', upsertChannel)
     on('channel.deleted', ({ id, guildId }) => {
       channels.value = channels.value.filter((c) => !(c.id === id && c.guildId === guildId))
     })
-    // §8.2 member events carry a bare Member (no guildId). Update wherever the
-    // user is already known; for a genuinely new member we can't tell which
-    // guild it belongs to, so refresh the active guild's list instead.
-    on('guild.member.added', (m) => {
-      const known = Object.keys(members.value).some((gid) =>
-        (members.value[gid] ?? []).some((x) => x.userId === m.userId),
-      )
-      if (known) {
-        for (const gid of Object.keys(members.value)) upsertMember(gid, m)
-      } else if (activeGuildId.value) {
-        void selectGuild(activeGuildId.value)
-      }
-    })
-    on('guild.member.updated', (m) => {
-      for (const gid of Object.keys(members.value)) upsertMember(gid, m)
-    })
+    on('guild.member.added', upsertMember)
+    on('guild.member.updated', upsertMember)
     on('guild.member.removed', (m) => {
-      for (const gid of Object.keys(members.value)) removeMember(gid, m.userId)
+      if (m.userId !== useAuthStore().user?.id) return removeMember(m.guildId, m.userId)
+      const name = guilds.value.find((g) => g.id === m.guildId)?.name
+      dropGuild(m.guildId)
+      if (name) useNoticesStore().show(`You're no longer a member of ${name}.`)
+    })
+    on('voice.disconnected', (e) => {
+      voiceDisconnected.value = e
     })
     on('presence.updated', (p) => {
       presence.value[p.userId] = { userId: p.userId, presence: p.presence, customStatusText: p.customStatusText }
@@ -229,6 +230,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     channels,
     presence,
     voiceStates,
+    voiceDisconnected,
     activeGuildId,
     connected,
     workspace,
