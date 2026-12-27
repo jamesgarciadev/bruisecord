@@ -38,7 +38,10 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0',
+    // This machine only. The dev server serves any file in the workspace (/@fs/...), secrets
+    // included, so never expose it: not on 0.0.0.0, not through `tailscale serve`. For other
+    // devices use `vite build` + `vite preview`, which serves dist/ and inherits these settings.
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     // Remote testing over Tailscale serve (https://<machine>.ts.net -> localhost:5173).
@@ -67,6 +70,7 @@ export default defineConfig({
       },
     },
   },
+  preview: { port: 5173 }, // same address as dev; host, https and proxies come from `server`
   // Unit tests (vitest + jsdom) — bible §16: "unit tests for domain rules".
   test: {
     environment: 'jsdom',

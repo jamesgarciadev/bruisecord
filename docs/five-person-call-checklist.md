@@ -22,9 +22,13 @@ One call uses one route: the voice server gives everyone the same address.
 - [ ] Set `LIVEKIT_NODE_IP` in `deploy/.env.local` for the chosen route, then recreate the voice server:
       `docker compose -f deploy/compose.dev.yml --env-file deploy/.env.local up -d`
 - [ ] `docker logs bruisecord-livekit` shows that address as `nodeIP`.
-- [ ] Start the API and the web app (see README).
-- [ ] Route B only: `tailscale serve --bg https+insecure://localhost:5173`. Share only this PC with
+- [ ] Use private login and voice keys, not the ones committed in the repository (see README).
+- [ ] Start the API, then the **built** web app: `vite build`, then `vite preview`. Never the dev
+      server: it hands out project files, including the login key.
+      Route A only: add `--host 0.0.0.0`.
+- [ ] Route B only: `tailscale serve --bg https+insecure://127.0.0.1:5173`. Share only this PC with
       guests, and limit them to TCP 443 and 7881 and UDP 7882.
+- [ ] `node tests/e2e/check-no-file-leak.mjs <address guests use>` says "nothing leaked".
 - [ ] Do not give guests the seeded `admin`, `mod` or `james` accounts, and change those passwords
       first: they share one password that is published in the repository.
 - [ ] Create the server for the call and copy its invite link from the address guests will use.

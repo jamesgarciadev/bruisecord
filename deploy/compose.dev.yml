@@ -13,7 +13,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-bruisecord}
     ports:
       # Host 5433 (5432 is taken by webfunnelspa-db on this machine); container stays 5432.
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -27,7 +27,7 @@ services:
     image: redis:7
     container_name: bruisecord-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -49,8 +49,8 @@ services:
       MINIO_ROOT_USER: ${Storage__AccessKey:-minioadmin}
       MINIO_ROOT_PASSWORD: ${Storage__SecretKey:-minioadmin}
     ports:
-      - "9000:9000"   # S3 API
-      - "9001:9001"   # web console
+      - "127.0.0.1:9000:9000"   # S3 API
+      - "127.0.0.1:9001:9001"   # web console
     volumes:
       - miniodata:/data
     healthcheck:
@@ -78,9 +78,13 @@ services:
       - --node-ip
       - ${LIVEKIT_NODE_IP:-127.0.0.1}
       - --config-body
-      - "webhook: {api_key: devkey, urls: [${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5080/api/webhooks/livekit}]}"
+      - "webhook: {api_key: ${LIVEKIT_API_KEY:-devkey}, urls: [${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5080/api/webhooks/livekit}]}"
+    # devkey/secret are public. Set your own pair in the env file (and the same pair as
+    # LiveKit:ApiKey/ApiSecret in appsettings.Local.json) before anyone else can connect.
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}"
     ports:
-      - "7880:7880"       # signaling (HTTP/WSS)
+      - "127.0.0.1:7880:7880"       # signaling (HTTP/WSS)
       - "7881:7881"       # RTC TCP
       - "7882:7882/udp"   # RTC UDP
     networks: [bruisecord_net]
