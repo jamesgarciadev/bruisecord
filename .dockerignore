@@ -1,0 +1,20 @@
+# --- Secrets & local config: never bake into an image ---
+# These are gitignored local files; `COPY src/ src/` in Dockerfile.api
+# pulls from the working directory, so without this they land in image layers.
+**/appsettings.Local.json
+**/.env
+**/.env.*
+
+# --- Build artifacts: regenerable, and they bloat the build context ---
+**/bin
+**/obj
+**/node_modules
+
+# --- Test & harness runtime artifacts: never commit, never bake ---
+tests/voice-harness/creds.json
+tests/voice-harness/profile-*
+tests/voice-harness/results-*.json
+tests/voice-harness/*.wav
+
+# --- Agent checkpoint (not for the repo or an image) ---
+**/CHECKPOINT.md
