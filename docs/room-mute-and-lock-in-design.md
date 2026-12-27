@@ -1,6 +1,6 @@
 # Room Mute, moderation log channel and Lock In
 
-Status: **draft for review** (@claude, 2026-12-28), from the owner's request. Nothing here is built yet.
+Status: from the owner's request (@claude, 2026-12-28). **Part F is built; D and E are not.**
 Builds on `docs/moderation-design.md`; its rules (database decides, LiveKit enforces, per-person lock) apply here too.
 
 ## Who can silence whom
@@ -43,7 +43,12 @@ So when a moderator lifts a mute, the mic comes back only if the person hadn't m
 - **M28** A token from before the Room Mute is corrected on joining, and the sweep repairs a failed call.
 - **M29** Rank rules for every role pair. A channel from another server is refused.
 - **M30** The person's own mute is unchanged by a Room Mute and its lifting.
+
+- **M31** Room-muted in A, then switching to B where they can talk: "Your microphone is on in this channel." once the
+  mic is live, exactly as for a Server Mute. Room-muted in both: no second message, and the button stays locked.
 - Browser harness: M11 repeated with a Room Mute.
+
+There is deliberately no Room Deafen: only a mute was asked for.
 
 ## Part E: moderation log channel
 
@@ -117,7 +122,8 @@ hear you. For a group to hear only each other, each of them turns Lock In on.
 - **F3** Someone new joins while it is on: silent from their first sound, not after a moment.
 - **F4** Deafen wins; undeafening returns to the Lock In mix.
 - **F5** A chosen person drops out and returns: still chosen. A reconnect keeps it. Leaving or switching ends it.
-- **F6** Personally muted but chosen: still silent, and the list shows why.
+- **F6** Chosen but silenced by another layer: still silent, and the list shows which one: muted by you (personal mute),
+  muted themselves, or muted by a moderator.
 - **F7** Nothing about Lock In is sent to the API or to LiveKit.
 
 ## Order

@@ -12,8 +12,14 @@ export interface ParticipantView {
   name: string
   isYou: boolean
   speaking: boolean
+  /** Nobody can hear them: muted by themselves or by a moderator. */
   micMuted: boolean
+  moderatorMuted: boolean
 }
+
+/** Two letters for someone's or something's avatar. */
+export const initials = (name: string): string =>
+  name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || '?'
 
 /** True when the participant has published a microphone track AND it is muted. */
 export function micIsMuted(p: Pick<Participant, 'getTrackPublication'>): boolean {

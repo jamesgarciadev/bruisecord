@@ -320,7 +320,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 | **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores audio but leaves the mic muted until the user unmutes; unmuting while deafened also undeafens. Self Mute and Self Deafen are one saved setting each: joining, switching or leaving a channel never resets them. | Headphones slashed red |
 | **Server Mute** | Moderator+ | API removes the LiveKit permission to publish (`canPublish`), in every call the person has in that server; client cannot unmute. Never changes the person's own mute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
 | **Server Deafen** | Moderator+ | Removes `canSubscribe` as well as `canPublish`, so it also implies server mute | Headphones slashed red with lock |
-| **Local mute (user)** | self, on someone else | Right-click user → "Mute" → that person's audio set to 0 *for me only*; not broadcast | Small mic-slash icon next to them, only on my screen |
+| **Local mute (user)** | self, on someone else | Speaker icon on their volume bar in the voice channel → silent *for me only*; saved per `userId`, keeps their volume, not broadcast | Slashed speaker and "Muted by you", only on my screen |
 
 **Hotkeys (default, rebindable):** `Ctrl+Shift+M` mute toggle, `Ctrl+Shift+D` deafen toggle. Push-to-talk key: unbound by default.
 
@@ -329,6 +329,10 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 **Invariant:** `SelfDeaf ⇒ effectively muted`. `ServerDeaf ⇒ ServerMute`.
 
 ### 6.5 Audio Settings (Voice & Video settings page)
+**What you hear from someone** = output volume x their per-user volume x their Lock In group's volume; silent if you are deafened, or if you muted them or their group. `effectiveVolume` in `stores/audio.ts` is the only place that works it out. Silence sets `muted` on the audio element as well as `volume`, which iPhone browsers are known to ignore.
+
+**Lock In** (`stores/lockIn.ts`, `docs/room-mute-and-lock-in-design.md`): pick the people you want to hear in a voice channel. Two bars, **Locked in** and **Everyone else**, each with a mute icon, a number and a slider (0–100%). Everyone else starts muted, and so does anyone who joins later. Local only: nothing is sent to the API or LiveKit. It ends on leaving or switching channel; the picks and levels are remembered.
+
 All stored client-side in `localStorage` key `hearth.audio.v1`.
 
 | Setting | Implementation | Default |
@@ -420,6 +424,9 @@ getUserMedia → MediaStreamSource → GainNode(input volume) → AnalyserNode(l
 | `UserPanel` | Bottom-left: avatar + status dot, display name + username, mute, deafen, settings buttons |
 | `ChannelHeader` | Channel icon + name + topic; for voice: layout toggle, member list toggle |
 | `VoiceView` | Video grid, focus mode, stream tiles, bottom control bar (camera, share, activities-free, soundboard, mute, disconnect) |
+| `VoiceRoster` | Everyone in the voice channel, each with a `VolumeBar`, why they are silent, and the Lock In picker |
+| `VolumeBar` | Mute icon, number, slider: one person's volume or one Lock In group's |
+| `LockInBars` | The two Lock In volumes, in view in every channel while it is on |
 | `VideoTile` | Video or avatar, name tag bottom-left, mute icon, speaking border |
 | `StreamTile` | Screen share preview with "Watch Stream" overlay |
 | `MessageList` / `MessageComposer` | Text channel area; messages grouped by author within 7 min |
@@ -857,6 +864,7 @@ bruisecord2/
 | **Presence** | Status | Computed Online/Idle/DND/Offline visible to others. |
 | **Publish / Subscribe** | — | Sending a track to the SFU / receiving a track from it. |
 | **Push-to-Talk (PTT)** | Push to Talk | Mic transmits only while a key is held. |
+| **Lock In** | Lock In | Hearing only, or mostly, the people you picked in a voice channel. Changes only what you hear. |
 | **PTT Release Delay** | Push to Talk Release Delay | Time mic stays open after releasing the PTT key. |
 | **Refresh Token** | — | Long-lived httpOnly cookie used to get new access tokens. |
 | **Access Token** | — | Short-lived JWT proving identity to API and gateway. |

@@ -39,11 +39,15 @@ import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
+import LockInBars from '@/components/voice/LockInBars.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
+import VoiceRoster from '@/components/voice/VoiceRoster.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useLockInStore } from '@/stores/lockIn'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
+import { initials } from '@/lib/participants'
 import { canActOn, isAtLeast } from '@/lib/permissions'
 
 const route = useRoute()
@@ -51,6 +55,10 @@ const router = useRouter()
 const auth = useAuthStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
+const lockIn = useLockInStore()
+const lockedInHere = computed(
+  () => voice.remoteViews.filter((p) => lockIn.groupOf(p.identity) === 'chosen').length,
+)
 
 // Mobile drawer state (bible §7.4): below 768px the rail + sidebar slide out from the
 // left; below 1024px the member list slides in from the right. Owned here, passed to
@@ -79,9 +87,6 @@ const presenceClass = (presence: string): string => {
     default: return 'bg-status-offline'
   }
 }
-
-const initials = (name: string): string =>
-  name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || '?'
 
 function openGuild(id: string): void {
   if (id !== guildId.value) void router.push({ name: 'guild', params: { guildId: id } })
@@ -342,11 +347,6 @@ function joinActiveVoice(): void {
   const c = activeChannel.value
   if (!c || c.type !== 'voice') return
   void voice.join(c.id)
-}
-
-// Per-participant volume slider (PR-1 step 5) — the store takes a number, the input gives an event.
-function onParticipantVolInput(identity: string, e: Event): void {
-  voice.setParticipantVol(identity, Number((e.target as HTMLInputElement).value))
 }
 
 // Connection-panel data (PR-1 step 4). The guild name comes from the connected
@@ -803,6 +803,16 @@ onUnmounted(() => {
               {{ voiceChannel.name }} — {{ voiceGuildName }}
             </span>
           </span>
+          <!-- Shows that Lock In is on; one click ends it. -->
+          <button
+            v-if="lockIn.on"
+            type="button"
+            class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-1.5 py-1 font-semibold text-white hover:opacity-90"
+            title="End Lock In"
+            @click="lockIn.stop()"
+          >
+            Lock In: {{ lockedInHere }} <X :size="12" />
+          </button>
           <button
             class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-danger"
             title="Disconnect from voice"
@@ -878,41 +888,11 @@ onUnmounted(() => {
             </button>
           </div>
           <p class="mt-2 text-xs text-muted">{{ voice.audioState }}</p>
-          <ul class="mt-4 space-y-2 text-left">
-            <li
-              v-for="p in voice.participants"
-              :key="p.sid"
-              class="flex items-center gap-2 rounded-lg bg-floating px-3 py-2"
-              :class="p.speaking ? 'ring-2 ring-status-online' : ''"
-              @contextmenu="openMemberMenu(p.identity, $event, activeChannel.id)"
-            >
-              <span
-                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-composer text-[10px] font-bold"
-              >
-                {{ initials(p.name) }}
-              </span>
-              <span class="min-w-0 flex-1 truncate text-sm text-body">
-                {{ p.name }}<span v-if="p.isYou"> (you)</span>
-              </span>
-              <MicOff
-                v-if="p.micMuted"
-                :size="14"
-                class="shrink-0 text-danger"
-                title="Microphone muted"
-              />
-              <input
-                v-if="!p.isYou"
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                class="w-24 shrink-0 accent-brand"
-                :value="voice.participantVolPct(p.identity)"
-                :title="'Volume for ' + p.name"
-                @input="onParticipantVolInput(p.identity, $event)"
-              />
-            </li>
-          </ul>
+          <VoiceRoster
+            class="mt-4"
+            :participants="voice.participants"
+            @menu="(userId, e) => openMemberMenu(userId, e, activeChannel?.id)"
+          />
         </template>
         <button
           v-else
@@ -935,6 +915,8 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <LockInBars :participants="voice.participants" />
+
     <!-- Mobile voice bar (bible §7.4): the sidebar voice panel lives inside the nav
          drawer, so the live controls move to a bottom bar below 768px. Mirrors
          #voice-panel: status dot + channel, mic, deafen, disconnect. -->
@@ -955,6 +937,16 @@ onUnmounted(() => {
       <span class="min-w-0 flex-1 truncate text-xs font-semibold text-header">
         {{ voiceStatusText }}
       </span>
+      <!-- Shows that Lock In is on; one click ends it. -->
+      <button
+        v-if="lockIn.on"
+        type="button"
+        class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-2 py-1.5 text-xs font-semibold text-white"
+        title="End Lock In"
+        @click="lockIn.stop()"
+      >
+        Lock In: {{ lockedInHere }} <X :size="12" />
+      </button>
       <button
         type="button"
         class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"

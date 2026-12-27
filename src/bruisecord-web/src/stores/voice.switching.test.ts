@@ -8,6 +8,7 @@ import { DisconnectReason } from 'livekit-client'
 import { playUnmuteTone } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useGuildsStore } from '@/stores/guilds'
+import { useLockInStore } from '@/stores/lockIn'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 
@@ -979,9 +980,9 @@ describe('remote audio that arrives while connecting', () => {
     void voice.join('A')
     await tick()
     expect(el.play).toHaveBeenCalledTimes(1)
-    expect(el.volume).toBe(0)
+    expect([el.muted, el.volume]).toEqual([true, 0]) // iPhone browsers are known to ignore volume
     await voice.toggleMic()
-    expect(el.volume).toBe(1)
+    expect([el.muted, el.volume]).toEqual([false, 1])
   })
 })
 
@@ -1578,6 +1579,153 @@ describe('moved by a moderator', () => {
     await tick()
     expect(voice.channelId).toBeNull()
     expect(notice()).toBe('')
+  })
+})
+
+describe('Lock In during a call', () => {
+  /** Someone starts sending audio in the room; returns the element that plays it. */
+  function arrives(channel: string, identity: string, sid = identity): HTMLAudioElement {
+    const el = document.createElement('audio')
+    // What each play() started with: nothing may be audible first and silenced afterwards.
+    el.play = vi.fn<() => Promise<void>>(async () => {
+      playedAt.push([identity, el.muted ? 0 : el.volume])
+    })
+    el.pause = vi.fn<() => void>()
+    const track = { kind: 'audio', attach: () => el, detach: () => undefined }
+    const p = { sid, identity, trackPublications: new Map(), getTrackPublication: () => undefined }
+    room(channel).remoteParticipants.set(identity, p)
+    room(channel).emit('participantConnected', p)
+    room(channel).emit('trackSubscribed', track, { trackSid: `TR_${sid}`, track }, p)
+    return el
+  }
+  const playedAt: Array<[string, number]> = []
+  const sound = (el: HTMLAudioElement): number => (el.muted ? 0 : el.volume)
+  async function call() {
+    playedAt.length = 0
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    return { voice, lockIn: useLockInStore(), ann: arrives('A', 'ann'), bob: arrives('A', 'bob') }
+  }
+
+  it('F1: applies to audio already playing, with `muted` and not only the volume', async () => {
+    const { lockIn, ann, bob } = await call()
+    lockIn.start(['ann'])
+    await tick()
+    expect([ann.muted, ann.volume, bob.muted]).toEqual([false, 1, true])
+    lockIn.toggleMute('others')
+    await tick()
+    expect([sound(ann), sound(bob)]).toEqual([1, 0.3])
+    lockIn.stop()
+    await tick()
+    expect([sound(ann), sound(bob)]).toEqual([1, 1])
+  })
+
+  it('muting one person for yourself applies at once, and only to them', async () => {
+    const { ann, bob } = await call()
+    useAudioStore().toggleParticipantMute('ann')
+    await tick()
+    expect([sound(ann), sound(bob)]).toEqual([0, 1])
+    useAudioStore().toggleParticipantMute('ann')
+    await tick()
+    expect([sound(ann), sound(bob)]).toEqual([1, 1])
+  })
+
+  it('F3: someone who joins later is silent from their first sound', async () => {
+    const { lockIn } = await call()
+    lockIn.start(['ann'])
+    arrives('A', 'cy')
+    expect(playedAt.at(-1)).toEqual(['cy', 0])
+  })
+
+  it('F4: deafen wins, and undeafening returns to the mix', async () => {
+    const { voice, lockIn, ann, bob } = await call()
+    lockIn.start(['ann'])
+    lockIn.setVolume('others', 0.2)
+    await voice.toggleDeafen()
+    await tick()
+    expect([ann.muted, bob.muted]).toEqual([true, true])
+    lockIn.setVolume('others', 0.4)
+    await tick()
+    expect([ann.muted, bob.muted]).toEqual([true, true])
+    await voice.toggleDeafen()
+    await tick()
+    expect([sound(ann), sound(bob)]).toEqual([1, 0.4])
+  })
+
+  it('F5: someone chosen who drops out and returns is still chosen', async () => {
+    const { lockIn } = await call()
+    lockIn.start(['ann'])
+    room('A').remoteParticipants.delete('ann')
+    room('A').emit('participantDisconnected')
+    await tick()
+    expect(lockIn.on).toBe(true)
+    arrives('A', 'ann', 'ann-2')
+    expect(playedAt.at(-1)).toEqual(['ann', 1])
+  })
+
+  it('F5: a reconnect keeps it', async () => {
+    const { lockIn } = await call()
+    lockIn.start(['ann'])
+    room('A').emit('reconnecting')
+    room('A').emit('reconnected')
+    await tick()
+    expect(lockIn.on).toBe(true)
+  })
+
+  it.each([
+    ['leaving', (): void => useVoiceStore().leave()],
+    ['switching channel', (): void => void useVoiceStore().join('B')],
+    ['being removed', (): void => room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED)],
+  ])('F5: %s ends it', async (_, end) => {
+    const { lockIn } = await call()
+    lockIn.start(['ann'])
+    end()
+    await tick()
+    expect(lockIn.on).toBe(false)
+    expect(lockIn.picks).toEqual(['ann'])
+  })
+
+  it('clicking the channel you are already in does not end it', async () => {
+    const { voice, lockIn } = await call()
+    lockIn.start(['ann'])
+    await voice.join('A')
+    expect(lockIn.on).toBe(true)
+  })
+
+  it('F7: tells neither the server nor LiveKit', async () => {
+    const { lockIn } = await call()
+    h.log.length = 0
+    h.lastReport = null
+    const fetched = vi.fn<() => void>()
+    vi.stubGlobal('fetch', fetched)
+    const local = room('A').localParticipant
+    const mic = vi.spyOn(local, 'setMicrophoneEnabled')
+    // One at a time: together, on-and-off would look like no change.
+    for (const step of [
+      () => lockIn.start(['ann']),
+      () => lockIn.toggleMute('others'),
+      () => lockIn.setVolume('chosen', 0.5),
+      () => lockIn.togglePick('bob'),
+      () => lockIn.stop(),
+    ]) {
+      step()
+      await tick()
+    }
+    expect([h.log, h.lastReport, fetched.mock.calls, mic.mock.calls]).toEqual([[], null, [], []])
+  })
+
+  it('shows who a moderator muted apart from who muted themselves', async () => {
+    const { voice } = await call()
+    room('A').remoteParticipants.set('cy', { sid: 'cy', identity: 'cy', permissions: { canPublish: false }, trackPublications: new Map(), getTrackPublication: () => undefined })
+    room('A').remoteParticipants.set('dee', { sid: 'dee', identity: 'dee', permissions: { canPublish: true }, trackPublications: new Map(), getTrackPublication: () => ({ isMuted: true }) })
+    room('A').emit('trackMuted')
+    expect(voice.remoteViews.map((v) => [v.identity, v.micMuted, v.moderatorMuted])).toEqual([
+      ['ann', false, false],
+      ['bob', false, false],
+      ['cy', true, true],
+      ['dee', true, false],
+    ])
   })
 })
 

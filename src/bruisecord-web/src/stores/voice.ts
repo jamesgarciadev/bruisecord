@@ -21,6 +21,7 @@ import {
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useLockInStore } from '@/stores/lockIn'
 import { useNoticesStore } from '@/stores/notices'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
@@ -112,6 +113,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const auth = useAuthStore()
   const guilds = useGuildsStore()
   const notices = useNoticesStore()
+  const lockIn = useLockInStore()
 
   // ---- connection state ----
   const status = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'>('idle')
@@ -188,6 +190,7 @@ export const useVoiceStore = defineStore('voice', () => {
         speaking: activeSpeakers.value.has(p.sid),
         // Someone muted by a moderator has no mic track at all.
         micMuted: micIsMuted(p) || p.permissions?.canPublish === false,
+        moderatorMuted: p.permissions?.canPublish === false,
       }
     })
   })
@@ -196,7 +199,9 @@ export const useVoiceStore = defineStore('voice', () => {
 
   // ---- audio output routing ----
   function applyOutputTo(el: HTMLAudioElement, identity: string): void {
-    el.volume = deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
+    const volume = deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
+    el.volume = volume
+    el.muted = volume === 0 // iPhone browsers are known to ignore `volume`, but not this
     if (audio.outputDeviceId && 'setSinkId' in el) {
       const sinkEl = el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }
       void sinkEl.setSinkId(audio.outputDeviceId).catch(() => undefined)
@@ -298,6 +303,7 @@ export const useVoiceStore = defineStore('voice', () => {
   function endSession(error?: string): void {
     const s = current
     if (!s) return
+    lockIn.stop()
     const wasInRoom = room.value !== null
     if (wasInRoom) {
       // Remember where we were so the UI can show a brief "left X" confirmation.
@@ -324,6 +330,7 @@ export const useVoiceStore = defineStore('voice', () => {
   async function join(id: string): Promise<void> {
     // No-op only when already in — or actively connecting to — this exact channel.
     if (current?.channelId === id) return
+    lockIn.stop() // it belongs to one call
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     if (room.value) chimeLeave() // channel switch
     await startSession(id, false)
@@ -727,15 +734,6 @@ export const useVoiceStore = defineStore('voice', () => {
     reportVoiceState() // §6.3 step 6
   }
 
-  // ---- per-participant volume helpers (UI slider binds to these) ----
-  function participantVolPct(identity: string): number {
-    return Math.round(audio.participantVolume(identity) * 100)
-  }
-
-  function setParticipantVol(identity: string, pct: number): void {
-    audio.setParticipantVolume(identity, pct / 100)
-  }
-
   // ---- live audio controls (react to the audio store) ----
   // Input gain: live on the gain pipeline. Moving away from normal level during a call rebuilds
   // the mic once, because the SDK pipeline has no gain node; after that the slider is live.
@@ -762,9 +760,15 @@ export const useVoiceStore = defineStore('voice', () => {
     },
   )
 
-  // Output routing + master / per-participant volumes apply live to attached elements.
+  // Output routing + master / per-participant / Lock In volumes apply live to attached elements.
   watch(
-    [() => audio.outputDeviceId, () => audio.masterVolume, () => audio.participantVolumes],
+    [
+      () => audio.outputDeviceId,
+      () => audio.masterVolume,
+      () => audio.participantVolumes,
+      () => audio.participantMutes,
+      () => [lockIn.on, lockIn.picks, lockIn.bars],
+    ],
     () => applyOutputToAll(),
     { deep: true },
   )
@@ -793,7 +797,5 @@ export const useVoiceStore = defineStore('voice', () => {
     toggleMic,
     toggleDeafen,
     enableSound,
-    participantVolPct,
-    setParticipantVol,
   }
 })

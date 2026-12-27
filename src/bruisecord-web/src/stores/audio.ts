@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
+import { useLockInStore } from '@/stores/lockIn'
+
 // Central audio settings store (Phase 2 voice). Ported from
 // reference/legacy-voice/web/lib/audioSettings.ts — same localStorage key, same
 // clamp/guard semantics — converted from a reactive() singleton to a Pinia setup
@@ -19,6 +21,8 @@ export interface AudioSettings {
   masterVolume: number
   /** identity -> 0..1 per-remote-participant playback volume (absent = 1) */
   participantVolumes: Record<string, number>
+  /** identities this user muted for themselves; their volume is kept */
+  participantMutes: Record<string, boolean>
   /** Play a chime when joining / leaving a voice channel (lib/sounds.ts) */
   connectionSounds: boolean
   /** 0..1 - chime volume; its own track, independent of masterVolume (interface sounds vs voice). */
@@ -40,6 +44,7 @@ function load(): AudioSettings {
     inputGain: 1,
     masterVolume: 1,
     participantVolumes: {},
+    participantMutes: {},
     connectionSounds: true,
     soundsVolume: 1,
     noiseSuppression: true,
@@ -55,6 +60,8 @@ function load(): AudioSettings {
       masterVolume: clamp(p.masterVolume ?? 1, 0, 1),
       participantVolumes:
         p.participantVolumes && typeof p.participantVolumes === 'object' ? p.participantVolumes : {},
+      participantMutes:
+        p.participantMutes && typeof p.participantMutes === 'object' ? p.participantMutes : {},
       connectionSounds: p.connectionSounds !== false,
       soundsVolume: clamp(p.soundsVolume ?? 1, 0, 1),
       noiseSuppression: p.noiseSuppression !== false,
@@ -66,12 +73,14 @@ function load(): AudioSettings {
 
 export const useAudioStore = defineStore('audio', () => {
   const initial = load()
+  const lockIn = useLockInStore()
 
   const inputDeviceId = ref(initial.inputDeviceId)
   const outputDeviceId = ref(initial.outputDeviceId)
   const inputGain = ref(initial.inputGain)
   const masterVolume = ref(initial.masterVolume)
   const participantVolumes = ref<Record<string, number>>(initial.participantVolumes)
+  const participantMutes = ref<Record<string, boolean>>(initial.participantMutes)
   const connectionSounds = ref(initial.connectionSounds)
   const soundsVolume = ref(initial.soundsVolume)
   const noiseSuppression = ref(initial.noiseSuppression)
@@ -84,6 +93,7 @@ export const useAudioStore = defineStore('audio', () => {
         inputGain: inputGain.value,
         masterVolume: masterVolume.value,
         participantVolumes: participantVolumes.value,
+        participantMutes: participantMutes.value,
         connectionSounds: connectionSounds.value,
         soundsVolume: soundsVolume.value,
         noiseSuppression: noiseSuppression.value,
@@ -97,7 +107,7 @@ export const useAudioStore = defineStore('audio', () => {
   // One deep watch for the app's lifetime persists every mutation (including nested
   // per-participant volume edits). Mirrors the legacy singleton's deep watch.
   watch(
-    [inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes, connectionSounds, soundsVolume, noiseSuppression],
+    [inputDeviceId, outputDeviceId, inputGain, masterVolume, participantVolumes, participantMutes, connectionSounds, soundsVolume, noiseSuppression],
     () => save(),
     {
       deep: true,
@@ -108,17 +118,30 @@ export const useAudioStore = defineStore('audio', () => {
     return clamp(participantVolumes.value[identity] ?? 1, 0, 1)
   }
 
+  /** Moving the slider of someone muted unmutes them. */
   function setParticipantVolume(identity: string, v: number): void {
     participantVolumes.value[identity] = clamp(v, 0, 1)
+    delete participantMutes.value[identity]
+  }
+
+  /** Muted by this user, for this user only. */
+  function participantMuted(identity: string): boolean {
+    return participantMutes.value[identity] === true
+  }
+
+  function toggleParticipantMute(identity: string): void {
+    if (participantMuted(identity)) delete participantMutes.value[identity]
+    else participantMutes.value[identity] = true
   }
 
   function forgetParticipantVolume(identity: string): void {
     delete participantVolumes.value[identity]
   }
 
-  /** Effective playback volume for one remote participant (master x per-participant). */
+  /** Effective playback volume for one remote participant (master x per-participant x Lock In group). */
   function effectiveVolume(identity: string): number {
-    return clamp(masterVolume.value * participantVolume(identity), 0, 1)
+    if (participantMuted(identity)) return 0
+    return clamp(masterVolume.value * participantVolume(identity) * lockIn.gainFor(identity), 0, 1)
   }
 
   function setInputDevice(deviceId: string): void {
@@ -173,12 +196,15 @@ export const useAudioStore = defineStore('audio', () => {
     inputGain,
     masterVolume,
     participantVolumes,
+    participantMutes,
     connectionSounds,
     soundsVolume,
     noiseSuppression,
     // per-participant volume
     participantVolume,
     setParticipantVolume,
+    participantMuted,
+    toggleParticipantMute,
     forgetParticipantVolume,
     effectiveVolume,
     // setters
