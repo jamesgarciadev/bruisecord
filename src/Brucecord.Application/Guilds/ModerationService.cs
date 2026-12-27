@@ -14,6 +14,12 @@ public record MemberUpdateResult(MemberDto Member, bool Applied);
 public record AuditLogEntryDto(Guid Id, Guid ActorId, string Action, Guid? TargetUserId, Guid? ChannelId,
     string? Reason, JsonElement Changes, DateTime CreatedAt);
 
+/// <summary>`FromChannelId`: which of their calls to move.</summary>
+public record MoveMemberRequest(Guid FromChannelId, Guid ToChannelId);
+
+/// <summary>`Outcome`: moved, left, returned or unknown (see <see cref="MoveOutcome"/>).</summary>
+public record MoveMemberResult(string Outcome);
+
 public record AuditQuery(Guid? Actor, string? Action, Guid? ChannelId, Guid? Before);
 
 /// <summary>Shares its unit of work with <see cref="IGuildsRepository"/>: that one's SaveChanges saves both.</summary>
@@ -41,10 +47,11 @@ public static class AuditActions
     public const string Deafen = "member.server_deafen";
     public const string Undeafen = "member.server_undeafen";
     public const string Disconnect = "member.voice_disconnect";
+    public const string Move = "member.voice_move";
     public const string Kick = "member.kick";
     public const string RoleUpdate = "member.role_update";
 
-    public static readonly string[] Voice = [Mute, Unmute, Deafen, Undeafen, Disconnect];
+    public static readonly string[] Voice = [Mute, Unmute, Deafen, Undeafen, Disconnect, Move];
 }
 
 /// <summary>
@@ -57,6 +64,7 @@ public class ModerationService(
     IRealtimeGateway gateway,
     PresenceService presence,
     VoiceEnforcer voice,
+    VoiceMover mover,
     UserLocks locks)
 {
     private const int AuditPage = 50;
@@ -130,6 +138,55 @@ public class ModerationService(
         if (!complete) throw new AppException(502, "The voice server can't be reached. They may still be in the call.");
         if (ended.Count == 0) throw new AppException(409, "That person isn't in a voice channel here.");
     }
+
+    /// <summary>
+    /// Moves someone from one voice channel to another and waits for the result. <paramref name="fromId"/> is
+    /// named because they can be in several. Never lifts a mute: that is checked again when they arrive.
+    /// </summary>
+    public async Task<MoveOutcome> MoveAsync(Guid actorId, Guid guildId, Guid targetId, Guid fromId, Guid toId,
+        string? reason, CancellationToken ct = default)
+    {
+        GuildMember actor, target;
+        Channel from, to;
+        VoiceMover.Move move;
+        var claimed = false;
+        try
+        {
+            using (await locks.AcquireAsync(targetId, ct))
+            {
+                (actor, target) = await LoadAsync(actorId, guildId, targetId, ct);
+                RequireRank(actor, target, GuildRole.Moderator);
+                from = await VoiceChannelAsync(guildId, fromId, ct);
+                to = await VoiceChannelAsync(guildId, toId, ct);
+                if (fromId == toId) throw new AppException(400, "They are already in that channel.");
+                claimed = locks.TryBeginMove(guildId, targetId);
+                if (!claimed) throw new AppException(409, "Someone is already moving that person.");
+                try
+                {
+                    move = await mover.StartLockedAsync(targetId, fromId, toId)
+                           ?? throw new AppException(409, "That person isn't in that channel any more.");
+                }
+                catch (VoiceServerUnavailableException)
+                {
+                    throw new AppException(502, "The voice server can't be reached. Nobody was moved.");
+                }
+            }
+            var outcome = await mover.FinishAsync(move);
+            Log(actor, target, AuditActions.Move, reason,
+                new { from = from.Name, to = to.Name, outcome = outcome.ToString().ToLowerInvariant() }, fromId);
+            await repo.SaveChangesAsync(CancellationToken.None);
+            return outcome;
+        }
+        finally
+        {
+            if (claimed) locks.EndMove(guildId, targetId);
+        }
+    }
+
+    private async Task<Channel> VoiceChannelAsync(Guid guildId, Guid channelId, CancellationToken ct) =>
+        await repo.FindChannelAsync(channelId, ct) is { Type: ChannelType.Voice } c && c.GuildId == guildId
+            ? c
+            : throw new AppException(400, "That isn't a voice channel in this server.");
 
     /// <summary>Removes the member and the invites they made. Also not a ban.</summary>
     public async Task KickAsync(Guid actorId, Guid guildId, Guid targetId, string? reason, CancellationToken ct = default)

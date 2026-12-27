@@ -8,6 +8,7 @@ using Brucecord.Application.Guilds;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
 using Brucecord.Infrastructure;
+using Brucecord.Infrastructure.Voice;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,6 +35,9 @@ public class ModerationWorld : IAsyncLifetime
     private readonly RedisContainer _redis = new RedisBuilder("redis:7").Build();
     public WebApplicationFactory<Program> Api { get; private set; } = null!;
     public FakeVoiceServer Voice { get; } = new();
+    public FlakyLiveStore Live { get; private set; } = null!;
+    /// <summary>The real limits, five times faster.</summary>
+    public static readonly VoiceMoveTimings Timings = new(new VoiceMoveTimings().Leave / 5, new VoiceMoveTimings().Arrive / 5, TimeSpan.FromMilliseconds(40));
 
     public async Task InitializeAsync()
     {
@@ -49,6 +53,10 @@ public class ModerationWorld : IAsyncLifetime
             {
                 s.RemoveAll<IVoiceRoomAdmin>();
                 s.AddSingleton<IVoiceRoomAdmin>(Voice);
+                s.RemoveAll<VoiceMoveTimings>();
+                s.AddSingleton(Timings);
+                s.RemoveAll<IVoiceLiveStore>();
+                s.AddSingleton<IVoiceLiveStore>(sp => Live = new FlakyLiveStore(ActivatorUtilities.CreateInstance<RedisVoiceLiveStore>(sp)));
                 // The periodic sweep is called by the tests that need it.
                 foreach (var d in s.Where(d => d.ServiceType == typeof(IHostedService)
                                                && d.ImplementationType?.Assembly == typeof(Program).Assembly).ToList())
@@ -56,6 +64,7 @@ public class ModerationWorld : IAsyncLifetime
             });
         });
         await Db(db => db.Database.MigrateAsync());
+        Api.Services.GetRequiredService<IVoiceLiveStore>(); // sets Live
     }
 
     public async Task DisposeAsync()
@@ -145,6 +154,9 @@ public class ModerationWorld : IAsyncLifetime
     public Task<HttpResponseMessage> Disconnect(User actor, TestGuild g, User target) =>
         Client(actor).PostAsync($"/api/guilds/{g.Id}/members/{target.Id}/voice/disconnect", null);
 
+    public Task<HttpResponseMessage> Move(User actor, TestGuild g, User target, Guid from, Guid to) =>
+        Client(actor).PostAsJsonAsync($"/api/guilds/{g.Id}/members/{target.Id}/voice/move", new { fromChannelId = from, toChannelId = to });
+
     public Task<HttpResponseMessage> Kick(User actor, TestGuild g, User target) =>
         Client(actor).DeleteAsync($"/api/guilds/{g.Id}/members/{target.Id}");
 
@@ -212,7 +224,7 @@ public sealed class TestGateway : IAsyncDisposable
     [
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
-        "channel.deleted", "voice.state.updated", "voice.disconnected",
+        "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved",
     ];
 
     private readonly HubConnection _hub;
@@ -235,6 +247,23 @@ public sealed class TestGateway : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _hub.DisposeAsync();
+}
+
+/// <summary>The real Redis store, whose removals can be made to fail.</summary>
+public class FlakyLiveStore(IVoiceLiveStore real) : IVoiceLiveStore
+{
+    /// <summary>How many of the next removals fail.</summary>
+    public int FailRemovals { get; set; }
+
+    public Task SetAsync(Guid userId, LiveLocation location, CancellationToken ct = default) => real.SetAsync(userId, location, ct);
+    public Task<LiveLocation?> GetAsync(Guid userId, CancellationToken ct = default) => real.GetAsync(userId, ct);
+
+    public Task RemoveAsync(Guid userId, CancellationToken ct = default)
+    {
+        if (FailRemovals <= 0) return real.RemoveAsync(userId, ct);
+        FailRemovals--;
+        throw new StackExchange.Redis.RedisConnectionException(StackExchange.Redis.ConnectionFailureType.SocketFailure, "test");
+    }
 }
 
 /// <summary>Behaves like LiveKit's room service, and can be unreachable or slow.</summary>

@@ -535,7 +535,7 @@ Base: `/api` · JSON · camelCase · errors as RFC 7807 Problem Details.
 | DELETE | `/guilds/{id}/members/@me` | Leave |
 | DELETE | `/guilds/{id}/members/{userId}` | Kick |
 | POST | `/guilds/{id}/members/{userId}/voice/disconnect` | Mod disconnect |
-| POST | `/guilds/{id}/members/{userId}/voice/move` | `{ channelId }` |
+| POST | `/guilds/{id}/members/{userId}/voice/move` | `{ fromChannelId, toChannelId }` → `{ outcome: 'moved' \| 'left' \| 'returned' \| 'unknown' }`, after up to 10 s; 409 while another move of that person is running |
 | GET / POST | `/guilds/{id}/channels` | |
 | PATCH / DELETE | `/channels/{id}` | |
 | PATCH | `/guilds/{id}/channels/positions` | Bulk reorder `[{id, position, parentId}]` |

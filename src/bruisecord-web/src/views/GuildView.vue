@@ -189,7 +189,7 @@ function sidebarVoiceRows(c: ChannelDto): Array<{ key: string; userId: string; n
 
 // ---- moderation (docs/moderation-design.md, slice B) --------------------------
 
-const memberMenu = ref<{ userId: string; x: number; y: number } | null>(null)
+const memberMenu = ref<{ userId: string; channelId: string | null; x: number; y: number } | null>(null)
 const kickTarget = ref<MemberDto | null>(null)
 const serverSettingsOpen = ref(false)
 const memberById = (id: string): MemberDto | undefined =>
@@ -201,18 +201,23 @@ function canModerate(userId: string): boolean {
   return m !== undefined && canActOn(myMember.value, m, 'Moderator')
 }
 
-function openMemberMenu(userId: string, e: MouseEvent): void {
+/** `channelId`: the voice channel they were clicked in. They can be in several. */
+function openMemberMenu(userId: string, e: MouseEvent, channelId = voiceChannelOf(userId)): void {
   if (!canModerate(userId)) return // nothing to offer: leave the browser's own menu alone
   e.preventDefault()
   // The keyboard's menu key and a tap on "more" have no useful pointer position.
   const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  memberMenu.value = { userId, x: e.clientX || box.left, y: e.clientY || box.bottom }
+  memberMenu.value = { userId, channelId, x: e.clientX || box.left, y: e.clientY || box.bottom }
 }
 
-function inVoiceHere(userId: string): boolean {
-  const here = guilds.workspace?.channels ?? []
-  if (guilds.voiceStates[userId]?.guildId === guildId.value) return true
-  return here.some((c) => c.id === voice.channelId) && voice.participants.some((p) => p.identity === userId)
+const voiceChannels = computed(() => guilds.workspace?.channels.filter((c) => c.type === 'voice') ?? [])
+
+/** Their voice channel in this server, if any. */
+function voiceChannelOf(userId: string): string | null {
+  const id = voice.participants.some((p) => p.identity === userId)
+    ? voice.channelId
+    : guilds.voiceStates[userId]?.channelId
+  return voiceChannels.value.find((c) => c.id === id)?.id ?? null
 }
 
 const micLabel = computed(() =>
@@ -635,7 +640,7 @@ onUnmounted(() => {
                 v-for="p in sidebarVoiceRows(c)"
                 :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
-                @contextmenu="openMemberMenu(p.userId, $event)"
+                @contextmenu="openMemberMenu(p.userId, $event, c.id)"
               >
                 <span
                   class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
@@ -683,7 +688,7 @@ onUnmounted(() => {
                 v-for="p in sidebarVoiceRows(c)"
                 :key="p.key"
                 class="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs"
-                @contextmenu="openMemberMenu(p.userId, $event)"
+                @contextmenu="openMemberMenu(p.userId, $event, c.id)"
               >
                 <span
                   class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-composer text-[9px] font-bold"
@@ -879,7 +884,7 @@ onUnmounted(() => {
               :key="p.sid"
               class="flex items-center gap-2 rounded-lg bg-floating px-3 py-2"
               :class="p.speaking ? 'ring-2 ring-status-online' : ''"
-              @contextmenu="openMemberMenu(p.identity, $event)"
+              @contextmenu="openMemberMenu(p.identity, $event, activeChannel.id)"
             >
               <span
                 class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-composer text-[10px] font-bold"
@@ -1199,7 +1204,8 @@ onUnmounted(() => {
       v-if="memberMenu && menuMember && myMember"
       :me="myMember"
       :member="menuMember"
-      :in-voice="inVoiceHere(menuMember.userId)"
+      :channel-id="memberMenu.channelId"
+      :voice-channels="voiceChannels"
       :x="memberMenu.x"
       :y="memberMenu.y"
       @kick="kickTarget = menuMember ?? null"

@@ -1,6 +1,6 @@
 # Moderation design (Phase 3, part 1)
 
-Status: **final for slice A** (@claude, 2026-12-28, v3: M17 and M18 added). Slices A and B are built; C is next.
+Status: **final for slice A** (@claude, 2026-12-28, v3: M17 and M18 added). Slices A, B and C are built.
 Bible sections: §5.3, §6.3, §6.4, §8.2, §9, §10. Where this differs, the bible gets updated with the code
 (list at the end).
 
@@ -186,6 +186,9 @@ Against a real LiveKit server, in the browser harness (rule 1 can't be proven wi
   The mute button is locked, with the tooltip "Muted by a moderator". The saved self-mute setting is untouched.
 - When it is lifted: start the mic again through `updateMic`, following the saved setting. Someone who had
   muted themselves stays muted. Someone who hadn't goes live, with the unmute sound and a notice.
+- Switching from a channel where a moderator had them muted or deafened to one where they can talk: once the mic is
+  live, the unmute sound and "Your microphone is on in this channel." It doesn't say a moderator unmuted them,
+  because it may just be another server. The same restriction in both channels isn't announced twice.
 - `canSubscribe` false: the same for the deafen button.
 - Removed by a moderator (`voice.disconnected`, or LiveKit reason `PARTICIPANT_REMOVED`): say so plainly.
   No error state and no automatic rejoin.
@@ -204,13 +207,39 @@ LiveKit's own `MoveParticipant` isn't implemented in the self-hosted server, so 
 2. Send `voice.moved { fromChannelId, toChannelId }` to the person.
 3. The tab that is in `fromChannelId` calls the existing `join(toChannelId)`. Other tabs ignore it. This reuses
    the tested switching code, and the person's mute settings carry over.
-4. The API waits up to 3 s for them to leave the old room, then removes them from it. An unresponsive or
-   modified client can't stay behind.
-5. Audit `member.voice_move` with both channels. If they didn't arrive, the moderator sees "disconnected, didn't
-   join the new channel".
+4. The API asks LiveKit, not the person's app, how it went. Counted from sending the event they have **5 s to
+   leave** the old channel, after which that connection is removed, and **10 s to arrive** in the new one.
+5. One audit entry, `member.voice_move`, written at the end with both channel names and the real result. The
+   moderator gets the same answer: `moved`; `left` (out of the old channel, never arrived); `returned` (left and came
+   back); `unknown` (LiveKit couldn't be asked).
+
+`POST /api/guilds/{id}/members/{userId}/voice/move { fromChannelId, toChannelId }` (Moderator+). Rules:
+
+- **The request names the channel to move from.** Someone can be in several.
+- **Never hold the person's lock while waiting.** The check that runs when they join the new channel needs it.
+  Lock, check, send, unlock, wait, then lock again and look again before removing anyone.
+- **Only the connection that was there at the start is removed** (by LiveKit's connection ID). A different one means
+  they left and came back. **Known limit:** a modified app could reconnect on purpose to dodge a move. The moderator
+  is told they came back, and can disconnect or kick them.
+- **Every move that was sent is logged**, even if LiveKit or Redis fails afterwards. (Not if the database does.)
+- A connection that was already in the target, in another tab, isn't an arrival.
+- **One move per person per server at a time.** A second moderator gets a 409 straight away. The claim is in memory,
+  like the lock: one API instance.
 
 No token in the event: the client asks for one as usual, so there is only one way to get in. When channel locks
 arrive, a move will need a short one-time pass for a locked or full channel.
+
+Tests, with the time limits five times shorter (the real values have a test of their own):
+
+- **M19** In two channels on one server, only the named one is left; other tabs ignore the event.
+- **M20** A server-muted person is still muted on arrival, and neither that check nor another moderator waits.
+- **M21** An app that ignores the move is removed from the old channel after 5 s, not before.
+- **M22** Someone who leaves and rejoins the old channel during the wait isn't removed.
+- **M23** Arriving after 8 s counts as moved.
+- **M24** Two moderators at once: one move, one 409, and the person ends up in one channel.
+
+`tests/voice-harness/run-moderation-ui.mjs` clicks through all of slices A to C in a headless browser. It doesn't check
+sound; M11 and M12 do.
 
 ## Bible changes to make with the code
 

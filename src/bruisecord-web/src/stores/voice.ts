@@ -83,6 +83,13 @@ interface Session {
   micRevoked: boolean
   /** One automatic rejoin if our own unfinished close may get us kicked as a duplicate. */
   mayRejoin: boolean
+  /** The moderator's restriction in the channel we came from, until the user knows how this one differs. */
+  cameFrom: Restriction | null
+}
+
+interface Restriction {
+  muted: boolean
+  deaf: boolean
 }
 
 /** Resolves true if `p` settles within `ms`, false if the limit is hit first. */
@@ -334,8 +341,12 @@ export const useVoiceStore = defineStore('voice', () => {
       micSentMuted: true,
       micRevoked: false,
       mayRejoin: false,
+      cameFrom: null,
     }
     const old = current
+    // Read before clearRoomState() resets it. A channel left before it was fully joined passes on what it was given.
+    const here = { muted: serverMuted.value, deaf: serverDeafened.value }
+    s.cameFrom = here.muted || here.deaf ? here : (old?.cameFrom ?? null)
     current = s // before closing the old room, so its Disconnected event is already stale
     if (old) retire(old)
     clearRoomState()
@@ -367,14 +378,26 @@ export const useVoiceStore = defineStore('voice', () => {
     if (!isRejoin) chimeJoin()
     reportVoiceState() // §6.3 step 6: don't wait for the mic prompt to show up in the channel
     s.micRestart = true
-    await followPermissions(s, r) // the token may already carry a moderator's mute
+    await followPermissions(s, r, s.cameFrom) // the token may already carry a moderator's mute
     await updateMic(s, r)
+    if (current !== s) return
+    // They may have got used to talking freely while a moderator had them muted. This doesn't say that a
+    // moderator unmuted them: it may just be another server.
+    if (s.cameFrom && !serverMuted.value && s.mic && !s.micSentMuted) {
+      notices.show('Your microphone is on in this channel.')
+      if (audio.connectionSounds) playUnmuteTone()
+    }
+    s.cameFrom = null
   }
 
   // ---- moderation (docs/moderation-design.md, slice B) ----
 
-  /** Follow what LiveKit currently lets us do. Does nothing if that hasn't changed. */
-  async function followPermissions(s: Session, r: Room): Promise<void> {
+  /**
+   * Follow what LiveKit currently lets us do. Does nothing if that hasn't changed.
+   * `known`: the restriction in the channel we came from. Meeting the same one again isn't news, and
+   * announcing it would hide "a moderator moved you".
+   */
+  async function followPermissions(s: Session, r: Room, known?: Restriction | null): Promise<void> {
     const allowed = r.localParticipant.permissions
     const muted = allowed?.canPublish === false
     const deaf = allowed?.canSubscribe === false
@@ -385,8 +408,10 @@ export const useVoiceStore = defineStore('voice', () => {
     if (muted) s.micRevoked = true
 
     if ((muted && !wasMuted) || (deaf && !wasDeaf)) {
-      notices.show(deaf ? 'A moderator deafened you.' : 'A moderator muted you.')
-      if (audio.connectionSounds) (deaf ? playDeafenTone : playMuteTone)()
+      if (known?.muted !== muted || known?.deaf !== deaf) {
+        notices.show(deaf ? 'A moderator deafened you.' : 'A moderator muted you.')
+        if (audio.connectionSounds) (deaf ? playDeafenTone : playMuteTone)()
+      }
       await updateMic(s, r)
       return
     }
@@ -418,6 +443,18 @@ export const useVoiceStore = defineStore('voice', () => {
       if (!e || e.channelId !== (current?.channelId ?? endedChannel)) return
       if (current) removalReason = e.reason
       else explainRemoval(e.reason)
+    },
+    { flush: 'sync' },
+  )
+
+  // Moving is an ordinary switch, so the mute settings carry over and a token is needed as usual.
+  watch(
+    () => guilds.voiceMoved,
+    (e) => {
+      if (!e || e.fromChannelId !== current?.channelId) return
+      const name = guilds.channels.find((c) => c.id === e.toChannelId)?.name
+      void join(e.toChannelId)
+      notices.show(`A moderator moved you to ${name ?? 'another channel'}.`)
     },
     { flush: 'sync' },
   )

@@ -23,6 +23,8 @@ public static class DependencyInjection
         services.AddScoped<VoiceEnforcer>();
         services.AddScoped<IVoiceCalls>(sp => sp.GetRequiredService<VoiceEnforcer>());
         services.AddScoped<ModerationService>();
+        services.AddScoped<VoiceMover>();
+        services.AddSingleton(new VoiceMoveTimings());
         services.AddSingleton<UserLocks>();
         services.AddScoped<InviteService>();
         services.AddSingleton<PresenceService>();

@@ -45,6 +45,7 @@ dev-web.log
 
 # --- Voice harness runtime artifacts (tests/voice-harness; generated, never commit) ---
 tests/voice-harness/creds.json
+tests/voice-harness/creds-*.json
 tests/voice-harness/profile-*/
 tests/voice-harness/results-*.json
 tests/voice-harness/*.wav

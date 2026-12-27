@@ -21,6 +21,9 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections
     public Task VoiceDisconnectedAsync(Guid userId, Guid channelId, string reason) =>
         hub.Clients.Group($"user:{userId}").SendAsync("voice.disconnected", new { channelId, reason });
 
+    public Task VoiceMovedAsync(Guid userId, Guid fromChannelId, Guid toChannelId) =>
+        hub.Clients.Group($"user:{userId}").SendAsync("voice.moved", new { fromChannelId, toChannelId });
+
     public Task JoinGuildAsync(Guid userId, Guid guildId) => Task.WhenAll(
         connections.Of(userId).Select(c => hub.Groups.AddToGroupAsync(c, $"guild:{guildId}")));
     public Task LeaveGuildAsync(Guid userId, Guid guildId) => Task.WhenAll(

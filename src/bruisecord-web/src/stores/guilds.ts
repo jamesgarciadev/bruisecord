@@ -34,6 +34,8 @@ export const useGuildsStore = defineStore('guilds', () => {
   const voiceStates = ref<Record<string, VoiceStateDto>>({}) // keyed by userId (§5.8)
   /** Why the server last ended our call (§8.2 voice.disconnected); the voice store explains it. */
   const voiceDisconnected = ref<GatewayEvents['voice.disconnected'] | null>(null)
+  /** A moderator is moving us (§8.2 voice.moved); the voice store follows it. */
+  const voiceMoved = ref<GatewayEvents['voice.moved'] | null>(null)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
 
@@ -174,6 +176,9 @@ export const useGuildsStore = defineStore('guilds', () => {
       dropGuild(m.guildId)
       if (name) useNoticesStore().show(`You're no longer a member of ${name}.`)
     })
+    on('voice.moved', (e) => {
+      voiceMoved.value = e
+    })
     on('voice.disconnected', (e) => {
       voiceDisconnected.value = e
     })
@@ -231,6 +236,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     presence,
     voiceStates,
     voiceDisconnected,
+    voiceMoved,
     activeGuildId,
     connected,
     workspace,

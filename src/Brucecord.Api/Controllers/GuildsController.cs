@@ -56,6 +56,15 @@ public class GuildsController(GuildService guilds, ChannelService channels, Invi
     public Task<IActionResult> Disconnect(Guid guildId, Guid userId, CancellationToken ct) =>
         AttemptAsync(async () => { await moderation.DisconnectAsync(CurrentUserId, guildId, userId, AuditReason(), ct); return NoContent(); });
 
+    // POST /api/guilds/{id}/members/{userId}/voice/move — Moderator+. Answers when the move is over (up to 10 s).
+    [HttpPost("api/guilds/{guildId:guid}/members/{userId:guid}/voice/move")]
+    public Task<IActionResult> Move(Guid guildId, Guid userId, [FromBody] MoveMemberRequest req, CancellationToken ct) =>
+        AttemptAsync(async () =>
+        {
+            var outcome = await moderation.MoveAsync(CurrentUserId, guildId, userId, req.FromChannelId, req.ToChannelId, AuditReason(), ct);
+            return Ok(new MoveMemberResult(outcome.ToString().ToLowerInvariant()));
+        });
+
     // GET /api/guilds/{id}/audit-log?actor=&action=&channelId=&before= — Moderator+, newest first, 50 at a time
     [HttpGet("api/guilds/{guildId:guid}/audit-log")]
     public Task<IActionResult> AuditLog(Guid guildId, [FromQuery] Guid? actor, [FromQuery(Name = "action")] string? auditAction,

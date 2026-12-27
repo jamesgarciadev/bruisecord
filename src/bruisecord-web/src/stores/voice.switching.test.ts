@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DisconnectReason } from 'livekit-client'
 
+import { playUnmuteTone } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
@@ -1314,6 +1315,102 @@ describe.each(micPaths)('muted by a moderator — $name', ({ gain }) => {
     expect(voice.warnMsg).toBe('')
   })
 
+  const LIVE_HERE = 'Your microphone is on in this channel.'
+
+  it.each([
+    ['muted', true],
+    ['deafened', false],
+  ])('%s, then switching to where they are not: says the mic is on, once it is', async (_, canSubscribe) => {
+    const voice = await enter('A')
+    room('A').restrict(false, canSubscribe)
+    await tick()
+    vi.mocked(playUnmuteTone).mockClear()
+    const g = h.gate()
+    h.publishGates.set('B', g)
+    if (gain === 1) h.sdkMicGates.set('B', g)
+    void voice.join('B')
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('B').micLive).toBe(false)
+    expect(notice()).not.toBe(LIVE_HERE)
+    g.resolve()
+    await tick()
+    expect(room('B').micLive).toBe(true)
+    expect(notice()).toBe(LIVE_HERE)
+    expect(playUnmuteTone).toHaveBeenCalledTimes(1)
+  })
+
+  it('the same through a channel they never got into', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false)
+    await tick()
+    h.connectGates.set('B', h.gate())
+    void voice.join('B')
+    await tick()
+    await enter('C')
+    expect(room('C').micLive).toBe(true)
+    expect(notice()).toBe(LIVE_HERE)
+  })
+
+  it('the same, but they had also muted themselves: quiet, and the mic stays off', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    room('A').restrict(false)
+    await tick()
+    h.wentLive.length = 0
+    await enter('B')
+    expect(h.wentLive).toEqual([])
+    expect(notice()).not.toBe(LIVE_HERE)
+  })
+
+  it('the same, but the mic fails to start: does not say it is on', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false)
+    await tick()
+    h.publishGates.set('B', h.gate())
+    h.sdkMicGates.set('B', h.gate())
+    const gates = [h.publishGates.get('B'), h.sdkMicGates.get('B')]
+    void voice.join('B')
+    await tick()
+    if (gain === 1) gates.forEach((x) => x?.reject(new Error('no mic')))
+    else prompts.at(-1)?.deny()
+    await tick()
+    expect(room('B').micLive).toBe(false)
+    expect(voice.warnMsg).not.toBe('')
+    expect(notice()).not.toBe(LIVE_HERE)
+  })
+
+  it('switching without having been muted says nothing about the mic', async () => {
+    await enter('A')
+    await enter('B')
+    expect(room('B').micLive).toBe(true)
+    expect(notice()).toBe('')
+  })
+
+  it.each([
+    ['muted', true],
+    ['deafened', false],
+  ])('%s in both: stays locked without a second message', async (_, canSubscribe) => {
+    const voice = await enter('A')
+    room('A').restrict(false, canSubscribe)
+    await tick()
+    useNoticesStore().show('')
+    h.restricted.set('B', { canPublish: false, canSubscribe })
+    await enter('B')
+    expect([voice.serverMuted, voice.serverDeafened]).toEqual([true, !canSubscribe])
+    expect(notice()).toBe('')
+  })
+
+  it('muted in one, deafened in the other: says so', async () => {
+    await enter('A')
+    room('A').restrict(false)
+    await tick()
+    h.restricted.set('B', { canPublish: false, canSubscribe: false })
+    await enter('B')
+    expect(notice()).toBe('A moderator deafened you.')
+  })
+
   it('shows someone else muted by a moderator as muted, though they have no mic track', async () => {
     const voice = await enter('A')
     room('A').remoteParticipants.set('user-2', {
@@ -1415,6 +1512,71 @@ describe('removed by a moderator', () => {
     expect(voice.status).toBe('connected')
     expect(voice.channelId).toBe('B')
     expect(room('B').micLive).toBe(true)
+    expect(notice()).toBe('')
+  })
+})
+
+describe('moved by a moderator', () => {
+  const notice = (): string => useNoticesStore().text
+  const moved = (fromChannelId: string, toChannelId: string): void => {
+    useGuildsStore().voiceMoved = { fromChannelId, toChannelId }
+  }
+  async function enter(id: string) {
+    useGuildsStore().channels = [{ id: 'B', guildId: 'g', type: 'voice', name: 'Lounge' }] as never
+    const voice = useVoiceStore()
+    void voice.join(id)
+    await tick()
+    return voice
+  }
+
+  it('switches to the new channel, keeps the mic on, and says so', async () => {
+    const voice = await enter('A')
+    moved('A', 'B')
+    await tick()
+    expect([voice.status, voice.channelId]).toEqual(['connected', 'B'])
+    expect(room('A').state).toBe('disconnected')
+    expect(room('B').micLive).toBe(true)
+    expect(notice()).toBe('A moderator moved you to Lounge.')
+  })
+
+  it('stays muted for someone who had muted themselves', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    h.wentLive.length = 0
+    moved('A', 'B')
+    await tick()
+    expect(voice.channelId).toBe('B')
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('someone already muted is told about the move, not about the mute again', async () => {
+    const voice = await enter('A')
+    room('A').restrict(false)
+    await tick()
+    h.restricted.set('B', { canPublish: false, canSubscribe: true })
+    moved('A', 'B')
+    await tick()
+    expect([voice.channelId, voice.serverMuted]).toEqual(['B', true])
+    expect(notice()).toBe('A moderator moved you to Lounge.')
+  })
+
+  it('but a mute they did not know about yet is announced on arrival', async () => {
+    const voice = await enter('A')
+    h.restricted.set('B', { canPublish: false, canSubscribe: true })
+    void voice.join('B')
+    await tick()
+    expect(notice()).toBe('A moderator muted you.')
+  })
+
+  it('M19: a tab in another channel, or in none, ignores it', async () => {
+    const voice = await enter('C')
+    moved('A', 'B')
+    await tick()
+    expect(voice.channelId).toBe('C')
+    voice.leave()
+    moved('C', 'B')
+    await tick()
+    expect(voice.channelId).toBeNull()
     expect(notice()).toBe('')
   })
 })

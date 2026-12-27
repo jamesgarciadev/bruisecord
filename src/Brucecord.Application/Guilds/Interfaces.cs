@@ -66,6 +66,8 @@ public interface IRealtimeGateway
     Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload);
     /// <summary>To every connection of this user; see §8.2 for the reasons.</summary>
     Task VoiceDisconnectedAsync(Guid userId, Guid channelId, string reason);
+    /// <summary>To every connection of this user: the tab in <paramref name="fromChannelId"/> switches channel.</summary>
+    Task VoiceMovedAsync(Guid userId, Guid fromChannelId, Guid toChannelId);
 
     /// <summary>Starts or stops this guild's events on the user's connections that are already open.</summary>
     Task JoinGuildAsync(Guid userId, Guid guildId);

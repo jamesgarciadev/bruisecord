@@ -181,6 +181,10 @@ export const api = {
     request<MemberUpdateResult>('PATCH', `/api/guilds/${guildId}/members/${userId}`, body),
   disconnectMember: (guildId: string, userId: string) =>
     request<void>('POST', `/api/guilds/${guildId}/members/${userId}/voice/disconnect`),
+  /** Answers when the move is over, which can take 10 seconds. */
+  moveMember: (guildId: string, userId: string, fromChannelId: string, toChannelId: string) =>
+    request<{ outcome: 'moved' | 'left' | 'returned' | 'unknown' }>(
+      'POST', `/api/guilds/${guildId}/members/${userId}/voice/move`, { fromChannelId, toChannelId }),
   // Percent-encoded: headers can't carry accents or emoji.
   kickMember: (guildId: string, userId: string, reason: string) =>
     request<void>('DELETE', `/api/guilds/${guildId}/members/${userId}`, undefined, true,

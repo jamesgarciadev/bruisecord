@@ -60,9 +60,10 @@ beforeEach(() => {
 })
 
 describe('MemberMenu', () => {
+  const voiceChannels = [{ id: 'v1', name: 'General' }, { id: 'v2', name: 'Lounge' }]
   const open = (actor: string, target: Partial<MemberDto> = {}, inVoice = true) =>
     mount(MemberMenu, {
-      props: { me: me(actor), member: member(target), inVoice, x: 10, y: 10 },
+      props: { me: me(actor), member: member(target), channelId: inVoice ? 'v1' : null, voiceChannels, x: 10, y: 10 },
       global: { stubs: { teleport: true } },
     })
   const labels = (w: ReturnType<typeof open>): string[] =>
@@ -74,7 +75,7 @@ describe('MemberMenu', () => {
     await flushPromises()
   }
 
-  const voice = ['Server Mute', 'Server Deafen', 'Disconnect']
+  const voice = ['Server Mute', 'Server Deafen', 'Disconnect', 'Lounge']
   it.each([
     ['Member', 'Member', []],
     ['Moderator', 'Member', voice],
@@ -118,6 +119,22 @@ describe('MemberMenu', () => {
     expect(w.emitted('close')).toHaveLength(1)
   })
 
+  it.each([
+    ['moved', 'Moved Ann to Lounge.'],
+    ['left', "Ann left General but didn't arrive in Lounge."],
+    ['returned', 'Ann left and came back to General, so they stay there.'],
+    ['unknown', "The voice server can't be reached, so it isn't clear whether Ann was moved."],
+  ])('moves out of the channel it was opened in and reports: %s', async (outcome, text) => {
+    reply = () => ({ status: 200, body: { outcome } })
+    await click(open('Moderator'), 'Lounge')
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/guilds/g1/members/ann/voice/move',
+      body: { fromChannelId: 'v1', toChannelId: 'v2' },
+    })
+    expect(notice()).toBe(text)
+  })
+
   it('changes a role, but does nothing for the one they already have', async () => {
     const w = open('Admin')
     await click(w, 'Member')
@@ -131,7 +148,7 @@ describe('MemberMenu', () => {
     const order: string[] = []
     const w = mount(MemberMenu, {
       props: {
-        me: me('Admin'), member: member(), inVoice: true, x: 10, y: 10,
+        me: me('Admin'), member: member(), channelId: 'v1', voiceChannels, x: 10, y: 10,
         onKick: () => order.push('kick'),
         onClose: () => order.push('close'),
       },
@@ -219,6 +236,8 @@ describe('ServerSettings', () => {
         entry(2, { action: 'member.role_update', changes: { actor: 'Me', target: 'Ann', before: 'Member', after: 'Admin' } }),
         entry(3, { action: 'member.voice_disconnect', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
         entry(4, { action: 'member.something_new' }),
+        entry(5, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'moved' } }),
+        entry(6, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'left' } }),
       ],
     })
     const w = open('Moderator', 'log')
@@ -229,6 +248,8 @@ describe('ServerSettings', () => {
     expect(rows[1]).toContain("Me changed Ann's role from Member to Admin")
     expect(rows[2]).toContain('Me disconnected Ann from General')
     expect(rows[3]).toContain('Me: member.something_new (Ann)')
+    expect(rows[4]).toContain('Me moved Ann from A to B')
+    expect(rows[5]).toContain("Me tried to move Ann from A to B (they left but didn't arrive)")
   })
 
   it('loads older entries from where it left off', async () => {

@@ -65,9 +65,14 @@ const VERBS: Record<string, string> = {
   'member.kick': 'kicked',
 }
 function describe(e: AuditLogEntryDto): string {
-  const { actor, target, channel, before, after } = e.changes
+  const { actor, target, channel, before, after, from, to, outcome } = e.changes
   if (e.action === 'member.role_update') return `${actor} changed ${target}'s role from ${before} to ${after}`
   if (e.action === 'member.voice_disconnect') return `${actor} disconnected ${target} from ${channel ?? 'voice'}`
+  if (e.action === 'member.voice_move') {
+    if (outcome === 'moved') return `${actor} moved ${target} from ${from} to ${to}`
+    const why = { left: "they left but didn't arrive", returned: 'they came back' }[outcome ?? ''] ?? 'result unknown'
+    return `${actor} tried to move ${target} from ${from} to ${to} (${why})`
+  }
   const verb = VERBS[e.action]
   return verb ? `${actor} ${verb} ${target}` : `${actor}: ${e.action} (${target})`
 }

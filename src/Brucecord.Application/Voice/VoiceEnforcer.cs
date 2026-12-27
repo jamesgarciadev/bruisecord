@@ -21,6 +21,7 @@ public interface IVoiceLiveStore
 public class UserLocks
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
+    private readonly ConcurrentDictionary<(Guid Guild, Guid User), byte> _moves = new();
 
     public async Task<IDisposable> AcquireAsync(Guid userId, CancellationToken ct = default)
     {
@@ -28,6 +29,13 @@ public class UserLocks
         await gate.WaitAsync(ct);
         return new Release(gate);
     }
+
+    /// <summary>
+    /// Claims the right to move someone within a guild until <see cref="EndMove"/>. A move outlasts the lock,
+    /// and two at once would send the person to two places.
+    /// </summary>
+    public bool TryBeginMove(Guid guildId, Guid userId) => _moves.TryAdd((guildId, userId), 0);
+    public void EndMove(Guid guildId, Guid userId) => _moves.TryRemove((guildId, userId), out byte _);
 
     private sealed class Release(SemaphoreSlim gate) : IDisposable
     {
@@ -128,6 +136,14 @@ public class VoiceEnforcer(
         // What the client reported may name another channel here; they are in no call here now.
         if (complete) await ForgetStateAsync(userId, s => s.GuildId == guildId);
         return (ended, complete);
+    }
+
+    /// <summary>Ends one particular connection, if it is still the one in that channel.</summary>
+    public async Task RemoveConnectionAsync(Guid userId, Guid channelId, string sid, string reason)
+    {
+        using var _ = await locks.AcquireAsync(userId);
+        if ((await server.ListAsync(channelId)).Any(p => p.UserId == userId && p.Sid == sid))
+            await RemoveLockedAsync(userId, channelId, reason);
     }
 
     /// <summary>Tries every call even if one fails. True if all worked.</summary>
