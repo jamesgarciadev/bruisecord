@@ -148,3 +148,14 @@ jobs:
           done
           if [ "$up" != 1 ]; then echo "::error::preview did not come up on http://127.0.0.1:5173"; exit 1; fi
           node tests/e2e/check-no-file-leak.mjs http://127.0.0.1:5173
+
+  prod-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the production images, migrate an empty database, start and check
+        run: node tests/e2e/prod-stack-smoke.mjs

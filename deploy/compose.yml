@@ -1,29 +1,30 @@
 # Production stack (Phase 5) — single Linode VPS. Fill deploy/.env first.
-#   docker compose -f deploy/compose.yml --env-file deploy/.env up -d
-name: bruisecord
+# Deploy steps, in order: see "Deploying" in README.md. Migrations never run on their own.
+name: bruisecord-prod   # not "bruisecord": that is the dev stack, with its own volumes
 
 services:
   caddy:
     image: caddy:2
-    container_name: bruisecord-caddy
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"   # HTTP/3
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?}
+      RTC_DOMAIN: ${RTC_DOMAIN:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
       - caddyconfig:/config
-    depends_on: [api, web]
+    depends_on: [api, web, livekit]
     networks: [bruisecord_net]
 
   web:
     build:
-      context: ../src/bruisecord-web
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: src/bruisecord-web/Dockerfile
     image: bruisecord-web:latest
-    container_name: bruisecord-web
     restart: unless-stopped
     expose: ["80"]
     networks: [bruisecord_net]
@@ -32,8 +33,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.api
+      target: api
     image: bruisecord-api:latest
-    container_name: bruisecord-api
     restart: unless-stopped
     env_file: .env
     environment:
@@ -41,6 +42,7 @@ services:
       ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-bruisecord};Username=${POSTGRES_USER:-bruisecord};Password=${POSTGRES_PASSWORD}"
       Redis__ConnectionString: "redis:6379"
       LiveKit__Url: "http://livekit:7880"
+      LiveKit__PublicUrl: "wss://${RTC_DOMAIN}"   # what browsers connect to (Caddy)
       Storage__Endpoint: "http://minio:9000"
       # Believe Caddy's X-Forwarded-For, so rate limits count real clients, not the proxy.
       ReverseProxy__TrustedNetworks__0: "172.30.0.0/24"
@@ -50,24 +52,35 @@ services:
       redis: { condition: service_healthy }
     networks: [bruisecord_net]
 
+  # Applies database migrations, then exits. `up` never starts it:
+  #   docker compose -f deploy/compose.yml run --rm migrate
+  migrate:
+    profiles: [migrate]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      target: migrate
+    image: bruisecord-migrate:latest
+    command: ["--connection", "Host=postgres;Port=5432;Database=${POSTGRES_DB:-bruisecord};Username=${POSTGRES_USER:-bruisecord};Password=${POSTGRES_PASSWORD}"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [bruisecord_net]
+
   livekit:
     image: livekit/livekit-server:latest
-    container_name: bruisecord-livekit
     restart: unless-stopped
     command: --config /etc/livekit.yaml
-    volumes:
-      - ./livekit.yaml:/etc/livekit.yaml:ro
-    ports:
-      - "7880:7880"                # signaling WSS (via Caddy or direct)
-      - "7881:7881"                # RTC TCP
-      - "50000-60000:50000-60000/udp"  # RTC UDP range — open in Linode Cloud Firewall
-      - "3478:3478/udp"            # TURN
-      - "5349:5349/tcp"            # TURNS
+    configs:
+      - source: livekit
+        target: /etc/livekit.yaml
+    ports:                       # signaling (7880) is reached through Caddy only
+      - "7881:7881"              # media, TCP fallback
+      - "7882:7882/udp"          # media, all calls on one port
+      - "3478:3478/udp"          # TURN
     networks: [bruisecord_net]
 
   postgres:
     image: postgres:17
-    container_name: bruisecord-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bruisecord}
@@ -84,7 +97,6 @@ services:
 
   redis:
     image: redis:7
-    container_name: bruisecord-redis
     restart: unless-stopped
     volumes:
       - redisdata:/data
@@ -96,8 +108,9 @@ services:
     networks: [bruisecord_net]
 
   minio:
-    image: minio/minio
-    container_name: bruisecord-minio
+    # minio/minio was removed from Docker Hub; same image as compose.dev.yml.
+    image: bitnamilegacy/minio:latest
+    user: root   # the volume is root-owned
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -106,6 +119,27 @@ services:
     volumes:
       - miniodata:/data
     networks: [bruisecord_net]
+
+configs:
+  # Values come from deploy/.env, the same ones the API uses. Open 7881/tcp, 7882/udp and
+  # 3478/udp in the Linode Cloud Firewall. TURN over TLS (5349) needs a certificate: Phase 6.
+  livekit:
+    content: |
+      port: 7880
+      rtc:
+        tcp_port: 7881
+        udp_port: 7882
+        use_external_ip: false
+        node_ip: ${LIVEKIT_NODE_IP:?set LIVEKIT_NODE_IP to the public IP of this server}
+      turn:
+        enabled: true
+        udp_port: 3478
+      keys:
+        ${LiveKit__ApiKey:?}: ${LiveKit__ApiSecret:?}
+      # Tells the API at once when someone leaves a call (bible 6.3).
+      webhook:
+        api_key: ${LiveKit__ApiKey}
+        urls: [http://api:8080/api/webhooks/livekit]
 
 volumes:
   pgdata:
@@ -116,7 +150,6 @@ volumes:
 
 networks:
   bruisecord_net:
-    name: bruisecord_net
     ipam:
       config:
         - subnet: 172.30.0.0/24   # fixed: the api trusts this range (ReverseProxy__TrustedNetworks__0)

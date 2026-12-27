@@ -1,17 +1,40 @@
-# Build context = repo root: docker build -f deploy/Dockerfile.api ..
+# Two images from one build, so the API and its database migrations always match.
+# Build context = repo root:
+#   docker build -f deploy/Dockerfile.api --target api .
+#   docker build -f deploy/Dockerfile.api --target migrate .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY src/Bruisecord.Domain/Bruisecord.Domain.csproj src/Bruisecord.Domain/
-COPY src/Bruisecord.Application/Bruisecord.Application.csproj src/Bruisecord.Application/
-COPY src/Bruisecord.Infrastructure/Bruisecord.Infrastructure.csproj src/Bruisecord.Infrastructure/
-COPY src/Bruisecord.Api/Bruisecord.Api.csproj src/Bruisecord.Api/
-RUN dotnet restore src/Bruisecord.Api/Bruisecord.Api.csproj
-COPY src/ src/
-RUN dotnet publish src/Bruisecord.Api/Bruisecord.Api.csproj -c Release -o /app/publish
+COPY src/Brucecord.Domain/Brucecord.Domain.csproj src/Brucecord.Domain/
+COPY src/Brucecord.Application/Brucecord.Application.csproj src/Brucecord.Application/
+COPY src/Brucecord.Infrastructure/Brucecord.Infrastructure.csproj src/Brucecord.Infrastructure/
+COPY src/Brucecord.Api/Brucecord.Api.csproj src/Brucecord.Api/
+RUN dotnet restore src/Brucecord.Api/Brucecord.Api.csproj
+COPY src/Brucecord.Domain/ src/Brucecord.Domain/
+COPY src/Brucecord.Application/ src/Brucecord.Application/
+COPY src/Brucecord.Infrastructure/ src/Brucecord.Infrastructure/
+COPY src/Brucecord.Api/ src/Brucecord.Api/
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM build AS publish
+RUN dotnet publish src/Brucecord.Api/Brucecord.Api.csproj -c Release --no-restore -o /app/publish \
+    && rm -f /app/publish/appsettings.Development.json /app/publish/appsettings.Local*.json
+
+# EF migration bundle: one program that applies any missing migrations. Keep the tool version
+# equal to Microsoft.EntityFrameworkCore.Design.
+FROM build AS bundle
+RUN dotnet tool install dotnet-ef --version 10.0.16 --tool-path /tools \
+    && /tools/dotnet-ef migrations bundle -p src/Brucecord.Infrastructure -s src/Brucecord.Infrastructure \
+       --configuration Release -o /app/migrate
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS migrate
 WORKDIR /app
-COPY --from=build /app/publish .
+COPY --from=bundle /app/migrate .
+USER $APP_UID
+ENTRYPOINT ["./migrate"]
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
+WORKDIR /app
+COPY --from=publish /app/publish .
 EXPOSE 8080
 ENV ASPNETCORE_URLS=http://+:8080
+USER $APP_UID
 ENTRYPOINT ["dotnet", "Brucecord.Api.dll"]

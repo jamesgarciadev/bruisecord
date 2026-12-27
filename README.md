@@ -126,6 +126,25 @@ Also set your own `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET` in the env file, the sa
 - **LiveKit media IP** — the dev LiveKit container auto-detects a Docker-internal IP that LAN devices can't route to. Set `LIVEKIT_NODE_IP=<your-LAN-IP>` in your env file (`deploy/.env`) and recreate it: `docker compose -f deploy/compose.dev.yml --env-file deploy/.env up -d livekit`. Signaling and HTTP are fine through the Vite proxy, but WebRTC media (UDP 7882 / TCP 7881) connects straight to that advertised IP.
 - **If the LAN IP changes** (DHCP), update `LIVEKIT_NODE_IP`, recreate the container, and re-mint the certs for the new IP.
 
+### Deploying (single server)
+
+Nothing is deployed yet. `tests/e2e/prod-stack-smoke.mjs` builds and starts this same stack in CI.
+
+First time: copy `deploy/.env.example` to `deploy/.env` and replace every `CHANGE_ME`, the example domains and `LIVEKIT_NODE_IP` (the server's public IP). Open TCP 80, 443 and 7881, and UDP 443, 7882 and 3478.
+
+Every deploy, in this order. **If a step fails, stop: the old version keeps running.**
+
+```bash
+dc="docker compose -f deploy/compose.yml"
+$dc --profile migrate build
+$dc up -d --wait postgres
+$dc exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "backup-$(date +%F-%H%M).dump"
+$dc run --rm migrate
+$dc up -d
+```
+
+The API never runs migrations itself. The old API keeps serving while they run, so each migration must also work with the previous version: add columns first, remove old ones in a later release.
+
 ### Tests
 
 ```bash
