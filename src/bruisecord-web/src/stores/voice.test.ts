@@ -85,6 +85,7 @@ async function joinedVoice() {
 
 describe('voice store — §6.4 deafen semantics', () => {
   beforeEach(() => {
+    localStorage.clear() // mute/deafen are saved across sessions
     setActivePinia(createPinia())
     vi.clearAllMocks()
     m.roomEvents.clear()
@@ -110,6 +111,7 @@ describe('voice store — §6.4 deafen semantics', () => {
 
 describe('voice store — §6.3 gateway reporting', () => {
   beforeEach(() => {
+    localStorage.clear() // mute/deafen are saved across sessions
     setActivePinia(createPinia())
     vi.clearAllMocks()
     m.roomEvents.clear()
@@ -171,6 +173,7 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 describe('voice store — R3 fast channel switching', () => {
   beforeEach(() => {
+    localStorage.clear() // mute/deafen are saved across sessions
     setActivePinia(createPinia())
     vi.clearAllMocks()
     m.roomEvents.clear()

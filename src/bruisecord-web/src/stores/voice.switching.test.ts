@@ -35,6 +35,7 @@ const h = vi.hoisted(() => {
   const closeGates = new Map<string, Gate>()
   const sdkMicGates = new Map<string, Gate>()
   const publishGates = new Map<string, Gate>()
+  const muteCallGates = new Map<string, Gate>() // the next setMicrophoneEnabled() call
   const flags = { trackMuteFails: false, micCallFails: false }
   /** Channels where a mic became audible (published unmuted, or unmuted), in order. */
   const wentLive: string[] = []
@@ -106,6 +107,8 @@ const h = vi.hoisted(() => {
       getTrackPublication: () => this.pub ?? undefined,
       createTracks: async (o: { audio?: unknown }) => [await this.capture(o.audio)],
       setMicrophoneEnabled: async (on: boolean, o?: unknown) => {
+        const slow = take(muteCallGates, this.channel)
+        if (slow) await slow.promise
         if (flags.micCallFails) throw new Error('sdk failure')
         if (!on) {
           await this.pub?.track.mute()
@@ -196,6 +199,8 @@ const h = vi.hoisted(() => {
     sdkMicGates,
     publishGates,
     flags,
+    lastReport: null as { channelId: string | null; muted: boolean; deafened: boolean } | null,
+    muteCallGates,
     wentLive,
     sdkCaptures,
     early,
@@ -239,8 +244,9 @@ vi.mock('@/lib/sounds', () => ({
 }))
 vi.mock('@/lib/gateway', () => ({
   gateway: {
-    voiceStateUpdate: async (channelId: string | null) => {
+    voiceStateUpdate: async (channelId: string | null, muted: boolean, deafened: boolean) => {
       h.log.push(`report:${channelId}`)
+      h.lastReport = { channelId, muted, deafened }
     },
   },
 }))
@@ -295,13 +301,14 @@ beforeEach(() => {
   setActivePinia(createPinia())
   h.log.length = 0
   h.rooms.length = 0
-  for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates, h.publishGates])
+  for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates, h.publishGates, h.muteCallGates])
     m.clear()
   h.flags.trackMuteFails = false
   h.flags.micCallFails = false
   h.wentLive.length = 0
   h.sdkCaptures.length = 0
   h.early.length = 0
+  h.lastReport = null
   prompts = []
   gainNodes = []
   h.gum.mockImplementation(
@@ -516,17 +523,19 @@ describe('R3e — rejoining and superseded joins', () => {
     expect(voice.status).toBe('connected')
   })
 
-  it("A's saved deafen setting and failure do not reach B", async () => {
+  it("a failed A does not reach B, but the user's own mute and deafen do", async () => {
     h.connectGates.set('A', h.gate())
     const voice = useVoiceStore()
-    void voice.join('A', { startDeafened: true, startMuted: true })
+    void voice.join('A')
     await tick()
+    void voice.toggleDeafen()
     void voice.join('B')
     await tick()
-    expect(voice.deafened).toBe(false)
-    expect(voice.micMuted).toBe(false)
     expect(voice.errorMsg).toBe('')
-    expect(room('B').micLive).toBe(true)
+    expect(voice.deafened).toBe(true)
+    expect(voice.micMuted).toBe(true)
+    expect(room('B').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
   })
 })
 
@@ -721,10 +730,11 @@ describe('R3j — device change during a switch', () => {
 
 describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
   /** Join A and answer its prompt, if this path shows one. */
-  async function joinA(opts: { startMuted?: boolean } = {}) {
+  async function joinA(opts: { muted?: boolean } = {}) {
     useAudioStore().setInputGain(gain)
     const voice = useVoiceStore()
-    void voice.join('A', opts)
+    if (opts.muted) await voice.toggleMic()
+    void voice.join('A')
     await tick()
     prompts.at(-1)?.accept()
     await tick()
@@ -732,7 +742,7 @@ describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
   }
 
   it('joining muted publishes a muted mic; unmuting makes it live', async () => {
-    const voice = await joinA({ startMuted: true })
+    const voice = await joinA({ muted: true })
     expect(room('A').pub).not.toBeNull()
     expect(h.wentLive).toEqual([])
     await voice.toggleMic()
@@ -752,7 +762,7 @@ describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
   })
 
   it('changing the input device while muted stays silent', async () => {
-    await joinA({ startMuted: true })
+    await joinA({ muted: true })
     useAudioStore().setInputDevice('usb-mic')
     await tick()
     prompts.at(-1)?.accept()
@@ -763,7 +773,7 @@ describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
 
   it('a mic that cannot be muted before publishing is stopped, never published', async () => {
     h.flags.trackMuteFails = true
-    const voice = await joinA({ startMuted: true })
+    const voice = await joinA({ muted: true })
     expect(room('A').pub).toBeNull()
     expect(h.wentLive).toEqual([])
     expect([...prompts.map((p) => p.track), ...h.sdkCaptures].every((x) => x.stopped)).toBe(true)
@@ -777,6 +787,9 @@ describe.each(micPaths)('never audible while muted — $name', ({ gain }) => {
     expect([...prompts.map((p) => p.track), ...h.sdkCaptures].every((x) => x.stopped)).toBe(true)
     expect(voice.warnMsg).not.toBe('')
     expect(voice.status).toBe('connected')
+    // Announced as unmuted on joining; everyone must hear about the correction.
+    expect(voice.micMuted).toBe(true)
+    expect(h.lastReport).toEqual({ channelId: 'A', muted: true, deafened: false })
   })
 
   it('deafening stops the mic if it cannot be muted; unmuting starts a new owned one', async () => {
@@ -845,11 +858,216 @@ describe('remote audio that arrives while connecting', () => {
     expect(track.attach).toHaveBeenCalledTimes(1)
   })
 
-  it('is silent when joining deafened', async () => {
+  it('is silent when joining deafened, and audible once unmuting undeafens', async () => {
     const { el } = earlyAudio()
-    void useVoiceStore().join('A', { startDeafened: true })
+    const voice = useVoiceStore()
+    await voice.toggleDeafen()
+    void voice.join('A')
     await tick()
     expect(el.play).toHaveBeenCalledTimes(1)
     expect(el.volume).toBe(0)
+    await voice.toggleMic()
+    expect(el.volume).toBe(1)
+  })
+})
+
+// The user's mute/deafen setting belongs to the user, not to a call: one saved value, kept
+// across joins, switches, leaves and reloads, and changeable at any time.
+describe.each(micPaths)('mute and deafen are one saved setting — $name', ({ gain }) => {
+  /** Join (or switch), answering the mic prompt if this path shows one. */
+  async function enter(id: string) {
+    const voice = useVoiceStore()
+    void voice.join(id)
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(voice.status).toBe('connected')
+    return voice
+  }
+  beforeEach(() => useAudioStore().setInputGain(gain))
+
+  it('muting in a call survives a switch', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    h.wentLive.length = 0
+    await enter('B')
+    expect(voice.micMuted).toBe(true)
+    expect(room('B').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+    expect(h.lastReport).toEqual({ channelId: 'B', muted: true, deafened: false })
+  })
+
+  it('unmuting in a call survives a switch', async () => {
+    const voice = useVoiceStore()
+    await voice.toggleMic()
+    await enter('A')
+    await voice.toggleMic()
+    await enter('B')
+    expect(voice.micMuted).toBe(false)
+    expect(room('B').micLive).toBe(true)
+  })
+
+  it('muting survives leaving and rejoining', async () => {
+    const voice = await enter('A')
+    await voice.toggleMic()
+    voice.leave()
+    await tick()
+    expect(voice.micMuted).toBe(true)
+    h.wentLive.length = 0
+    await enter('A')
+    expect(room('A', 1).pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('muting while connecting is honoured', async () => {
+    const connecting = h.gate()
+    h.connectGates.set('A', connecting)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.toggleMic()
+    expect(voice.micMuted).toBe(true)
+    connecting.resolve()
+    await enter('A')
+    expect(voice.micMuted).toBe(true)
+    expect(room('A').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('deafening while connecting is honoured', async () => {
+    const connecting = h.gate()
+    h.connectGates.set('A', connecting)
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    void voice.toggleDeafen()
+    connecting.resolve()
+    await enter('A')
+    expect(voice.deafened).toBe(true)
+    expect(voice.micMuted).toBe(true)
+    expect(room('A').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+    expect(h.lastReport).toEqual({ channelId: 'A', muted: true, deafened: true })
+  })
+
+  it('deafen, undeafen, switch: still muted', async () => {
+    const voice = await enter('A')
+    await voice.toggleDeafen()
+    await voice.toggleDeafen()
+    expect(voice.deafened).toBe(false)
+    expect(voice.micMuted).toBe(true)
+    h.wentLive.length = 0
+    await enter('B')
+    expect(voice.micMuted).toBe(true)
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('unmuting while deafened also undeafens', async () => {
+    const voice = await enter('A')
+    await voice.toggleDeafen()
+    await voice.toggleMic()
+    expect(voice.micMuted).toBe(false)
+    expect(voice.deafened).toBe(false)
+    expect(room('A').micLive).toBe(true)
+    expect(h.lastReport).toEqual({ channelId: 'A', muted: false, deafened: false })
+  })
+
+  it('survives the automatic rejoin after a kick', async () => {
+    const voice = await enter('A')
+    h.closeGates.set('A', h.gate())
+    voice.leave()
+    void voice.join('A')
+    await seconds(3.1)
+    prompts.at(-1)?.accept()
+    await tick()
+    await voice.toggleMic()
+    h.wentLive.length = 0
+    room('A', 1).serverClose(DisconnectReason.DUPLICATE_IDENTITY)
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(room('A', 2).pub).not.toBeNull()
+    expect(voice.micMuted).toBe(true)
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('an unmute that fails stops the mic and is saved as muted', async () => {
+    const voice = useVoiceStore()
+    await voice.toggleMic()
+    await enter('A')
+    h.flags.micCallFails = true
+    await voice.toggleMic()
+    expect(voice.micMuted).toBe(true)
+    expect(localStorage.getItem('bruisecord.muted')).toBe('1')
+    expect(voice.warnMsg).not.toBe('')
+    expect(room('A').micLive).toBe(false)
+    expect(h.lastReport?.muted).toBe(true)
+  })
+
+  it('a mute that fails leaves the mic live and is saved as live', async () => {
+    const voice = await enter('A')
+    h.flags.micCallFails = true
+    await voice.toggleMic()
+    expect(room('A').micLive).toBe(true)
+    expect(voice.micMuted).toBe(false)
+    expect(localStorage.getItem('bruisecord.muted')).not.toBe('1')
+  })
+
+  it('fast clicks on mute end on the last one', async () => {
+    const voice = await enter('A')
+    const slow = h.gate()
+    h.muteCallGates.set('A', slow) // the mute call is slower than the unmute after it
+    void voice.toggleMic()
+    await tick()
+    void voice.toggleMic()
+    await tick()
+    slow.resolve()
+    await tick()
+    expect(voice.micMuted).toBe(false)
+    expect(room('A').micLive).toBe(true)
+  })
+})
+
+describe('mute and deafen across a page reload', () => {
+  /** A fresh store, as after F5. */
+  const reload = () => {
+    setActivePinia(createPinia())
+    return useVoiceStore()
+  }
+
+  it('mute set in a call is restored and applied', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    await voice.toggleMic()
+    voice.leave()
+    await tick()
+    h.wentLive.length = 0
+
+    const again = reload()
+    expect(again.micMuted).toBe(true)
+    void again.join('A')
+    await tick()
+    expect(room('A', 1).pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+  })
+
+  it('both buttons work outside a call and are restored', async () => {
+    const voice = useVoiceStore()
+    await voice.toggleDeafen()
+    expect(voice.micMuted).toBe(true)
+    expect(h.lastReport).toBeNull() // not in a channel: nothing to announce
+    let again = reload()
+    expect([again.deafened, again.micMuted]).toEqual([true, true])
+    await again.toggleDeafen()
+    await again.toggleMic()
+    again = reload()
+    expect([again.deafened, again.micMuted]).toEqual([false, false])
+  })
+
+  it('settings saved by the old version as deafened but not muted load as muted', () => {
+    localStorage.setItem('bruisecord.deafened', '1')
+    localStorage.setItem('bruisecord.muted', '0')
+    expect(reload().micMuted).toBe(true)
   })
 })

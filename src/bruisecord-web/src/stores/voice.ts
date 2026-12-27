@@ -43,9 +43,23 @@ const CONNECT_LIMIT_MS = 20_000
 /** Closing a replaced room; after this the next join proceeds anyway. */
 const CLOSE_LIMIT_MS = 3_000
 
-interface JoinOpts {
-  startMuted?: boolean
-  startDeafened?: boolean
+const MUTE_KEY = 'bruisecord.muted'
+const DEAFEN_KEY = 'bruisecord.deafened'
+
+function loadFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveFlag(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0')
+  } catch {
+    /* private mode etc. — the setting stays in memory */
+  }
 }
 
 /** One join, from click to leave. Owns its room and mic; never touches another session's. */
@@ -60,6 +74,8 @@ interface Session {
   mic: MicHandle | null
   micBusy: boolean
   micRestart: boolean
+  /** Mute state last applied to the room's mic; compared with micMuted to find work to do. */
+  micSentMuted: boolean
   /** One automatic rejoin if our own unfinished close may get us kicked as a duplicate. */
   mayRejoin: boolean
 }
@@ -94,10 +110,14 @@ export const useVoiceStore = defineStore('voice', () => {
   const lastLeft = ref<LastLeftInfo | null>(null)
 
   // ---- in-room state ----
-  const micMuted = ref(false)
-  // Deafened: silences all remote audio AND auto-mutes the mic (Discord behaviour —
-  // undeafening restores audio but leaves the mic muted until the user unmutes).
-  const deafened = ref(false)
+  // The user's own mute/deafen settings: the only copy, saved, and never reset by joining,
+  // switching or leaving. The mic and audio elements follow them, not the other way round.
+  // Deafened silences all remote audio and always means muted; undeafening leaves the mic
+  // muted until the user unmutes, and unmuting while deafened also undeafens (bible §6.4).
+  const deafened = ref(loadFlag(DEAFEN_KEY))
+  const micMuted = ref(deafened.value || loadFlag(MUTE_KEY))
+  watch(micMuted, (on) => saveFlag(MUTE_KEY, on), { flush: 'sync' })
+  watch(deafened, (on) => saveFlag(DEAFEN_KEY, on), { flush: 'sync' })
   // Camera is OFF by default — the user opts in per session (Phase 3 will surface the toggle).
   const soundLocked = ref(false) // browser blocked autoplay; banner offers a tap-to-unlock
   const audioState = ref('no remote audio yet') // live diagnostic: how many remote <audio> els are playing
@@ -247,7 +267,6 @@ export const useVoiceStore = defineStore('voice', () => {
 
   function clearRoomState(): void {
     room.value = null
-    deafened.value = false
     soundLocked.value = false
     for (const v of audioEls.values()) v.el.pause() // silent even if the old room is slow to close
     audioEls.clear()
@@ -281,15 +300,15 @@ export const useVoiceStore = defineStore('voice', () => {
     if (reportedChannel !== null) reportVoiceState()
   }
 
-  async function join(id: string, opts: JoinOpts = {}): Promise<void> {
+  async function join(id: string): Promise<void> {
     // No-op only when already in — or actively connecting to — this exact channel.
     if (current?.channelId === id) return
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     if (room.value) chimeLeave() // channel switch
-    await startSession(id, opts, false)
+    await startSession(id, false)
   }
 
-  async function startSession(id: string, opts: JoinOpts, isRejoin: boolean): Promise<void> {
+  async function startSession(id: string, isRejoin: boolean): Promise<void> {
     const s: Session = {
       channelId: id,
       abort: new AbortController(),
@@ -298,6 +317,7 @@ export const useVoiceStore = defineStore('voice', () => {
       mic: null,
       micBusy: false,
       micRestart: false,
+      micSentMuted: true,
       mayRejoin: false,
     }
     const old = current
@@ -307,7 +327,6 @@ export const useVoiceStore = defineStore('voice', () => {
     errorMsg.value = ''
     warnMsg.value = ''
     lastLeft.value = null
-    micMuted.value = false
     channelId.value = id
     status.value = 'connecting'
 
@@ -326,16 +345,12 @@ export const useVoiceStore = defineStore('voice', () => {
     if (current !== s || !r) return
 
     room.value = r
-    // Saved self-mute / deafen (§6.3 step 5, Discord parity): set before any remote audio plays
-    // and before the mic starts, which both honour them. Silent — the join chime is enough.
-    deafened.value = opts.startDeafened === true
-    micMuted.value = deafened.value || opts.startMuted === true
     attachRoomHandlers(s, r)
     refreshParticipants()
     status.value = 'connected'
     if (!isRejoin) chimeJoin()
     reportVoiceState() // §6.3 step 6: don't wait for the mic prompt to show up in the channel
-    await runMic(s, r)
+    await restartMic(s, r)
   }
 
   /** Connect the session's room within CONNECT_LIMIT_MS. A room that opens too late is closed. */
@@ -426,77 +441,91 @@ export const useVoiceStore = defineStore('voice', () => {
     r.on(RoomEvent.Disconnected, (reason) => {
       if (current !== s) return
       if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
-      else if (s.mayRejoin)
-        void startSession(
-          s.channelId,
-          { startMuted: micMuted.value, startDeafened: deafened.value },
-          true,
-        )
+      else if (s.mayRejoin) void startSession(s.channelId, true)
       // Never rejoin here: two open tabs would keep kicking each other out.
       else endSession('You joined this voice channel from another tab or device.')
     })
   }
 
-  /** Stop a mic that would not mute/unmute, rather than risk sending audio the UI calls muted. */
+  /** Stop a mic whose mute state is unknown: off is the only safe state, so the user is muted. */
   async function dropMic(s: Session): Promise<void> {
     const mic = s.mic
     s.mic = null
-    if (current === s) warnMsg.value = MIC_FAILED
+    s.micSentMuted = true
+    micMuted.value = true
+    warnMsg.value = MIC_FAILED
     await mic?.stop()
   }
 
-  /**
-   * (Re)start the session's mic with the latest settings. A room has a single mic slot, so runs
-   * for one session never overlap: a call during a run makes that run restart when it can.
-   */
-  async function runMic(s: Session, r: Room): Promise<void> {
-    if (s.micBusy) {
-      s.micRestart = true
+  /** Stop the session's mic, if any, and start one with the latest device settings. */
+  async function startSessionMic(s: Session, r: Room): Promise<void> {
+    const old = s.mic
+    s.mic = null
+    await old?.stop()
+    if (current !== s) return
+    const mic = await startMic(r, {
+      deviceId: audio.inputDeviceId || undefined,
+      gain: audio.inputGain,
+      noiseSuppression: audio.noiseSuppression,
+      audioContext: unlockCtx,
+      signal: s.abort.signal,
+    })
+    if (current !== s) {
+      void mic?.stop()
       return
     }
+    s.mic = mic
+    // startMic publishes muted. With no mic there is nothing to apply until the next click.
+    s.micSentMuted = mic ? true : micMuted.value
+    mic?.setGain(audio.inputGain) // the slider may have moved while the prompt was open
+    // Distinguish "browser won't give us a mic on this origin" (plain http from a
+    // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
+    // from a genuine permission/device problem, so the banner tells the truth.
+    warnMsg.value = mic
+      ? ''
+      : window.isSecureContext
+        ? MIC_FAILED
+        : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
+  }
+
+  /**
+   * Bring the session's mic in line with the settings. This is the only code that starts, mutes
+   * or unmutes a mic. A room has one mic slot, so runs never overlap: a call during a run
+   * returns at once and the running loop picks the change up, so the latest click wins.
+   */
+  async function updateMic(s: Session, r: Room): Promise<void> {
+    if (s.micBusy) return
     s.micBusy = true
     try {
-      do {
-        s.micRestart = false
-        const old = s.mic
-        s.mic = null
-        await old?.stop()
-        if (current !== s) return
-        const mic = await startMic(r, {
-          deviceId: audio.inputDeviceId || undefined,
-          gain: audio.inputGain,
-          noiseSuppression: audio.noiseSuppression,
-          audioContext: unlockCtx,
-          signal: s.abort.signal,
-        })
-        if (current !== s) {
-          void mic?.stop()
-          return
+      while (current === s) {
+        const mute = micMuted.value
+        if (s.micRestart || (!mute && s.micSentMuted && !s.mic)) {
+          // Unmuting with no mic (it failed or was dropped) starts one we own.
+          s.micRestart = false
+          await startSessionMic(s, r)
+          continue
         }
-        s.mic = mic
-        mic?.setGain(audio.inputGain) // the slider may have moved while the prompt was open
-        // Distinguish "browser won't give us a mic on this origin" (plain http from a
-        // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
-        // from a genuine permission/device problem, so the banner tells the truth.
-        warnMsg.value = mic
-          ? ''
-          : window.isSecureContext
-            ? MIC_FAILED
-            : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
-        // startMic publishes muted. Toggles made while busy only flip the flag; apply it here.
-        let muted = true
-        while (s.mic && current === s && muted !== micMuted.value) {
-          muted = micMuted.value
-          try {
-            await r.localParticipant.setMicrophoneEnabled(!muted)
-          } catch {
-            await dropMic(s) // unknown mute state: off is the only safe one
-          }
+        if (mute === s.micSentMuted) return
+        try {
+          await r.localParticipant.setMicrophoneEnabled(!mute)
+          s.micSentMuted = mute
+        } catch {
+          if (current !== s) return
+          // The saved setting must say what the mic is really doing. A failed mute click means
+          // still live, and shown as such. Otherwise (unmute, deafen) stop the mic instead.
+          if (mute && !deafened.value) micMuted.value = false
+          else await dropMic(s)
+          if (current === s) reportVoiceState()
         }
-      } while (s.micRestart && current === s)
+      }
     } finally {
       s.micBusy = false
     }
+  }
+
+  function restartMic(s: Session, r: Room): Promise<void> {
+    s.micRestart = true
+    return updateMic(s, r)
   }
 
   function leave(): void {
@@ -527,62 +556,39 @@ export const useVoiceStore = defineStore('voice', () => {
     }
   })
 
+  // ---- mute / deafen buttons (bible §6.4) ----
+  // Both work at any time. Outside a call, or while still connecting, they just change the
+  // setting; the mic and audio elements pick it up when they start.
   async function toggleMic(): Promise<void> {
-    const s = current
-    const r = room.value
-    if (!s || !r) return
-    micMuted.value = !micMuted.value
-    const nowMuted = micMuted.value
-    try {
-      // While the mic is still starting, runMic applies the flag once there is a track.
-      // Unmuting with no mic (it failed or was dropped) starts one we own, not an SDK default.
-      if (!s.micBusy && !s.mic && !nowMuted) void runMic(s, r)
-      else if (!s.micBusy) await r.localParticipant.setMicrophoneEnabled(!nowMuted)
-      if (current !== s) return
-      // Cue only after the SDK call succeeded — a failed toggle shouldn't click.
-      if (audio.connectionSounds) {
-        if (nowMuted) playMuteTone()
-        else playUnmuteTone()
-      }
-      reportVoiceState() // §6.3 step 6: mute state changed
-    } catch {
-      if (current === s) micMuted.value = !nowMuted // revert the flag if the SDK call failed
+    const muted = !micMuted.value
+    micMuted.value = muted
+    if (!muted && deafened.value) {
+      deafened.value = false // nobody should talk into a room they can't hear
+      applyOutputToAll()
     }
-  }
-
-  // ---- deafen (PR-3, bible §6.4) ----
-  // Deafen silences every remote audio element and auto-mutes the mic; undeafen
-  // restores audio but deliberately leaves the mic muted (Discord behaviour —
-  // the user must unmute explicitly).
-  async function deafen(): Promise<void> {
-    if (deafened.value) return
-    const s = current
-    deafened.value = true
-    applyOutputToAll() // every attached element drops to volume 0 (see applyOutputTo)
-    if (!micMuted.value) {
-      micMuted.value = true
-      // While the mic is still starting, runMic applies the flag once there is a track.
-      if (s && !s.micBusy) {
-        await room.value?.localParticipant
-          .setMicrophoneEnabled(false)
-          .catch(() => dropMic(s))
-      }
-    }
-    if (current === s && audio.connectionSounds) playDeafenTone()
-  }
-
-  function undeafen(): void {
-    if (!deafened.value) return
-    deafened.value = false
-    applyOutputToAll() // volumes restored; mic stays muted until the user unmutes
-    if (audio.connectionSounds) playUndeafenTone()
+    await applyToCall(muted ? playMuteTone : playUnmuteTone)
   }
 
   async function toggleDeafen(): Promise<void> {
+    deafened.value = !deafened.value
+    if (deafened.value) micMuted.value = true
+    applyOutputToAll()
+    await applyToCall(deafened.value ? playDeafenTone : playUndeafenTone)
+  }
+
+  /** Apply the settings to the current call, if any; cue and announce them once they stick. */
+  async function applyToCall(cue: () => void): Promise<void> {
     const s = current
-    if (deafened.value) undeafen()
-    else await deafen()
-    if (current === s) reportVoiceState() // §6.3 step 6: deaf state changed
+    const r = room.value
+    if (!s || !r) return
+    const muted = micMuted.value
+    const update = updateMic(s, r)
+    // Don't hold the cue back for a permission prompt when unmuting has to start a new mic.
+    if (muted || s.mic) await update
+    // Left meanwhile, or the change failed (updateMic has corrected and reported it).
+    if (current !== s || micMuted.value !== muted) return
+    if (audio.connectionSounds) cue()
+    reportVoiceState() // §6.3 step 6
   }
 
   // ---- per-participant volume helpers (UI slider binds to these) ----
@@ -605,7 +611,7 @@ export const useVoiceStore = defineStore('voice', () => {
   watch(() => audio.soundsVolume, (v) => setToneVolume(v))
 
   // Input device OR noise-suppression change mid-session: rebuild the capture pipeline,
-  // preserving mute state (runMic serializes rapid changes and uses the latest settings).
+  // preserving mute state (updateMic serializes rapid changes and uses the latest settings).
   // DECISION (D2, docs/voice-wiring-plan.md §1): pass the unlocked AudioContext so live input
   // gain survives the device change; mic.ts never closes a caller-provided context.
   // Runtime verification: plan R6 (A/B on mobile). Before the room is up there is nothing to
@@ -613,7 +619,7 @@ export const useVoiceStore = defineStore('voice', () => {
   watch(
     () => [audio.inputDeviceId, audio.noiseSuppression],
     () => {
-      if (current && room.value) void runMic(current, room.value)
+      if (current && room.value) void restartMic(current, room.value)
     },
   )
 

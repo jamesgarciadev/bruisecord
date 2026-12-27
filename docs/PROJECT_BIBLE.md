@@ -313,7 +313,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 | Action | Who | Effect | Icon state |
 |---|---|---|---|
 | **Self Mute** | self | Mic track muted (`track.mute()`, stops sending audio). Others see crossed-mic icon. | Mic slashed red |
-| **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores the previous mute state. | Headphones slashed red |
+| **Self Deafen** | self | Mute all incoming audio locally (set every remote audio element volume 0) **and** forces Self Mute. Undeafen restores audio but leaves the mic muted until the user unmutes; unmuting while deafened also undeafens. Self Mute and Self Deafen are one saved setting each: joining, switching or leaving a channel never resets them. | Headphones slashed red |
 | **Server Mute** | Moderator+ | API calls LiveKit `MutePublishedTrack` (mic) and sets `ServerMute`; client cannot unmute. Persists across sessions until lifted. | Mic slashed red with lock tooltip "Server Muted" |
 | **Server Deafen** | Moderator+ | Like self deafen, enforced; also implies server mute | Headphones slashed red with lock |
 | **Local mute (user)** | self, on someone else | Right-click user → "Mute" → that person's audio set to 0 *for me only*; not broadcast | Small mic-slash icon next to them, only on my screen |
