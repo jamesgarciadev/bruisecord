@@ -79,13 +79,26 @@ public class VoiceEnforcer(
     // ---- moderation ----
 
     /// <summary>
-    /// After a flag change in <paramref name="guildId"/>: applies it to the person's call there, if any,
-    /// and updates what others see. False if the voice server couldn't be reached; the sweep retries.
+    /// The person's calls right now, asked from the voice server: they can be in several rooms at once, so
+    /// remembering one place isn't enough. Someone joining after this is checked by their joined webhook.
+    /// </summary>
+    private async Task<List<Guid>> FindCallsAsync(Guid userId, Guid? guildId = null)
+    {
+        var rooms = await server.ListRoomsAsync();
+        if (guildId is { } id) rooms = await repo.OnlyChannelsOfAsync(id, rooms);
+        var calls = new List<Guid>();
+        foreach (var room in rooms)
+            if ((await server.ListAsync(room)).Any(p => p.UserId == userId)) calls.Add(room);
+        return calls;
+    }
+
+    /// <summary>
+    /// After a flag change in <paramref name="guildId"/>: applies it to every call the person is in there,
+    /// and updates what others see. True only if every call to the voice server worked; the sweep retries.
     /// </summary>
     public async Task<bool> ApplyFlagsLockedAsync(Guid userId, Guid guildId, bool muted, bool deafened)
     {
-        var channelId = await LocateAsync(userId, guildId);
-        var applied = channelId is null || await TryAsync(() => ReconcileLockedAsync(userId, channelId.Value));
+        var applied = await ForEachCallAsync(userId, guildId, channelId => ReconcileLockedAsync(userId, channelId));
 
         var state = await states.GetAsync(userId);
         if (state?.GuildId == guildId)
@@ -101,28 +114,29 @@ public class VoiceEnforcer(
     }
 
     /// <summary>
-    /// The voice channel of this server the person is in, or null. The voice server's own record wins over
-    /// what the client reported.
+    /// Ends every call the person is in in this server. Returns the channels they were removed from, and
+    /// whether that was all of them; the sweep only retries for people who no longer have access.
     /// </summary>
-    public async Task<Guid?> LocateAsync(Guid userId, Guid guildId)
+    public async Task<(List<Guid> Ended, bool Complete)> EndInGuildLockedAsync(Guid userId, Guid guildId, string reason)
     {
-        var channelId = (await live.GetAsync(userId))?.ChannelId ?? (await states.GetAsync(userId))?.ChannelId;
-        return channelId is { } id && await repo.FindChannelGuildAsync(id) == guildId ? id : null;
+        var ended = new List<Guid>();
+        var complete = await ForEachCallAsync(userId, guildId, async channelId =>
+        {
+            await RemoveLockedAsync(userId, channelId, reason);
+            ended.Add(channelId);
+        });
+        // What the client reported may name another channel here; they are in no call here now.
+        if (complete) await ForgetStateAsync(userId, s => s.GuildId == guildId);
+        return (ended, complete);
     }
 
-    /// <summary>Removes the person from a channel. Throws if the voice server can't be reached.</summary>
-    public async Task RemoveLockedAsync(Guid userId, Guid channelId, string reason)
+    /// <summary>Tries every call even if one fails. True if all worked.</summary>
+    private async Task<bool> ForEachCallAsync(Guid userId, Guid? guildId, Func<Guid, Task> action)
     {
-        await server.RemoveAsync(channelId, userId);
-        await ForgetLockedAsync(userId, channelId, reason);
-    }
-
-    /// <summary>Ends the person's call in this server, e.g. after a kick. The sweep retries if it fails.</summary>
-    public async Task EndInGuildLockedAsync(Guid userId, Guid guildId, string reason)
-    {
-        if (await LocateAsync(userId, guildId) is not { } channelId) return;
-        await TryAsync(() => server.RemoveAsync(channelId, userId));
-        await ForgetLockedAsync(userId, channelId, reason);
+        var calls = new List<Guid>();
+        var ok = await TryAsync(async () => calls = await FindCallsAsync(userId, guildId));
+        foreach (var channelId in calls) ok &= await TryAsync(() => action(channelId));
+        return ok;
     }
 
     public async Task EndInChannelsAsync(Guid guildId, IReadOnlyCollection<Guid> channelIds, string reason)
@@ -141,12 +155,11 @@ public class VoiceEnforcer(
         }
     }
 
-    /// <summary>Re-checks someone wherever they are, e.g. after their account was disabled or deleted.</summary>
+    /// <summary>Re-checks someone in every call they are in, e.g. after their account was disabled or deleted.</summary>
     public async Task RecheckAsync(Guid userId)
     {
         using var _ = await locks.AcquireAsync(userId);
-        var channelId = (await live.GetAsync(userId))?.ChannelId ?? (await states.GetAsync(userId))?.ChannelId;
-        if (channelId is { } id) await TryAsync(() => ReconcileLockedAsync(userId, id));
+        await ForEachCallAsync(userId, null, channelId => ReconcileLockedAsync(userId, channelId));
     }
 
     // ---- sweep ----
@@ -192,16 +205,24 @@ public class VoiceEnforcer(
         else await server.SetPermissionsAsync(channelId, userId, access.Grants);
     }
 
+    private async Task RemoveLockedAsync(Guid userId, Guid channelId, string reason)
+    {
+        await server.RemoveAsync(channelId, userId);
+        await ForgetLockedAsync(userId, channelId, reason);
+    }
+
     private async Task ForgetLockedAsync(Guid userId, Guid channelId, string reason)
     {
         if ((await live.GetAsync(userId))?.ChannelId == channelId) await live.RemoveAsync(userId);
-        // What the client reported may name another channel; they are in no call now, so it goes too.
-        if (await states.GetAsync(userId) is { } state && await live.GetAsync(userId) is null)
-        {
-            await states.RemoveAsync(userId, state.GuildId);
-            await gateway.VoiceStateUpdatedAsync(state.GuildId, state with { ChannelId = null });
-        }
-        await gateway.VoiceDisconnectedAsync(userId, reason);
+        await ForgetStateAsync(userId, s => s.ChannelId == channelId);
+        await gateway.VoiceDisconnectedAsync(userId, channelId, reason);
+    }
+
+    private async Task ForgetStateAsync(Guid userId, Func<VoiceStateDto, bool> matches)
+    {
+        if (await states.GetAsync(userId) is not { } state || !matches(state)) return;
+        await states.RemoveAsync(userId, state.GuildId);
+        await gateway.VoiceStateUpdatedAsync(state.GuildId, state with { ChannelId = null });
     }
 
     private static async Task<bool> TryAsync(Func<Task> action)

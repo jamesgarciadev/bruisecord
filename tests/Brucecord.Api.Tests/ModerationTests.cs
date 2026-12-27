@@ -298,7 +298,7 @@ public class ModerationTests
 
         Assert.Null(_w.Voice.GrantsOf(target));
         Assert.Null(await _w.VoiceState(target));
-        Assert.Equal("kicked", (await gateway.Expect("voice.disconnected")).GetProperty("reason").GetString());
+        Assert.Equal("disconnected", (await gateway.Expect("voice.disconnected")).GetProperty("reason").GetString());
         var entry = Assert.Single(await _w.Audit(g.Owner, g));
         Assert.Equal("member.voice_disconnect", entry.GetProperty("action").GetString());
         Assert.Equal(g.VoiceChannelId, entry.GetProperty("channelId").GetGuid());
@@ -527,6 +527,95 @@ public class ModerationTests
         await Disable(g.Members[0]);
         Assert.Null(_w.Voice.GrantsOf(g.Members[0]));
         Assert.Null(await _w.VoiceState(g.Members[0]));
+    }
+
+    // ---- M17, M18: one person in two rooms, which LiveKit allows ----
+
+    [Theory]
+    [InlineData("mute")]
+    [InlineData("deafen")]
+    [InlineData("disconnect")]
+    [InlineData("kick")]
+    public async Task M17_acts_at_once_on_the_call_in_this_server_even_if_they_joined_another_later(string action)
+    {
+        var a = await _w.NewGuild(GuildRole.Member);
+        var b = await _w.NewGuild();
+        var target = a.Members[0];
+        await _w.Join(b.Id, user: target);
+        await _w.Connect(target, a.VoiceChannelId);
+        await _w.Connect(target, b.VoiceChannelId);
+        await _w.ReportVoiceState(target, b.VoiceChannelId);
+        await using var gateway = await _w.Gateway(target);
+
+        var res = action switch
+        {
+            "mute" => await Mute(a.Owner, a, target),
+            "deafen" => await Deafen(a.Owner, a, target),
+            "disconnect" => await _w.Disconnect(a.Owner, a, target),
+            _ => await _w.Kick(a.Owner, a, target),
+        };
+
+        Assert.True(res.IsSuccessStatusCode, $"{(int)res.StatusCode}");
+        var inA = _w.Voice.Calls.GetValueOrDefault((a.VoiceChannelId, target.Id))?.Grants;
+        Assert.Equal(action switch { "mute" => Muted, "deafen" => Deafened, _ => null }, inA);
+        Assert.Equal(Everything, _w.Voice.Calls[(b.VoiceChannelId, target.Id)].Grants);
+        Assert.Equal(b.VoiceChannelId, (await _w.VoiceState(target))!.ChannelId);
+        if (inA is null) // M18: the event names the call that ended
+            Assert.Equal(a.VoiceChannelId, (await gateway.Expect("voice.disconnected")).GetProperty("channelId").GetGuid());
+    }
+
+    [Fact]
+    public async Task M17_two_calls_in_the_same_server_are_both_muted_and_both_ended()
+    {
+        var g = await _w.NewGuild(GuildRole.Member);
+        var target = g.Members[0];
+        var second = (await ModerationWorld.Json(await _w.Client(g.Owner)
+            .PostAsJsonAsync($"/api/guilds/{g.Id}/channels", new { name = "Second", type = "voice" }))).GetProperty("id").GetGuid();
+        await _w.Connect(target, g.VoiceChannelId);
+        await _w.Connect(target, second);
+
+        await Mute(g.Owner, g, target);
+        Assert.All(_w.Voice.Calls.Values, p => Assert.Equal(Muted, p.Grants));
+        await _w.Disconnect(g.Owner, g, target);
+        Assert.Empty(_w.Voice.Calls);
+    }
+
+    [Fact]
+    public async Task M17_when_one_of_two_calls_fails_the_other_is_still_handled_and_the_answer_says_so()
+    {
+        var g = await _w.NewGuild(GuildRole.Member);
+        var target = g.Members[0];
+        var second = (await ModerationWorld.Json(await _w.Client(g.Owner)
+            .PostAsJsonAsync($"/api/guilds/{g.Id}/channels", new { name = "Second", type = "voice" }))).GetProperty("id").GetGuid();
+        await _w.Connect(target, g.VoiceChannelId);
+        await _w.Connect(target, second);
+        foreach (var failing in new[] { g.VoiceChannelId, second }) // whichever comes first
+        {
+            _w.Voice.FailIn = null;
+            await Mute(g.Owner, g, target, on: false);
+            _w.Voice.FailIn = failing;
+            var res = await ModerationWorld.Json(await Mute(g.Owner, g, target));
+            Assert.False(res.GetProperty("applied").GetBoolean());
+            var other = failing == second ? g.VoiceChannelId : second;
+            Assert.Equal(Muted, _w.Voice.Calls[(other, target.Id)].Grants);
+        }
+
+        Assert.Equal(502, (int)(await _w.Disconnect(g.Owner, g, target)).StatusCode);
+        Assert.Equal(second, Assert.Single(_w.Voice.Calls.Keys).Channel);
+        Assert.Equal(g.VoiceChannelId, Assert.Single(await _w.Audit(g.Owner, g, "?action=member.voice_disconnect"))
+            .GetProperty("channelId").GetGuid()); // what did happen is logged
+    }
+
+    [Fact]
+    public async Task M17_a_disabled_account_leaves_every_call()
+    {
+        var a = await _w.NewGuild(GuildRole.Member);
+        var b = await _w.NewGuild();
+        await _w.Join(b.Id, user: a.Members[0]);
+        await _w.Connect(a.Members[0], a.VoiceChannelId);
+        await _w.Connect(a.Members[0], b.VoiceChannelId);
+        await Disable(a.Members[0]);
+        Assert.Empty(_w.Voice.Calls);
     }
 
     private async Task Disable(User user)

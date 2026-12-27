@@ -18,8 +18,8 @@ public class EfModerationRepository(BrucecordDbContext db) : IModerationReposito
         return m is null ? null : new VoiceAccess(VoiceGrants.For(m.IsServerMuted, m.IsServerDeafened));
     }
 
-    public Task<Guid?> FindChannelGuildAsync(Guid channelId) =>
-        db.Channels.Where(c => c.Id == channelId).Select(c => (Guid?)c.GuildId).FirstOrDefaultAsync();
+    public Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds) =>
+        db.Channels.Where(c => c.GuildId == guildId && channelIds.Contains(c.Id)).Select(c => c.Id).ToListAsync();
 
     public void AddAudit(AuditLogEntry entry) => db.AuditLogEntries.Add(entry);
 

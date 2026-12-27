@@ -68,6 +68,18 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
         Assert.Empty(await _admin.ListAsync(room));
     }
 
+    /// <summary>Why moderation asks LiveKit where someone is, instead of remembering one place.</summary>
+    [Fact]
+    public async Task One_person_can_be_in_two_rooms_and_each_is_restricted_separately()
+    {
+        var (first, second, user) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        using var one = await Join(first, user, new VoiceGrants(true, true));
+        using var two = await Join(second, user, new VoiceGrants(true, true));
+        await _admin.SetPermissionsAsync(first, user, new VoiceGrants(false, true));
+        Assert.Equal(new VoiceGrants(false, true), Assert.Single(await _admin.ListAsync(first)).Grants);
+        Assert.Equal(new VoiceGrants(true, true), Assert.Single(await _admin.ListAsync(second)).Grants);
+    }
+
     [Fact]
     public async Task A_restricted_pass_joins_restricted()
     {

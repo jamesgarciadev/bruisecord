@@ -242,6 +242,8 @@ public class FakeVoiceServer : IVoiceRoomAdmin
 {
     public ConcurrentDictionary<(Guid Channel, Guid User), LiveParticipant> Calls { get; } = new();
     public bool Down { get; set; }
+    /// <summary>Changes in this room fail; everything else works.</summary>
+    public Guid? FailIn { get; set; }
 
     /// <summary>When set, the next SetPermissions waits here before taking effect.</summary>
     public TaskCompletionSource? HoldNext { get; set; }
@@ -249,9 +251,9 @@ public class FakeVoiceServer : IVoiceRoomAdmin
 
     public VoiceGrants? GrantsOf(User user) => Calls.Values.SingleOrDefault(p => p.UserId == user.Id)?.Grants;
 
-    private void Reach()
+    private void Reach(Guid? changing = null)
     {
-        if (Down) throw new VoiceServerUnavailableException("down");
+        if (Down || (changing is not null && changing == FailIn)) throw new VoiceServerUnavailableException("down");
     }
 
     public Task<List<Guid>> ListRoomsAsync(CancellationToken ct = default)
@@ -268,7 +270,7 @@ public class FakeVoiceServer : IVoiceRoomAdmin
 
     public async Task SetPermissionsAsync(Guid channelId, Guid userId, VoiceGrants grants, CancellationToken ct = default)
     {
-        Reach();
+        Reach(channelId);
         if (HoldNext is { } hold)
         {
             HoldNext = null;
@@ -280,7 +282,7 @@ public class FakeVoiceServer : IVoiceRoomAdmin
 
     public Task RemoveAsync(Guid channelId, Guid userId, CancellationToken ct = default)
     {
-        Reach();
+        Reach(channelId);
         Calls.TryRemove((channelId, userId), out _);
         return Task.CompletedTask;
     }
@@ -289,6 +291,7 @@ public class FakeVoiceServer : IVoiceRoomAdmin
     {
         Calls.Clear();
         Down = false;
+        FailIn = null;
         HoldNext = null;
         Held = new TaskCompletionSource();
     }

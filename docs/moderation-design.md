@@ -1,6 +1,6 @@
 # Moderation design (Phase 3, part 1)
 
-Status: **final for slice A** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes). Nothing here is built yet.
+Status: **final for slice A** (@claude, 2026-12-28, v3: M17 and M18 added). Slice A is built; slice B is in progress.
 Bible sections: §5.3, §6.3, §6.4, §8.2, §9, §10. Where this differs, the bible gets updated with the code
 (list at the end).
 
@@ -80,7 +80,7 @@ every field.
 
 Called from:
 
-- **every flag change**, if the person is in a call in that server;
+- **every flag change**, for every call the person is in in that server;
 - **the `participant_joined` webhook**, which catches old tokens and a mute that lands while someone is joining;
 - **a server-side sweep every 30 s** (hosted service): list LiveKit's active rooms and their participants, compare
   each person's permissions with the database, and reconcile only those that differ. It repairs failed calls and
@@ -94,9 +94,17 @@ The "nothing changed" check in `VoiceStateService` must include `ServerMute` and
 
 ### Where is the person?
 
+**Ask LiveKit, don't remember.** LiveKit only stops duplicate connections within one room, so a person can be in
+several rooms at once (two tabs, or a modified app). Mute, deafen, disconnect and kick list LiveKit's active rooms,
+keep the ones in this server, and act on each one the person is in. A disabled or deleted account is checked the
+same way in every server. `applied` is true only if every call to LiveKit worked. If some of someone's calls can't be
+ended, a disconnect returns 502 and logs the ones that were.
+
+The record below only decides whether a "left" webhook is about the person's current connection.
+
 The stored voice state is reported by the client, so it can be wrong. Record the room from LiveKit's
 `participant_joined` / `participant_left` webhooks (`voice:live:{userId}` in Redis: room **and LiveKit participant
-SID**) and use that first, falling back to the voice state. `participant_left` clears the record, and the voice
+SID**). `participant_left` clears the record, and the voice
 state, only if the **SID** matches. A second tab joining the same room replaces the first, and the first tab's
 "left" can arrive afterwards; the room name alone can't tell them apart.
 
@@ -158,6 +166,10 @@ API and services, with a fake `IVoiceRoomAdmin`:
 - **M14** Second tab joins the same room, then the first tab's "left" arrives: still recorded as present.
 - **M15** A member event for one server doesn't change another.
 - **M16** A disabled account is removed from its call.
+- **M17** In rooms in servers A and B, B joined last: mute, deafen, disconnect and kick in A take effect in A at
+  once, and B is untouched. Also two rooms in one server, and one of two calls failing.
+- **M18** `voice.disconnected` carries `channelId`; being removed from one channel doesn't end or explain a call in
+  another.
 
 Against a real LiveKit server, in the browser harness (rule 1 can't be proven with a fake):
 

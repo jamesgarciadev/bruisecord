@@ -21,7 +21,8 @@ public interface IModerationRepository
 {
     /// <summary>Always reads the database. Null: no such channel, not a member, or a disabled account.</summary>
     Task<VoiceAccess?> FindVoiceAccessAsync(Guid channelId, Guid userId);
-    Task<Guid?> FindChannelGuildAsync(Guid channelId);
+    /// <summary>Those of <paramref name="channelIds"/> that belong to this guild.</summary>
+    Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds);
     void AddAudit(AuditLogEntry entry);
     /// <summary>Newest first. <paramref name="limitedTo"/>: only voice actions and this person's own.</summary>
     Task<List<AuditLogEntry>> ListAuditAsync(Guid guildId, AuditQuery query, Guid? limitedTo, int limit, CancellationToken ct = default);
@@ -119,19 +120,15 @@ public class ModerationService(
         using var _ = await locks.AcquireAsync(targetId, ct);
         var (actor, target) = await LoadAsync(actorId, guildId, targetId, ct);
         RequireRank(actor, target, GuildRole.Moderator);
-        var channelId = await voice.LocateAsync(targetId, guildId)
-            ?? throw new AppException(409, "That person isn't in a voice channel here.");
-        var channel = await repo.FindChannelAsync(channelId, ct);
-        try
+        var (ended, complete) = await voice.EndInGuildLockedAsync(targetId, guildId, "disconnected");
+        foreach (var channelId in ended)
         {
-            await voice.RemoveLockedAsync(targetId, channelId, "kicked");
+            var channel = await repo.FindChannelAsync(channelId, CancellationToken.None);
+            Log(actor, target, AuditActions.Disconnect, reason, new { channel = channel?.Name }, channelId);
         }
-        catch (VoiceServerUnavailableException)
-        {
-            throw new AppException(502, "The voice server can't be reached. Nobody was disconnected.");
-        }
-        Log(actor, target, AuditActions.Disconnect, reason, new { channel = channel?.Name }, channelId);
         await repo.SaveChangesAsync(CancellationToken.None);
+        if (!complete) throw new AppException(502, "The voice server can't be reached. They may still be in the call.");
+        if (ended.Count == 0) throw new AppException(409, "That person isn't in a voice channel here.");
     }
 
     /// <summary>Removes the member and the invites they made. Also not a ban.</summary>

@@ -494,7 +494,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member | Guild |
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
 | `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
-| `voice.disconnected` | `{ reason: 'kicked' \| 'channel_deleted' \| 'moved' \| 'other_session' }` | Target user |
+| `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
 | `voice.moved` | `{ toChannelId, backend, url, token, livekitUrl }` | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
