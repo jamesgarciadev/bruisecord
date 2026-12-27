@@ -14,13 +14,13 @@ public class AuthController(AuthService auth, IAccessTokenProvider tokens) : Con
     private const string RefreshCookie = "bruisecord.refresh";
 
     [HttpPost("register")]
-    [EnableRateLimiting("auth-register")]   // 3/hour/IP (§6.1)
+    [EnableRateLimiting(ClientRateLimits.Register)]   // 3/hour/IP (§6.1)
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] RegisterRequest req, CancellationToken ct)
         => await AuthenticateAsync(req is null ? throw new AuthException(400, "Body required.") : req, ct);
 
     [HttpPost("login")]
-    [EnableRateLimiting("auth-login")]      // 5/min/IP (§6.1)
+    [EnableRateLimiting(ClientRateLimits.Login)] // 5/min/IP (§6.1)
     [AllowAnonymous]
     public async Task<IActionResult> Login([FromBody] LoginRequest req, CancellationToken ct)
     {

@@ -6,6 +6,7 @@
     <Project Path="src/Brucecord.Infrastructure/Brucecord.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Brucecord.Api.Tests/Brucecord.Api.Tests.csproj" />
     <Project Path="tests/Brucecord.Domain.Tests/Brucecord.Domain.Tests.csproj" />
     <Project Path="tests/Brucecord.Infrastructure.Tests/Brucecord.Infrastructure.Tests.csproj" />
   </Folder>

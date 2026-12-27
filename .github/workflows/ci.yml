@@ -41,6 +41,7 @@ jobs:
       - run: dotnet build Brucecord.slnx --no-restore -c Release
       - run: dotnet test tests/Brucecord.Domain.Tests --no-build -c Release
       - run: dotnet test tests/Brucecord.Infrastructure.Tests --no-build -c Release
+      - run: dotnet test tests/Brucecord.Api.Tests --no-build -c Release
 
   rust:
     runs-on: ubuntu-latest

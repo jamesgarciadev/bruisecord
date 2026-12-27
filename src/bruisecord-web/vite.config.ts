@@ -49,12 +49,14 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:5080',
         changeOrigin: true,
+        xfwd: true, // pass on the client's address: the API rate-limits logins per address
       },
       // SignalR gateway (bible §8): /hubs/gateway negotiate + WebSocket.
       '/hubs': {
         target: 'http://127.0.0.1:5080',
         changeOrigin: true,
         ws: true,
+        xfwd: true,
       },
       // LiveKit signaling through the page origin (works over Tailscale serve's HTTPS/WS).
       // Media (TCP 7881 / UDP 7882) goes direct to LiveKit's advertised address — see README.

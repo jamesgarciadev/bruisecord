@@ -280,7 +280,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 - SignalR connects with `accessTokenFactory`; on 401, refresh then reconnect.
 - Logout revokes refresh token and disconnects voice.
 
-**Rate limits** — login: 5/min/IP; register: 3/hour/IP.
+**Rate limits** — login: 5/min/IP; register: 3/hour/IP. Counted per client address (IPv6: per /64), taken from `X-Forwarded-For` only when a trusted proxy wrote it: this machine, or a network in `ReverseProxy:TrustedNetworks`.
 
 **Optional bootstrap mode** — `REGISTRATION_MODE=open | invite_only | closed` (env). Default `invite_only` for self-hosting: registering requires a valid guild invite code.
 

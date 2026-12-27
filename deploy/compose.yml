@@ -42,6 +42,8 @@ services:
       Redis__ConnectionString: "redis:6379"
       LiveKit__Url: "http://livekit:7880"
       Storage__Endpoint: "http://minio:9000"
+      # Believe Caddy's X-Forwarded-For, so rate limits count real clients, not the proxy.
+      ReverseProxy__TrustedNetworks__0: "172.30.0.0/24"
     expose: ["8080"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -115,3 +117,6 @@ volumes:
 networks:
   bruisecord_net:
     name: bruisecord_net
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24   # fixed: the api trusts this range (ReverseProxy__TrustedNetworks__0)

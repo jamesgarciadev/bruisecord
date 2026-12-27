@@ -1,13 +1,12 @@
 using System.Text;
+using Brucecord.Api;
 using Brucecord.Api.Hubs;
 using Brucecord.Api.Realtime;
 using Brucecord.Application;
 using Brucecord.Application.Guilds;
 using Brucecord.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
-using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -59,14 +58,7 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<IRealtimeGateway, SignalRRealtimeGateway>();
 
 // Rate limits (§6.1): login 5/min/IP, register 3/hour/IP
-builder.Services.AddRateLimiter(o =>
-{
-    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddFixedWindowLimiter("auth-login", w =>
-    { w.PermitLimit = 5; w.Window = TimeSpan.FromMinutes(1); w.QueueLimit = 0; });
-    o.AddFixedWindowLimiter("auth-register", w =>
-    { w.PermitLimit = 3; w.Window = TimeSpan.FromHours(1); w.QueueLimit = 0; });
-});
+builder.Services.AddClientRateLimits(builder.Configuration);
 
 // CORS — vite dev server origin (never hardcode ports in frontend code; see vite.config.ts proxy).
 var appOptions = builder.Configuration.GetSection(AppOptions.SectionName).Get<AppOptions>() ?? new AppOptions();
@@ -78,6 +70,7 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(policy =>
 
 var app = builder.Build();
 
+app.UseForwardedHeaders(); // first: everything after sees the real client address
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
