@@ -56,6 +56,16 @@ describe('Lock In', () => {
     expect(lockIn.bars.others).toEqual({ volume: 0.4, muted: true })
   })
 
+  it('starting again mutes everyone else and unmutes the chosen, whatever it was last time', () => {
+    const lockIn = useLockInStore()
+    lockIn.start(['ann'])
+    lockIn.toggleMute('others')
+    lockIn.toggleMute('chosen')
+    lockIn.stop()
+    lockIn.start(['ann'])
+    expect(heard('ann', 'bob')).toEqual([1, 0])
+  })
+
   it('F6: chosen does not override muting them yourself', () => {
     useAudioStore().toggleParticipantMute('ann')
     useLockInStore().start(['ann'])

@@ -198,8 +198,11 @@ export const useVoiceStore = defineStore('voice', () => {
   const remoteViews = computed(() => participants.value.filter((v) => !v.isYou))
 
   // ---- audio output routing ----
+  const volumeOf = (identity: string): number =>
+    deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
+
   function applyOutputTo(el: HTMLAudioElement, identity: string): void {
-    const volume = deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
+    const volume = volumeOf(identity)
     el.volume = volume
     el.muted = volume === 0 // iPhone browsers are known to ignore `volume`, but not this
     if (audio.outputDeviceId && 'setSinkId' in el) {
@@ -521,6 +524,15 @@ export const useVoiceStore = defineStore('voice', () => {
         }),
       )
       el.addEventListener('pause', ifCurrent(updateAudioState))
+      // LiveKit's startAudio() unmutes every element: when an iPhone user returns to the page, and when
+      // the SDK starts the mic. Written only when wrong, because writing fires this event again.
+      el.addEventListener(
+        'volumechange',
+        ifCurrent(() => {
+          const silent = volumeOf(p.identity) === 0
+          if (el.muted !== silent) el.muted = silent
+        }),
+      )
       el.play().catch((e: unknown) => {
         if (current !== s) return
         if (e instanceof DOMException && e.name === 'NotAllowedError') soundLocked.value = true

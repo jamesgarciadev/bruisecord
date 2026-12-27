@@ -113,6 +113,9 @@ hear you. For a group to hear only each other, each of them turns Lock In on.
 - **Mute with `el.muted`, not only `volume = 0`.** iPhone browsers are known to ignore `volume` on audio elements. If
   so, sliders do nothing there and today's Deafen wouldn't silence anything either. Check on a real iPhone; use
   `muted` for deafen as well.
+- **LiveKit can undo that.** Its `startAudio()` sets `muted = false` on every audio element, when an iPhone user comes
+  back to the page and when the SDK starts the mic. So each element listens for `volumechange` and is muted again,
+  written only when wrong. iPhone check: also switch to another app and come back.
 - Range stays 0-100. The spec's 200% needs Web Audio and is a separate job.
 
 ### Tests, failing first
@@ -125,6 +128,8 @@ hear you. For a group to hear only each other, each of them turns Lock In on.
 - **F6** Chosen but silenced by another layer: still silent, and the list shows which one: muted by you (personal mute),
   muted themselves, or muted by a moderator.
 - **F7** Nothing about Lock In is sent to the API or to LiveKit.
+- **F8** Something else unmutes a person in "Everyone else": muted again, and the chosen people aren't touched.
+- **F9** The same while deafened: everyone goes back to muted.
 
 ## Order
 

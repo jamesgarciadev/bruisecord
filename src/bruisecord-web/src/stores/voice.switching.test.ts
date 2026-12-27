@@ -1653,6 +1653,36 @@ describe('Lock In during a call', () => {
     expect([sound(ann), sound(bob)]).toEqual([1, 0.4])
   })
 
+  /** What LiveKit's startAudio() does to everyone's audio, e.g. when an iPhone user returns to the page. */
+  async function unmutedByLiveKit(...els: HTMLAudioElement[]): Promise<void> {
+    for (const el of els) {
+      el.muted = false
+      el.dispatchEvent(new Event('volumechange'))
+    }
+    await tick()
+  }
+
+  it('F8: someone in "everyone else" unmuted from outside is muted again; the chosen are not touched', async () => {
+    const { lockIn, ann, bob } = await call()
+    lockIn.start(['ann'])
+    lockIn.setVolume('chosen', 0.6)
+    await tick()
+    const writes = vi.spyOn(ann, 'muted', 'set')
+    await unmutedByLiveKit(bob)
+    ann.dispatchEvent(new Event('volumechange'))
+    expect([bob.muted, ann.muted, ann.volume]).toEqual([true, false, 0.6])
+    expect(writes).not.toHaveBeenCalled() // nothing to correct, so nothing that could loop
+  })
+
+  it('F9: the same while deafened: everyone is muted again', async () => {
+    const { voice, ann, bob } = await call()
+    await voice.toggleDeafen()
+    await unmutedByLiveKit(ann, bob)
+    expect([ann.muted, bob.muted]).toEqual([true, true])
+    await voice.toggleDeafen()
+    expect([ann.muted, bob.muted]).toEqual([false, false])
+  })
+
   it('F5: someone chosen who drops out and returns is still chosen', async () => {
     const { lockIn } = await call()
     lockIn.start(['ann'])
