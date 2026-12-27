@@ -66,7 +66,7 @@ public class VoiceStateServiceTests
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
         var gateway = new RecordingRealtimeGateway();
         var store = new FakeVoiceStateStore();
-        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()));
+        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
         var svc = new VoiceStateService(repo, guilds, store, gateway);
         return (svc, repo, gateway, store);
     }
@@ -333,6 +333,14 @@ public class RecordingRealtimeGateway : IRealtimeGateway
     public Task ChannelDeletedAsync(Guid guildId, Guid channelId) => Task.CompletedTask;
     public Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence) => Task.CompletedTask;
     public Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload) => Task.CompletedTask;
+    public Task VoiceDisconnectedAsync(Guid userId, string reason) => Task.CompletedTask;
+    public Task JoinGuildAsync(Guid userId, Guid guildId) => Task.CompletedTask;
+    public Task LeaveGuildAsync(Guid userId, Guid guildId) => Task.CompletedTask;
+}
+
+public class NoVoiceCalls : IVoiceCalls
+{
+    public Task EndInChannelsAsync(Guid guildId, IReadOnlyCollection<Guid> channelIds, string reason) => Task.CompletedTask;
 }
 
 /// <summary>

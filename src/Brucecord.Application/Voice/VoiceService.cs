@@ -23,10 +23,13 @@ public class VoiceService(IGuildsRepository repo, GuildService guilds, IVoiceTok
         if (channel.Type != ChannelType.Voice)
             throw new AppException(400, "That channel is not a voice channel.");
 
-        if (await guilds.RequireMembershipAsync(userId, channel.GuildId, ct) is null)
-            throw new AppException(403, "You are not a member of this guild.");
+        var member = await guilds.RequireMembershipAsync(userId, channel.GuildId, ct)
+            ?? throw new AppException(403, "You are not a member of this guild.");
+        if (member.User?.DisabledAt is not null) // their access token can outlive the account by 15 minutes
+            throw new AppException(403, "This account is disabled.");
 
-        var result = tokens.Mint(roomId: channelId.ToString(), identity: userId.ToString());
+        var result = tokens.Mint(roomId: channelId.ToString(), identity: userId.ToString(),
+            VoiceGrants.For(member.IsServerMuted, member.IsServerDeafened));
         return new VoiceTokenDto(result.LivekitUrl, result.Token);
     }
 }

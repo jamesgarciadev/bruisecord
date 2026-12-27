@@ -10,8 +10,8 @@ public record InviteAcceptedDto(Guid GuildId, MemberDto Member);
 public record ChannelDto(Guid Id, Guid GuildId, Guid? ParentId, string Type, string Name, int Position,
     int? UserLimit, int Bitrate, bool IsLocked, bool VideoEnabled, bool StreamingEnabled,
     bool SoundboardEnabled, bool RequirePushToTalk, int SlowModeSeconds, bool IsReadOnly);
-public record MemberDto(Guid UserId, string Username, string? DisplayName, string? Nickname,
-    string Role, string Presence, string? AvatarKey, DateTime JoinedAt);
+public record MemberDto(Guid GuildId, Guid UserId, string Username, string? DisplayName, string? Nickname,
+    string Role, string Presence, string? AvatarKey, DateTime JoinedAt, bool ServerMuted, bool ServerDeafened);
 public record PresenceDto(Guid UserId, string Presence, string? CustomStatusText);
 
 /// <summary>§5.8 VoiceState — ephemeral (Redis, ADR-006). Wire format for the §8.2

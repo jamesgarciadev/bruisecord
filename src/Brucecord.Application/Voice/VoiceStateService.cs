@@ -45,6 +45,9 @@ public class VoiceStateService(
 
         var existing = await store.GetAsync(userId, ct);
 
+        // §5.8: ServerMute/ServerDeaf mirror the GuildMember flags (deafened implies muted, §6.4).
+        var serverMute = member.IsServerMuted || member.IsServerDeafened;
+
         // Heartbeat refresh: same channel + same flags → renew TTL, track the new connection's
         // session id, keep JoinedAt, and stay quiet (no guild-wide broadcast for a no-op).
         if (existing is not null
@@ -52,15 +55,16 @@ public class VoiceStateService(
             && existing.SelfMute == selfMute
             && existing.SelfDeaf == selfDeaf
             && existing.SelfVideo == selfVideo
-            && existing.SelfStream == selfStream)
+            && existing.SelfStream == selfStream
+            && existing.ServerMute == serverMute
+            && existing.ServerDeaf == member.IsServerDeafened)
         {
             var refreshed = existing with { SessionId = sessionId };
             await store.UpsertAsync(refreshed, ct);
             return refreshed;
         }
 
-        // §5.8: ServerMute/ServerDeaf mirror the GuildMember flags; Speaking is never stored
-        // (derived client-side from LiveKit ActiveSpeakers).
+        // Speaking is never stored (derived client-side from LiveKit ActiveSpeakers).
         var state = new VoiceStateDto(
             userId,
             channel.GuildId,
@@ -70,7 +74,7 @@ public class VoiceStateService(
             selfDeaf,
             selfVideo,
             selfStream,
-            member.IsServerMuted,
+            serverMute,
             member.IsServerDeafened,
             existing?.ChannelId == channelId ? existing.JoinedAt : DateTime.UtcNow);
 

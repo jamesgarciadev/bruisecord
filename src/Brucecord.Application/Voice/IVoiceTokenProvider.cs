@@ -9,9 +9,9 @@ public interface IVoiceTokenProvider
 {
     /// <summary>
     /// Issues an HS256 LiveKit access token scoped to <paramref name="roomId"/> for <paramref name="identity"/>.
-    /// Grants: roomJoin, canPublish, canSubscribe, canPublishData (bible §6.3).
+    /// Always grants roomJoin and canPublishData (bible §6.3); <paramref name="grants"/> decides the rest.
     /// </summary>
-    VoiceTokenResult Mint(string roomId, string identity);
+    VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants);
 }
 
 /// <summary>

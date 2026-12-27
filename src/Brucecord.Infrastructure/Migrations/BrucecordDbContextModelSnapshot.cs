@@ -17,10 +17,55 @@ namespace Brucecord.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.0")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Brucecord.Domain.AuditLogEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Changes")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("ChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GuildId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<Guid?>("TargetUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuildId", "CreatedAt", "Id")
+                        .IsDescending(false, true, true);
+
+                    b.ToTable("AuditLogEntries");
+                });
 
             modelBuilder.Entity("Brucecord.Domain.Channel", b =>
                 {
@@ -195,6 +240,27 @@ namespace Brucecord.Infrastructure.Migrations
                     b.HasIndex("GuildId");
 
                     b.ToTable("Invites");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.MemberRestriction", b =>
+                {
+                    b.Property<Guid>("GuildId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsServerDeafened")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsServerMuted")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("GuildId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("MemberRestrictions");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Message", b =>
@@ -374,6 +440,17 @@ namespace Brucecord.Infrastructure.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Brucecord.Domain.AuditLogEntry", b =>
+                {
+                    b.HasOne("Brucecord.Domain.Guild", "Guild")
+                        .WithMany()
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Guild");
+                });
+
             modelBuilder.Entity("Brucecord.Domain.Channel", b =>
                 {
                     b.HasOne("Brucecord.Domain.Guild", "Guild")
@@ -439,6 +516,25 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Navigation("CreatedBy");
 
                     b.Navigation("Guild");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.MemberRestriction", b =>
+                {
+                    b.HasOne("Brucecord.Domain.Guild", "Guild")
+                        .WithMany()
+                        .HasForeignKey("GuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Brucecord.Domain.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Guild");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Message", b =>

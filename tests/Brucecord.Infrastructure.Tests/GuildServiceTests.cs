@@ -10,7 +10,7 @@ public class GuildServiceTests
     public async Task ListMembers_ByAnOutsider_Is403()
     {
         var svc = new GuildService(new FakeGuildsRepository { Member = null },
-            new RecordingRealtimeGateway(), new PresenceService(new FakePresenceStore()));
+            new RecordingRealtimeGateway(), new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
 
         var ex = await Assert.ThrowsAsync<AppException>(() => svc.ListMembersAsync(Guid.NewGuid(), Guid.NewGuid()));
 

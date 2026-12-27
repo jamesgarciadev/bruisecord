@@ -1,0 +1,26 @@
+namespace Brucecord.Application.Voice;
+
+/// <summary>What someone may do in a call. The voice server enforces it, not the client.</summary>
+public record VoiceGrants(bool CanPublish, bool CanSubscribe)
+{
+    /// <summary>The only place that turns server mute/deafen into grants. Deafened always counts as muted.</summary>
+    public static VoiceGrants For(bool serverMuted, bool serverDeafened) =>
+        new(CanPublish: !serverMuted && !serverDeafened, CanSubscribe: !serverDeafened);
+}
+
+/// <summary>Someone in a call, as the voice server sees them. <c>Sid</c> is unique per connection.</summary>
+public record LiveParticipant(Guid UserId, string Sid, VoiceGrants Grants);
+
+/// <summary>
+/// Admin access to the voice server. "Not in that room" counts as success. Every method throws
+/// <see cref="VoiceServerUnavailableException"/> when the server can't be reached or refuses.
+/// </summary>
+public interface IVoiceRoomAdmin
+{
+    Task<List<Guid>> ListRoomsAsync(CancellationToken ct = default);
+    Task<List<LiveParticipant>> ListAsync(Guid channelId, CancellationToken ct = default);
+    Task SetPermissionsAsync(Guid channelId, Guid userId, VoiceGrants grants, CancellationToken ct = default);
+    Task RemoveAsync(Guid channelId, Guid userId, CancellationToken ct = default);
+}
+
+public class VoiceServerUnavailableException(string message, Exception? inner = null) : Exception(message, inner);

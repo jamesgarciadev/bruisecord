@@ -1,0 +1,105 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using Brucecord.Application.Voice;
+using Brucecord.Infrastructure;
+using Brucecord.Infrastructure.Voice;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Brucecord.Api.Tests;
+
+/// <summary>Our room admin calls against a real LiveKit, the version production runs. No media involved.</summary>
+public class LiveKitRoomAdminTests : IAsyncLifetime
+{
+    private readonly LiveKitOptions _options = new()
+    {
+        ApiKey = "test",
+        ApiSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+    };
+    private IContainer _server = null!;
+    private LiveKitRoomAdmin _admin = null!;
+
+    public async Task InitializeAsync()
+    {
+        _server = new ContainerBuilder("livekit/livekit-server:v1.13.11")
+            .WithEnvironment("LIVEKIT_KEYS", $"{_options.ApiKey}: {_options.ApiSecret}")
+            .WithCommand("--bind", "0.0.0.0")
+            .WithPortBinding(7880, assignRandomHostPort: true)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(7880)))
+            .Build();
+        await _server.StartAsync();
+        _options.Url = $"ws://{_server.Hostname}:{_server.GetMappedPublicPort(7880)}";
+        _admin = new LiveKitRoomAdmin(Options.Create(_options), new HttpClient(), NullLogger<LiveKitRoomAdmin>.Instance);
+    }
+
+    public Task DisposeAsync() => _server.DisposeAsync().AsTask();
+
+    /// <summary>Joins as a client would, as far as signalling.</summary>
+    private async Task<ClientWebSocket> Join(Guid room, Guid user, VoiceGrants grants)
+    {
+        var pass = new LiveKitTokenProvider(Options.Create(_options)).Mint(room.ToString(), user.ToString(), grants).Token;
+        var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"{_options.Url}/rtc?protocol=15&auto_subscribe=1&access_token={pass}"), default);
+        for (var i = 0; i < 50 && (await _admin.ListAsync(room)).All(p => p.UserId != user); i++) await Task.Delay(100);
+        return ws;
+    }
+
+    [Fact]
+    public async Task Lists_restricts_restores_and_removes_someone()
+    {
+        var (room, user) = (Guid.NewGuid(), Guid.NewGuid());
+        using var ws = await Join(room, user, new VoiceGrants(true, true));
+
+        Assert.Contains(room, await _admin.ListRoomsAsync());
+        var person = Assert.Single(await _admin.ListAsync(room));
+        Assert.Equal(user, person.UserId);
+        Assert.StartsWith("PA_", person.Sid);
+        Assert.Equal(new VoiceGrants(true, true), person.Grants);
+
+        foreach (var grants in new[] { new VoiceGrants(false, true), new VoiceGrants(false, false), new VoiceGrants(true, true) })
+        {
+            await _admin.SetPermissionsAsync(room, user, grants);
+            Assert.Equal(grants, Assert.Single(await _admin.ListAsync(room)).Grants);
+        }
+
+        await _admin.RemoveAsync(room, user);
+        Assert.Empty(await _admin.ListAsync(room));
+    }
+
+    [Fact]
+    public async Task A_restricted_pass_joins_restricted()
+    {
+        var (room, user) = (Guid.NewGuid(), Guid.NewGuid());
+        using var ws = await Join(room, user, new VoiceGrants(false, false));
+        Assert.Equal(new VoiceGrants(false, false), Assert.Single(await _admin.ListAsync(room)).Grants);
+    }
+
+    [Fact]
+    public async Task Somebody_who_is_not_there_is_not_an_error()
+    {
+        var (room, user) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Empty(await _admin.ListAsync(room));
+        await _admin.SetPermissionsAsync(room, user, new VoiceGrants(false, true));
+        await _admin.RemoveAsync(room, user);
+
+        using var ws = await Join(room, Guid.NewGuid(), new VoiceGrants(true, true));
+        await _admin.SetPermissionsAsync(room, user, new VoiceGrants(false, true));
+        await _admin.RemoveAsync(room, user);
+    }
+
+    [Fact]
+    public async Task Wrong_keys_or_no_server_say_so()
+    {
+        LiveKitRoomAdmin With(string url, string secret) => new(Options.Create(new LiveKitOptions
+        {
+            Url = url, ApiKey = _options.ApiKey, ApiSecret = secret,
+        }), new HttpClient(), NullLogger<LiveKitRoomAdmin>.Instance);
+
+        await Assert.ThrowsAsync<VoiceServerUnavailableException>(() =>
+            With(_options.Url, new string('x', 64)).ListRoomsAsync());
+        await Assert.ThrowsAsync<VoiceServerUnavailableException>(() =>
+            With("ws://127.0.0.1:1", _options.ApiSecret).RemoveAsync(Guid.NewGuid(), Guid.NewGuid()));
+    }
+}

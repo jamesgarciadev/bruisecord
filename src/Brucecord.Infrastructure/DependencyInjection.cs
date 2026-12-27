@@ -50,13 +50,17 @@ public static class DependencyInjection
         services.AddScoped<IAccessTokenProvider, JwtAccessTokenProvider>();
         services.AddScoped<IVoiceTokenProvider, LiveKitTokenProvider>();
         services.AddScoped<IVoiceWebhookVerifier, LiveKitWebhookVerifier>();
+        services.AddSingleton(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }));
+        services.AddSingleton<IVoiceRoomAdmin, LiveKitRoomAdmin>();
 
         // Guilds / channels / invites / presence (Phase 1)
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
+        services.AddScoped<IModerationRepository, EfModerationRepository>();
         services.AddSingleton<IPresenceStore, MemoryPresenceStore>();
 
         // Voice state (§5.8/ADR-006) — Redis with TTL heartbeat cleanup (§6.3)
         services.AddSingleton<IVoiceStateStore, RedisVoiceStateStore>();
+        services.AddSingleton<IVoiceLiveStore, RedisVoiceLiveStore>();
 
         // Health checks
         services.AddHealthChecks()

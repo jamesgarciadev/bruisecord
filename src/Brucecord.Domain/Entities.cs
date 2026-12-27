@@ -108,3 +108,30 @@ public class SoundboardSound : BaseEntity
     public Guid UploadedById { get; set; }
     public User UploadedBy { get; set; } = null!;
 }
+
+/// <summary>
+/// Who did what in a guild (§10.7). No foreign keys to users or channels: an entry outlives them, and
+/// <see cref="Changes"/> keeps their names.
+/// </summary>
+public class AuditLogEntry : BaseEntity
+{
+    public Guid GuildId { get; set; }
+    public Guild Guild { get; set; } = null!;
+    public Guid ActorId { get; set; }
+    public string Action { get; set; } = null!;          // §10.7 action names
+    public Guid? TargetUserId { get; set; }
+    public Guid? ChannelId { get; set; }
+    public string? Reason { get; set; }                  // <= 512
+    public string Changes { get; set; } = "{}";          // jsonb
+}
+
+/// <summary>A server mute/deafen kept while the person is out of the guild, so rejoining doesn't clear it.</summary>
+public class MemberRestriction
+{
+    public Guid GuildId { get; set; }
+    public Guild Guild { get; set; } = null!;
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public bool IsServerMuted { get; set; }
+    public bool IsServerDeafened { get; set; }
+}

@@ -1,3 +1,4 @@
+using Brucecord.Application.Voice;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -38,7 +39,7 @@ public class LiveKitTokenProviderTests
     [Fact]
     public void Mint_returns_a_three_part_HS256_jwt()
     {
-        var result = Provider().Mint("channel-1", "user-1");
+        var result = Provider().Mint("channel-1", "user-1", new VoiceGrants(true, true));
 
         var parts = result.Token.Split('.');
         Assert.Equal(3, parts.Length);
@@ -50,13 +51,13 @@ public class LiveKitTokenProviderTests
     [Fact]
     public void Mint_payload_carries_identity_room_and_bible_6_3_grants()
     {
-        var result = Provider().Mint("channel-1", "user-1");
+        var result = Provider().Mint("channel-1", "user-1", new VoiceGrants(true, true));
         var payload = JsonSerializer.Deserialize<JsonElement>(DecodeB64Url(result.Token.Split('.')[1]));
 
         Assert.Equal(ApiKey, payload.GetProperty("iss").GetString());
         Assert.Equal("user-1", payload.GetProperty("sub").GetString());
         Assert.Equal("user-1", payload.GetProperty("name").GetString());
-        Assert.Equal(3600, payload.GetProperty("exp").GetInt64() - payload.GetProperty("nbf").GetInt64());
+        Assert.Equal(120, payload.GetProperty("exp").GetInt64() - payload.GetProperty("nbf").GetInt64());
 
         var video = payload.GetProperty("video");
         Assert.True(video.GetProperty("roomJoin").GetBoolean());
@@ -69,7 +70,7 @@ public class LiveKitTokenProviderTests
     [Fact]
     public void Mint_signature_is_a_correct_HMACSHA256_over_the_header_and_payload()
     {
-        var result = Provider().Mint("channel-1", "user-1");
+        var result = Provider().Mint("channel-1", "user-1", new VoiceGrants(true, true));
         var parts = result.Token.Split('.');
 
         var expected = Convert.ToBase64String(HMACSHA256.HashData(
@@ -83,20 +84,20 @@ public class LiveKitTokenProviderTests
     [Fact]
     public void Mint_throws_when_LiveKit_is_not_configured()
     {
-        Assert.Throws<AppException>(() => Provider(apiKey: "").Mint("room", "user"));
-        Assert.Throws<AppException>(() => Provider(apiSecret: "").Mint("room", "user"));
+        Assert.Throws<AppException>(() => Provider(apiKey: "").Mint("room", "user", new VoiceGrants(true, true)));
+        Assert.Throws<AppException>(() => Provider(apiSecret: "").Mint("room", "user", new VoiceGrants(true, true)));
     }
 
     [Fact]
     public void Mint_returns_null_LivekitUrl_when_PublicUrl_is_unset()
     {
-        Assert.Null(Provider(publicUrl: "").Mint("room", "user").LivekitUrl);
+        Assert.Null(Provider(publicUrl: "").Mint("room", "user", new VoiceGrants(true, true)).LivekitUrl);
     }
 
     [Fact]
     public void Mint_returns_the_configured_PublicUrl_when_set()
     {
-        var result = Provider(publicUrl: "https://voice.example.com").Mint("room", "user");
+        var result = Provider(publicUrl: "https://voice.example.com").Mint("room", "user", new VoiceGrants(true, true));
         Assert.Equal("https://voice.example.com", result.LivekitUrl);
     }
 }

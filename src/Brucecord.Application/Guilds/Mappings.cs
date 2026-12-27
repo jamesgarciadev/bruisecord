@@ -11,7 +11,7 @@ public static class Mappings
         c.IsLocked, c.VideoEnabled, c.StreamingEnabled, c.SoundboardEnabled,
         c.RequirePushToTalk, c.SlowModeSeconds, c.IsReadOnly);
 
-    public static MemberDto ToDto(this GuildMember m, string presence) => new(m.UserId,
+    public static MemberDto ToDto(this GuildMember m, string presence) => new(m.GuildId, m.UserId,
         m.User.Username, m.User.DisplayName, m.Nickname, m.Role.ToString(),
-        presence, m.User.AvatarKey, m.JoinedAt);
+        presence, m.User.AvatarKey, m.JoinedAt, m.IsServerMuted, m.IsServerDeafened);
 }

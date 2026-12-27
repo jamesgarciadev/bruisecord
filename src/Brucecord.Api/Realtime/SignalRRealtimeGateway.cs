@@ -8,7 +8,7 @@ namespace Brucecord.Api.Realtime;
 /// IRealtimeGateway over SignalR — broadcasts §8.2 events to guild:{id} groups.
 /// Event names are the wire contract (§0.2 rule 4): domain.entity.action, past tense.
 /// </summary>
-public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub) : IRealtimeGateway
+public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections connections) : IRealtimeGateway
 {
     private IClientProxy Guild(Guid id) => hub.Clients.Group($"guild:{id}");
 
@@ -17,6 +17,14 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub) : IRealtimeGate
     public Task GuildDeletedAsync(Guid guildId) => Guild(guildId).SendAsync("guild.deleted", new { id = guildId });
     public Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload) =>
         hub.Clients.Group($"user:{userId}").SendAsync("guild.joined", payload);
+
+    public Task VoiceDisconnectedAsync(Guid userId, string reason) =>
+        hub.Clients.Group($"user:{userId}").SendAsync("voice.disconnected", new { reason });
+
+    public Task JoinGuildAsync(Guid userId, Guid guildId) => Task.WhenAll(
+        connections.Of(userId).Select(c => hub.Groups.AddToGroupAsync(c, $"guild:{guildId}")));
+    public Task LeaveGuildAsync(Guid userId, Guid guildId) => Task.WhenAll(
+        connections.Of(userId).Select(c => hub.Groups.RemoveFromGroupAsync(c, $"guild:{guildId}")));
 
     public Task MemberAddedAsync(Guid guildId, MemberDto member) => Guild(guildId).SendAsync("guild.member.added", member);
     public Task MemberUpdatedAsync(Guid guildId, MemberDto member) => Guild(guildId).SendAsync("guild.member.updated", member);

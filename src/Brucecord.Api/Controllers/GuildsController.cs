@@ -1,3 +1,4 @@
+using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,8 @@ namespace Brucecord.Api.Controllers;
 
 [ApiController]
 [Authorize]
-public class GuildsController(GuildService guilds, ChannelService channels, InviteService invites)
+public class GuildsController(GuildService guilds, ChannelService channels, InviteService invites,
+    ModerationService moderation)
     : BrucecordControllerBase
 {
     // GET /api/guilds — list mine
@@ -37,17 +39,36 @@ public class GuildsController(GuildService guilds, ChannelService channels, Invi
     // PATCH /api/guilds/{id}/members/{userId} — nickname, role, serverMute, serverDeaf (§10 rules inside)
     [HttpPatch("api/guilds/{guildId:guid}/members/{userId:guid}")]
     public Task<IActionResult> UpdateMember(Guid guildId, Guid userId, [FromBody] UpdateMemberRequest req, CancellationToken ct) =>
-        AttemptAsync(async () => Ok(await guilds.UpdateMemberAsync(CurrentUserId, guildId, userId, req, ct)));
+        AttemptAsync(async () => Ok(await moderation.UpdateMemberAsync(CurrentUserId, guildId, userId, req, AuditReason(), ct)));
 
     // DELETE /api/guilds/{id}/members/@me — leave (Owner must transfer/delete first, §6.2)
     [HttpDelete("api/guilds/{guildId:guid}/members/@me")]
     public Task<IActionResult> Leave(Guid guildId, CancellationToken ct) =>
-        AttemptAsync(async () => { await guilds.LeaveAsync(CurrentUserId, guildId, ct); return NoContent(); });
+        AttemptAsync(async () => { await moderation.LeaveAsync(CurrentUserId, guildId, ct); return NoContent(); });
 
     // DELETE /api/guilds/{id}/members/{userId} — kick (Admin+)
     [HttpDelete("api/guilds/{guildId:guid}/members/{userId:guid}")]
     public Task<IActionResult> Kick(Guid guildId, Guid userId, CancellationToken ct) =>
-        AttemptAsync(async () => { await guilds.KickAsync(CurrentUserId, guildId, userId, ct); return NoContent(); });
+        AttemptAsync(async () => { await moderation.KickAsync(CurrentUserId, guildId, userId, AuditReason(), ct); return NoContent(); });
+
+    // POST /api/guilds/{id}/members/{userId}/voice/disconnect — Moderator+
+    [HttpPost("api/guilds/{guildId:guid}/members/{userId:guid}/voice/disconnect")]
+    public Task<IActionResult> Disconnect(Guid guildId, Guid userId, CancellationToken ct) =>
+        AttemptAsync(async () => { await moderation.DisconnectAsync(CurrentUserId, guildId, userId, AuditReason(), ct); return NoContent(); });
+
+    // GET /api/guilds/{id}/audit-log?actor=&action=&channelId=&before= — Moderator+, newest first, 50 at a time
+    [HttpGet("api/guilds/{guildId:guid}/audit-log")]
+    public Task<IActionResult> AuditLog(Guid guildId, [FromQuery] Guid? actor, [FromQuery(Name = "action")] string? auditAction,
+        [FromQuery] Guid? channelId, [FromQuery] Guid? before, CancellationToken ct) => AttemptAsync(async () =>
+        Ok(await moderation.ListAuditAsync(CurrentUserId, guildId, new AuditQuery(actor, auditAction, channelId, before), ct)));
+
+    /// <summary>§9 X-Audit-Reason: percent-encoded, because headers can't carry accents or emoji.</summary>
+    private string? AuditReason()
+    {
+        var reason = Uri.UnescapeDataString(Request.Headers["X-Audit-Reason"].ToString()).Trim();
+        if (reason.Length > 512) throw new AppException(400, "The reason must be 512 characters or fewer.");
+        return reason.Length == 0 ? null : reason;
+    }
 
     // GET /api/guilds/{id}/channels
     [HttpGet("api/guilds/{guildId:guid}/channels")]

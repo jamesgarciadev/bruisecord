@@ -80,14 +80,17 @@ public class LiveKitWebhookVerifier(IOptions<LiveKitOptions> options) : IVoiceWe
 
             string? roomName = null;
             string? identity = null;
+            string? sid = null;
             if (root.TryGetProperty("room", out var room) && room.ValueKind == JsonValueKind.Object
                 && room.TryGetProperty("name", out var rn) && rn.ValueKind == JsonValueKind.String)
                 roomName = rn.GetString();
-            if (root.TryGetProperty("participant", out var p) && p.ValueKind == JsonValueKind.Object
-                && p.TryGetProperty("identity", out var id) && id.ValueKind == JsonValueKind.String)
-                identity = id.GetString();
+            if (root.TryGetProperty("participant", out var p) && p.ValueKind == JsonValueKind.Object)
+            {
+                if (p.TryGetProperty("identity", out var id) && id.ValueKind == JsonValueKind.String) identity = id.GetString();
+                if (p.TryGetProperty("sid", out var s) && s.ValueKind == JsonValueKind.String) sid = s.GetString();
+            }
 
-            return new LiveKitWebhookEvent(ev.GetString()!, roomName, identity);
+            return new LiveKitWebhookEvent(ev.GetString()!, roomName, identity, sid);
         }
         catch (JsonException)
         {

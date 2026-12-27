@@ -1,10 +1,11 @@
 using System.Text.RegularExpressions;
 using Brucecord.Application.Common;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Guilds;
 
-public partial class ChannelService(IGuildsRepository repo, IRealtimeGateway gateway, GuildService guilds)
+public partial class ChannelService(IGuildsRepository repo, IRealtimeGateway gateway, GuildService guilds, IVoiceCalls voice)
 {
     // Text channels: lowercase-kebab (§5.4). Voice/category: free text 1–100.
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
@@ -69,7 +70,7 @@ public partial class ChannelService(IGuildsRepository repo, IRealtimeGateway gat
         return channel.ToDto();
     }
 
-    /// <summary>§6.2: deleting a category deletes its children (voice disconnect event comes with Phase 2 voice).</summary>
+    /// <summary>§6.2: deleting a category deletes its children and ends the calls in them.</summary>
     public async Task DeleteAsync(Guid actorId, Guid channelId, CancellationToken ct = default)
     {
         var channel = await repo.FindChannelAsync(channelId, ct) ?? throw new AppException(404, "Channel not found.");
@@ -86,6 +87,8 @@ public partial class ChannelService(IGuildsRepository repo, IRealtimeGateway gat
         // Notify clients about every removed row — a category cascade used to
         // leave child channels visible until the next refresh.
         foreach (var c in removed) await gateway.ChannelDeletedAsync(guildId, c.Id);
+        await voice.EndInChannelsAsync(guildId,
+            removed.Where(c => c.Type == ChannelType.Voice).Select(c => c.Id).ToList(), "channel_deleted");
     }
 
     /// <summary>§9: bulk reorder [{id, position, parentId}].</summary>

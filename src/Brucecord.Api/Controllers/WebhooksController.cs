@@ -11,9 +11,10 @@ namespace Brucecord.Api.Controllers;
 /// application/webhook+json, so the raw body is read manually (no model binding/formatters).
 /// </summary>
 [ApiController]
-public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateService voiceStates) : BrucecordControllerBase
+public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateService voiceStates, VoiceEnforcer voice) : BrucecordControllerBase
 {
-    // POST /api/webhooks/livekit — participant_left removes the user's voice state immediately
+    // POST /api/webhooks/livekit — participant_joined re-checks what the person may do (their token may
+    // be older than a mute or kick). participant_left removes the user's voice state immediately
     // instead of waiting out the 70 s Redis TTL (§6.3). Other events are acked with 200:
     // LiveKit retries non-2xx, and events we don't handle will never succeed on retry.
     [HttpPost("api/webhooks/livekit")]
@@ -23,7 +24,7 @@ public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateServic
         var rawBody = await reader.ReadToEndAsync(ct);
 
         var evt = verifier.Verify(rawBody, Request.Headers.Authorization);
-        if (evt.Event != "participant_left") return Ok();
+        if (evt.Event is not ("participant_joined" or "participant_left")) return Ok();
 
         // Our rooms are named by voice channel id and identities by user id (LiveKitTokenProvider).
         // A webhook that doesn't parse as our pair isn't ours — ack rather than retry forever.
@@ -31,7 +32,12 @@ public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateServic
             || !Guid.TryParse(evt.ParticipantIdentity, out var userId))
             return Ok();
 
-        await voiceStates.HandleParticipantLeftAsync(userId, channelId, ct);
+        if (evt.Event == "participant_joined")
+        {
+            if (evt.ParticipantSid is { } sid) await voice.HandleJoinedAsync(userId, channelId, sid);
+        }
+        else if (await voice.HandleLeftAsync(userId, channelId, evt.ParticipantSid))
+            await voiceStates.HandleParticipantLeftAsync(userId, channelId, ct);
         return Ok();
     });
 }

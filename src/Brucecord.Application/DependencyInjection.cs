@@ -20,6 +20,10 @@ public static class DependencyInjection
         services.AddScoped<ChannelService>();
         services.AddScoped<VoiceService>();
         services.AddScoped<VoiceStateService>();
+        services.AddScoped<VoiceEnforcer>();
+        services.AddScoped<IVoiceCalls>(sp => sp.GetRequiredService<VoiceEnforcer>());
+        services.AddScoped<ModerationService>();
+        services.AddSingleton<UserLocks>();
         services.AddScoped<InviteService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();

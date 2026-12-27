@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using Brucecord.Application.Common;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Guilds;
 
-public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, GuildService guilds)
+public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, GuildService guilds,
+    IModerationRepository moderation, UserLocks locks)
 {
     // URL-safe, unambiguous alphabet (§5.5: string(8))
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -40,6 +42,7 @@ public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, Gui
     /// <summary>Join via invite; joiner gets Member role (§5.3).</summary>
     public async Task<InviteAcceptedDto> AcceptAsync(Guid actorId, string code, CancellationToken ct = default)
     {
+        using var _ = await locks.AcquireAsync(actorId, ct);
         var invite = await repo.FindInviteByCodeAsync(code.Trim(), ct) ?? throw new AppException(404, "Invite not found.");
         ValidateUsable(invite);
         var guildId = invite.GuildId;
@@ -52,12 +55,19 @@ public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, Gui
         {
             GuildId = guildId, UserId = actorId, Role = GuildRole.Member, JoinedAt = DateTime.UtcNow,
         };
+        // Leaving doesn't shake off a server mute.
+        if (await moderation.FindRestrictionAsync(guildId, actorId, ct) is { } kept)
+        {
+            (member.IsServerMuted, member.IsServerDeafened) = (kept.IsServerMuted, kept.IsServerDeafened);
+            moderation.RemoveRestriction(kept);
+        }
         await repo.AddMembershipAsync(member, ct);
         await repo.SaveChangesAsync(ct);
+        await gateway.JoinGuildAsync(actorId, guildId);
 
         var user = await repo.FindUserAsync(actorId, ct) ?? throw new AppException(404, "User not found.");
-        var dto = new MemberDto(user.Id, user.Username, user.DisplayName, null,
-            GuildRole.Member.ToString(), "Online", user.AvatarKey, member.JoinedAt);
+        member.User = user;
+        var dto = member.ToDto("Online");
         await gateway.MemberAddedAsync(guildId, dto);
 
         // Personal event to the joiner (§8.2 guild.joined): guild + its channels, so every

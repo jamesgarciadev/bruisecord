@@ -4,7 +4,9 @@ namespace Brucecord.Application.Voice;
 /// <param name="Event">Event name, e.g. <c>participant_left</c> (snake_case per LiveKit).</param>
 /// <param name="RoomName">LiveKit room name — our rooms are named by voice channel id.</param>
 /// <param name="ParticipantIdentity">Participant identity — our identities are user ids.</param>
-public record LiveKitWebhookEvent(string Event, string? RoomName, string? ParticipantIdentity);
+/// <param name="ParticipantSid">Unique per connection: tells two tabs of the same person apart.</param>
+public record LiveKitWebhookEvent(string Event, string? RoomName, string? ParticipantIdentity,
+    string? ParticipantSid = null);
 
 /// <summary>
 /// Verifies an incoming LiveKit webhook request (bible §6.3 cleanup fast path). The

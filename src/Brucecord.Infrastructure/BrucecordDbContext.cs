@@ -15,6 +15,8 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
+    public DbSet<MemberRestriction> MemberRestrictions => Set<MemberRestriction>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -104,6 +106,25 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
             e.Property(s => s.Name).HasMaxLength(32);
             e.Property(s => s.Volume).HasPrecision(3, 2);
             e.HasOne(s => s.Guild).WithMany(g => g.SoundboardSounds).HasForeignKey(s => s.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<AuditLogEntry>(e =>
+        {
+            e.Property(a => a.Action).HasMaxLength(64);
+            e.Property(a => a.Reason).HasMaxLength(512);
+            e.Property(a => a.Changes).HasColumnType("jsonb");
+            e.HasIndex(a => new { a.GuildId, a.CreatedAt, a.Id }).IsDescending(false, true, true);
+            e.HasOne(a => a.Guild).WithMany().HasForeignKey(a => a.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        mb.Entity<MemberRestriction>(e =>
+        {
+            e.HasKey(r => new { r.GuildId, r.UserId });
+            e.HasOne(r => r.Guild).WithMany().HasForeignKey(r => r.GuildId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(r => r.User).WithMany().HasForeignKey(r => r.UserId)
              .OnDelete(DeleteBehavior.Cascade);
         });
 

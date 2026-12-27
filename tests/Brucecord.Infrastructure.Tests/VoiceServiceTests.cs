@@ -49,7 +49,7 @@ public class VoiceServiceTests
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
         var gateway = new RecordingRealtimeGateway();
         var tokens = new FakeVoiceTokenProvider();
-        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()));
+        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
         var svc = new VoiceService(repo, guilds, tokens);
         return (svc, tokens);
     }
@@ -115,7 +115,7 @@ public class FakeVoiceTokenProvider : IVoiceTokenProvider
     public string? LastIdentity;
     public VoiceTokenResult Result = new("fake-jwt-token", "https://livekit.example");
 
-    public VoiceTokenResult Mint(string roomId, string identity)
+    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants)
     {
         LastRoomId = roomId;
         LastIdentity = identity;

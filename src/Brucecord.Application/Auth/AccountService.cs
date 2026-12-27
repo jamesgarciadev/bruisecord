@@ -1,5 +1,6 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Auth;
@@ -13,7 +14,7 @@ namespace Brucecord.Application.Auth;
 ///    every other guild gets a member-removed broadcast; the user row is deleted and DB cascades
 ///    remove memberships, messages, invites, soundboard uploads and refresh tokens.
 /// </summary>
-public class AccountService(IAuthRepository repo, IRealtimeGateway gateway)
+public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice)
 {
     /// <summary>Updates profile fields. Display name: trimmed; empty → null (initials fallback); 2–32 chars.</summary>
     public async Task<PublicUser> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
@@ -39,6 +40,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway)
         user.DisabledAt = DateTime.UtcNow;
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         await repo.SaveChangesAsync(ct);
+        await voice.RecheckAsync(userId); // ends their call
     }
 
     public async Task DeleteAsync(Guid userId, CancellationToken ct = default)
@@ -87,5 +89,6 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway)
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         await repo.DeleteUserAsync(userId, ct);
         await repo.SaveChangesAsync(ct);
+        await voice.RecheckAsync(userId); // ends their call
     }
 }

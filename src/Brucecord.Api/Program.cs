@@ -55,7 +55,9 @@ builder.Services.AddAuthorization();
 
 // SignalR gateway (§8) + realtime broadcast implementation
 builder.Services.AddSignalR();
+builder.Services.AddSingleton<UserConnections>();
 builder.Services.AddSingleton<IRealtimeGateway, SignalRRealtimeGateway>();
+builder.Services.AddHostedService<VoiceMaintenance>();
 
 // Rate limits (§6.1): login 5/min/IP, register 3/hour/IP
 builder.Services.AddClientRateLimits(builder.Configuration);

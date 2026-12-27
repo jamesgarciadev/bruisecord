@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Brucecord.Api.Realtime;
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
 using Brucecord.Application.Voice;
@@ -17,6 +18,7 @@ public class GatewayHub(
     GuildService guilds,
     PresenceService presence,
     VoiceStateService voiceStates,
+    UserConnections connections,
     ILogger<GatewayHub> logger) : Hub
 {
     private Guid UserId => Guid.Parse(Context.User!.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -27,9 +29,14 @@ public class GatewayHub(
         var uid = UserId;
         await Groups.AddToGroupAsync(Context.ConnectionId, $"user:{uid}");
 
+        // Registered before reading the guilds, so a join or kick from here on reaches this connection.
+        // Checked again afterwards, for a kick that landed while we were adding it.
+        connections.Add(uid, Context.ConnectionId);
         var guildIds = await guilds.GetGuildIdsAsync(uid);
         foreach (var gid in guildIds)
             await Groups.AddToGroupAsync(Context.ConnectionId, $"guild:{gid}");
+        foreach (var gid in guildIds.Except(await guilds.GetGuildIdsAsync(uid)))
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"guild:{gid}");
 
         await presence.ConnectAsync(uid);
 
@@ -44,6 +51,7 @@ public class GatewayHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        connections.Remove(Context.ConnectionId);
         var uid = UserId;
         var wentOffline = await presence.DisconnectAsync(uid);
         if (wentOffline)
