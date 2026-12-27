@@ -223,6 +223,24 @@ public class ModerationTests
     }
 
     [Fact]
+    public async Task M5_repeating_a_mute_reports_and_retries_the_real_state()
+    {
+        var g = await _w.NewGuild(GuildRole.Member);
+        var target = g.Members[0];
+        await _w.Connect(target, g.VoiceChannelId);
+        _w.Voice.Down = true;
+        await Mute(g.Owner, g, target);
+
+        var stillDown = await ModerationWorld.Json(await Mute(g.Owner, g, target));
+        Assert.False(stillDown.GetProperty("applied").GetBoolean());
+        _w.Voice.Down = false;
+        var back = await ModerationWorld.Json(await Mute(g.Owner, g, target));
+        Assert.True(back.GetProperty("applied").GetBoolean());
+        Assert.Equal(Muted, _w.Voice.GrantsOf(target));
+        Assert.Single(await _w.Audit(g.Owner, g));
+    }
+
+    [Fact]
     public async Task M5_the_sweep_catches_missed_webhooks()
     {
         var g = await _w.NewGuild(GuildRole.Member);

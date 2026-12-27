@@ -88,26 +88,25 @@ public class ModerationService(
             }
         }
 
-        var flagsChanged = false;
-        if (req.ServerMuted is not null || req.ServerDeafened is not null)
+        // Applied even when nothing changed, so repeating a request retries it and `Applied` is always true to life.
+        var flagsSent = req.ServerMuted is not null || req.ServerDeafened is not null;
+        if (flagsSent)
         {
             RequireRank(actor, target, GuildRole.Moderator);
             if (req.ServerMuted is { } mute && mute != target.IsServerMuted)
             {
                 target.IsServerMuted = mute;
                 Log(actor, target, mute ? AuditActions.Mute : AuditActions.Unmute, reason);
-                flagsChanged = true;
             }
             if (req.ServerDeafened is { } deafen && deafen != target.IsServerDeafened)
             {
                 target.IsServerDeafened = deafen;
                 Log(actor, target, deafen ? AuditActions.Deafen : AuditActions.Undeafen, reason);
-                flagsChanged = true;
             }
         }
 
         var changed = await repo.SaveChangesAsync(ct) > 0;
-        var applied = !flagsChanged
+        var applied = !flagsSent
             || await voice.ApplyFlagsLockedAsync(targetId, guildId, target.IsServerMuted, target.IsServerDeafened);
         var dto = await ToDtoAsync(target);
         if (changed) await gateway.MemberUpdatedAsync(guildId, dto);
