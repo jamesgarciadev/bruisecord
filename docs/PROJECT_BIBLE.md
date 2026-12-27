@@ -731,7 +731,7 @@ The mic track is `unmuted` only when `effectiveMicOn` is true (VAD/PTT gating ma
 | `web` | hearth-web (Nginx serving Vite build) | internal |
 | `api` | hearth-api | internal |
 | `livekit` | livekit/livekit-server | 7880 internal (WSS via Caddy); **7881/tcp**, **7882/udp** (all media on one port; widen to 7882–7892 if it becomes a bottleneck), TURN 3478/udp; TURN/TLS 5349/tcp once there is a certificate |
-| `postgres` | postgres:16 | internal |
+| `postgres` | postgres:17 | internal |
 | `redis` | redis:7 | internal |
 | `minio` | bitnamilegacy/minio (pinned; `minio/minio` left Docker Hub) | internal (presigned URLs via Caddy) |
 
