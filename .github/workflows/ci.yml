@@ -67,3 +67,84 @@ jobs:
       - run: cp deploy/.env.example deploy/.env
       - run: docker compose -f deploy/compose.dev.yml config --quiet
       - run: docker compose -f deploy/compose.yml config --quiet
+      - name: Secret ignore-rule guard
+        run: |
+          # Every path that must never be committed has to resolve to a real ignore rule.
+          # A typo'd or deleted rule fails here instead of leaking silently (the 76b11fe class).
+          fail=0
+          must_ignore=(
+            "src/Brucecord.Api/appsettings.Local.json"
+            "deploy/.env"
+            "deploy/.env.local"
+            "deploy/.env.call-accounts"
+            "deploy/certs/dev-key.pem"
+            "tests/voice-harness/creds.json"
+            "tests/voice-harness/results-2026-01-01.json"
+            "tests/voice-harness/tone.wav"
+            "tests/voice-harness/profile-chrome/main.lock"
+            "CHECKPOINT.md"
+            "docs/CHECKPOINT.md"
+          )
+          for p in "${must_ignore[@]}"; do
+            if rule=$(git check-ignore -v "$p"); then
+              echo "ok       $p  <= $rule"
+            else
+              echo "::error::not ignored (missing or typo'd rule): $p"
+              fail=1
+            fi
+          done
+          # The negation must survive: .env.example stays trackable.
+          if git check-ignore -q "deploy/.env.example"; then
+            echo "::error::deploy/.env.example is ignored but must stay trackable"
+            fail=1
+          else
+            echo "ok       deploy/.env.example is trackable"
+          fi
+          exit $fail
+
+  leak-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install (workspace root)
+        run: pnpm install --frozen-lockfile
+      - name: Build web app (the preview serves this)
+        run: pnpm run build-only
+        working-directory: src/bruisecord-web
+      - name: Seed dummy secrets so the leak check probes them instead of skipping
+        run: |
+          # A fresh checkout lacks the gitignored files the leak script looks for, and it
+          # skips absent files — which would silently skip exactly the secrets that matter.
+          # Seed obvious dummies (random content, never real secrets, each carrying a
+          # >=10-char marker) so every path is actually probed. They live only in this
+          # ephemeral runner workspace and are never committed.
+          seed() { mkdir -p "$(dirname "$1")"; printf 'BRUISECORD_CI_DUMMY_%s\n' "$(openssl rand -hex 24)" > "$1"; }
+          seed src/Brucecord.Api/appsettings.Local.json
+          seed tests/voice-harness/creds.json
+          seed docs/CHECKPOINT.md
+          seed deploy/.env.local
+          seed deploy/.env.call-accounts
+          seed deploy/certs/dev-key.pem
+      - name: Serve the built preview + leak check
+        run: |
+          # Serve the BUILT app (vite preview -> dist/), never the dev server: the dev
+          # server serves /@fs/ by design, so leaking against it would fail for the wrong
+          # reason. No certs in CI => the preview is plain http on loopback.
+          ( cd src/bruisecord-web && exec pnpm exec vite preview --port 5173 --strictPort ) &
+          preview=$!
+          trap 'kill "$preview" 2>/dev/null' EXIT
+          up=0
+          for i in $(seq 1 40); do
+            if curl -sf -o /dev/null http://127.0.0.1:5173/; then up=1; echo "preview up after ${i}s"; break; fi
+            sleep 1
+          done
+          if [ "$up" != 1 ]; then echo "::error::preview did not come up on http://127.0.0.1:5173"; exit 1; fi
+          node tests/e2e/check-no-file-leak.mjs http://127.0.0.1:5173
