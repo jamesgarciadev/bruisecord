@@ -109,7 +109,10 @@ const h = vi.hoisted(() => {
       setMicrophoneEnabled: async (on: boolean, o?: unknown) => {
         const slow = take(muteCallGates, this.channel)
         if (slow) await slow.promise
-        if (flags.micCallFails) throw new Error('sdk failure')
+        if (flags.micCallFails) {
+          flags.micCallFails = false // one failure, so a retry loop fails a test, not hangs it
+          throw new Error('sdk failure')
+        }
         if (!on) {
           await this.pub?.track.mute()
         } else if (this.pub) {
@@ -1004,13 +1007,27 @@ describe.each(micPaths)('mute and deafen are one saved setting — $name', ({ ga
     expect(h.lastReport?.muted).toBe(true)
   })
 
-  it('a mute that fails leaves the mic live and is saved as live', async () => {
+  it('a mute that fails turns the mic off, saved as muted; unmuting starts a new one', async () => {
     const voice = await enter('A')
+    const captured = () => [...prompts.map((p) => p.track), ...h.sdkCaptures]
+    expect(captured()).toHaveLength(1)
     h.flags.micCallFails = true
     await voice.toggleMic()
+    expect(captured()[0]?.stopped).toBe(true) // the device itself is off
+    expect(room('A').pub).toBeNull()
+    expect(voice.micMuted).toBe(true)
+    expect(localStorage.getItem('bruisecord.muted')).toBe('1')
+    expect(voice.warnMsg).toMatch(/turned off.*unmute/i)
+    expect(h.lastReport).toEqual({ channelId: 'A', muted: true, deafened: false })
+
+    void voice.toggleMic()
+    await tick()
+    prompts.at(-1)?.accept()
+    await tick()
+    expect(captured()).toHaveLength(2)
     expect(room('A').micLive).toBe(true)
     expect(voice.micMuted).toBe(false)
-    expect(localStorage.getItem('bruisecord.muted')).not.toBe('1')
+    expect(voice.warnMsg).toBe('')
   })
 
   it('fast clicks on mute end on the last one', async () => {

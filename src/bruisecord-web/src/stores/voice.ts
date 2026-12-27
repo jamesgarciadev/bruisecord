@@ -37,6 +37,8 @@ export interface LastLeftInfo {
 
 const MIC_FAILED =
   "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+const MIC_DROPPED =
+  'Your microphone was turned off because of a problem. Click unmute to start it again.'
 
 /** Token + connect, just above livekit-client's own 15 s timeouts. */
 const CONNECT_LIMIT_MS = 20_000
@@ -447,13 +449,17 @@ export const useVoiceStore = defineStore('voice', () => {
     })
   }
 
-  /** Stop a mic whose mute state is unknown: off is the only safe state, so the user is muted. */
+  /**
+   * Stop a mic that failed to mute or unmute, and save the user as muted. Someone who clicked
+   * mute wants silence and may not look back at the button; stopping capture always works,
+   * because it doesn't rely on LiveKit.
+   */
   async function dropMic(s: Session): Promise<void> {
     const mic = s.mic
     s.mic = null
     s.micSentMuted = true
     micMuted.value = true
-    warnMsg.value = MIC_FAILED
+    warnMsg.value = MIC_DROPPED
     await mic?.stop()
   }
 
@@ -511,10 +517,7 @@ export const useVoiceStore = defineStore('voice', () => {
           s.micSentMuted = mute
         } catch {
           if (current !== s) return
-          // The saved setting must say what the mic is really doing. A failed mute click means
-          // still live, and shown as such. Otherwise (unmute, deafen) stop the mic instead.
-          if (mute && !deafened.value) micMuted.value = false
-          else await dropMic(s)
+          await dropMic(s)
           if (current === s) reportVoiceState()
         }
       }

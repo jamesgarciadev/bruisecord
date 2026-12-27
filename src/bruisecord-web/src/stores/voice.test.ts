@@ -125,11 +125,16 @@ describe('voice store — §6.3 gateway reporting', () => {
     expect(m.voiceStateUpdate).toHaveBeenCalledWith('ch-1', true, false, false, false)
   })
 
-  it('reverts the mute flag when the SDK call fails', async () => {
-    m.setMicrophoneEnabled.mockRejectedValueOnce(new Error('sdk failure'))
+  it('stops the mic and reports muted when the SDK mute call fails', async () => {
+    const stop = vi.fn<() => Promise<void>>(async () => undefined)
+    m.startMic.mockResolvedValueOnce({ setGain: () => undefined, stop })
     const voice = await joinedVoice()
+    m.voiceStateUpdate.mockClear()
+    m.setMicrophoneEnabled.mockRejectedValueOnce(new Error('sdk failure'))
     await voice.toggleMic()
-    expect(voice.micMuted).toBe(false)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(voice.micMuted).toBe(true)
+    expect(m.voiceStateUpdate).toHaveBeenLastCalledWith('ch-1', true, false, false, false)
   })
 
   it('reports a leave (channelId null) when the room disconnects', async () => {

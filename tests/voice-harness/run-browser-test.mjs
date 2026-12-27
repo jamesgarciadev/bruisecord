@@ -280,7 +280,7 @@ function instrument() {
       panel: panel.replace(/\s+/g, ' ').trim(),
       rows,
       audioState: text.match(/\d+\/\d+ remote audio track\(s\) playing|no remote audio yet/)?.[0],
-      micWarning: /couldn't start your microphone|needs a secure connection/.test(text),
+      micWarning: /couldn't start your microphone|needs a secure connection|microphone was turned off/.test(text),
       soundBlocked: /browser blocked Bruisecord/.test(text),
     }
   }
