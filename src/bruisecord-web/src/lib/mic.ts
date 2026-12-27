@@ -17,8 +17,11 @@ import type { LocalParticipant, LocalTrack, Room as LKRoom } from 'livekit-clien
 // is re-checked after every await so a late permission grant never goes live.
 
 export interface MicHandle {
-  /** Live-update gain (custom path only; SDK path ignores — AGC owns that level). */
-  setGain(g: number): void
+  /**
+   * Live-update gain. False if this pipeline has no gain node, so it must be restarted for the
+   * new level to apply (the SDK path, which only ever runs at normal level).
+   */
+  setGain(g: number): boolean
   /** Stop capture and unpublish. Idempotent; safe after the room has disconnected. */
   stop(): Promise<void>
 }
@@ -80,7 +83,7 @@ async function runningContext(
 /** A captured mic that isn't published yet. */
 interface Capture {
   track: LocalTrack
-  setGain(g: number): void
+  setGain(g: number): boolean
   /** Turn the device off and free audio resources. Synchronous and idempotent. */
   release(): void
 }
@@ -95,7 +98,10 @@ async function captureViaSdk(
     audio: captureOpts({ deviceId, noiseSuppression: opts.noiseSuppression }) ?? true,
   })
   if (!track) throw new Error('no audio track captured')
-  return { track, setGain: () => undefined, release: () => track.stop() }
+  // If gain was asked for and we are here anyway, the browser refused the gain path: a restart
+  // would only end up here again, so don't ask for one.
+  const canRestart = opts.gain === 1
+  return { track, setGain: (g) => g === 1 || !canRestart, release: () => track.stop() }
 }
 
 /** Gain path — route capture through a WebAudio GainNode. Null if superseded meanwhile. */
@@ -139,8 +145,9 @@ async function captureViaGain(
     let released = false
     return {
       track,
-      setGain(g: number): void {
+      setGain(g: number): boolean {
         gainNode.gain.value = Math.min(2, Math.max(0, g))
+        return true
       },
       release(): void {
         if (released) return

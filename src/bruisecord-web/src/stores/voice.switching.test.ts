@@ -831,6 +831,92 @@ describe('input device change at gain 1', () => {
   })
 })
 
+describe('mic level slider during a call', () => {
+  async function inCallAtNormal() {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    expect(gainNodes).toHaveLength(0) // normal level: the SDK captures, with no gain node
+    return voice
+  }
+
+  it('moving away from normal applies straight away, with one mic and no rejoin', async () => {
+    const voice = await inCallAtNormal()
+    useAudioStore().setInputGain(1.5)
+    await tick()
+    prompt(0).accept()
+    await tick()
+    expect(gainNodes.at(-1)?.gain.value).toBe(1.5)
+    expect(room('A').micLive).toBe(true)
+    expect(h.sdkCaptures.map((c) => c.stopped)).toEqual([true])
+    expect(roomsFor('A')).toHaveLength(1)
+    expect(voice.warnMsg).toBe('')
+  })
+
+  it('dragging rebuilds the mic once and ends on the last level', async () => {
+    await inCallAtNormal()
+    const audio = useAudioStore()
+    for (const g of [1.1, 1.2, 1.3]) {
+      audio.setInputGain(g)
+      await tick()
+    }
+    prompt(0).accept()
+    await tick()
+    audio.setInputGain(1.7)
+    await tick()
+    audio.setInputGain(1) // back to normal: the gain node handles it
+    await tick()
+    expect(prompts).toHaveLength(1)
+    expect(gainNodes).toHaveLength(1)
+    expect(gainNodes[0]?.gain.value).toBe(1)
+    expect(h.sdkCaptures).toHaveLength(1)
+  })
+
+  it('never goes live when moved while muted', async () => {
+    const voice = await inCallAtNormal()
+    await voice.toggleMic()
+    h.wentLive.length = 0
+    useAudioStore().setInputGain(1.5)
+    await tick()
+    prompt(0).accept()
+    await tick()
+    expect(room('A').pub).not.toBeNull()
+    expect(h.wentLive).toEqual([])
+    expect(voice.micMuted).toBe(true)
+  })
+
+  it('applies a level chosen while the mic was still starting', async () => {
+    h.sdkMicGates.set('A', h.gate())
+    const starting = h.sdkMicGates.get('A')
+    void useVoiceStore().join('A')
+    await tick()
+    useAudioStore().setInputGain(1.5)
+    await tick()
+    starting?.resolve()
+    await tick()
+    prompt(0).accept()
+    await tick()
+    expect(gainNodes.at(-1)?.gain.value).toBe(1.5)
+    expect(room('A').micLive).toBe(true)
+  })
+
+  it('does not keep restarting the mic when the browser refuses the gain path', async () => {
+    vi.stubGlobal('AudioContext', undefined)
+    await inCallAtNormal()
+    const audio = useAudioStore()
+    audio.setInputGain(1.5)
+    await tick()
+    prompt(0).accept()
+    await tick()
+    expect(room('A').micLive).toBe(true) // fell back to normal level, still audible
+    audio.setInputGain(1.6)
+    await tick()
+    expect(prompts).toHaveLength(1)
+    expect(h.sdkCaptures).toHaveLength(2)
+  })
+})
+
 describe('remote audio that arrives while connecting', () => {
   function earlyAudio() {
     const el = document.createElement('audio')

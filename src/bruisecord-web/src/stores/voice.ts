@@ -483,7 +483,8 @@ export const useVoiceStore = defineStore('voice', () => {
     s.mic = mic
     // startMic publishes muted. With no mic there is nothing to apply until the next click.
     s.micSentMuted = mic ? true : micMuted.value
-    mic?.setGain(audio.inputGain) // the slider may have moved while the prompt was open
+    // The slider may have moved while the prompt was open.
+    if (mic?.setGain(audio.inputGain) === false) s.micRestart = true
     // Distinguish "browser won't give us a mic on this origin" (plain http from a
     // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
     // from a genuine permission/device problem, so the banner tells the truth.
@@ -604,10 +605,13 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   // ---- live audio controls (react to the audio store) ----
-  // Input gain: live on the custom pipeline (no republish needed); no-op on the SDK path.
+  // Input gain: live on the gain pipeline. Moving away from normal level during a call rebuilds
+  // the mic once, because the SDK pipeline has no gain node; after that the slider is live.
   watch(
     () => audio.inputGain,
-    (g) => current?.mic?.setGain(g),
+    (g) => {
+      if (current && room.value && current.mic?.setGain(g) === false) void restartMic(current, room.value)
+    },
   )
 
   // Chime volume applies live - its own track, independent of voice/master volume.

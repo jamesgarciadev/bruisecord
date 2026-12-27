@@ -64,9 +64,6 @@ If anything fails, fix it before inviting people.
 - [ ] @hermes compares the sidebar with the voice server's list of people every 5 minutes.
 - [ ] Write down every dropout, echo, robotic sound or wrong sidebar entry, with the time.
 
-**Known limit:** set the microphone level before joining. Moving it away from normal during a call
-does nothing yet.
-
 **Pass:** all five stay for 30 minutes, nobody has to rejoin because of a fault, everyone can hear
 everyone, and the sidebar matches every time it is checked.
 
