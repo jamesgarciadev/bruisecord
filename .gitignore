@@ -16,7 +16,7 @@ obj/
 *.user
 *.suo
 .vs/
-src/Bruisecord.Api/appsettings.Local.json
+**/appsettings.Local.json
 *.DotSettings.user
 
 # --- Infrastructure / local services ---
