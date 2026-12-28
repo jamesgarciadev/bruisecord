@@ -44,6 +44,16 @@ jobs:
       # A deadlock (say, waiting while holding someone's lock) fails here and names the test, instead of hanging.
       - run: dotnet test tests/Brucecord.Api.Tests --no-build -c Release --blame-hang --blame-hang-timeout 2m --blame-hang-dump-type none
 
+  # The Windows app. Not in Brucecord.slnx, which the other jobs build on Linux.
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests/Brucecord.Desktop.Tests -c Release --blame-hang --blame-hang-timeout 3m --blame-hang-dump-type none
+
   rust:
     runs-on: ubuntu-latest
     defaults:

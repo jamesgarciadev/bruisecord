@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { inWindowsApp } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/device'
 
@@ -24,6 +25,7 @@ const complete = computed(() => (setup.value ? digits.value.length === 16 : /^\d
 const next = computed(() => (typeof route.query.redirect === 'string' ? { redirect: route.query.redirect } : {}))
 
 function guessName(): string {
+  if (inWindowsApp()) return 'Mist on Windows'
   const ua = navigator.userAgent
   const browser = /Edg/.test(ua) ? 'Edge' : /Firefox/.test(ua) ? 'Firefox' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser'
   const system = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : ''

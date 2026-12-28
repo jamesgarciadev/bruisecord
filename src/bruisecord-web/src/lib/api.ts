@@ -14,6 +14,9 @@ export interface PublicUser {
   instanceRole: 'Owner' | 'Admin' | 'Member'
 }
 
+/** The app adds this to the user agent itself. Only guidance: any browser could claim it. */
+export const inWindowsApp = (): boolean => /\bMistWindows\//.test(navigator.userAgent)
+
 /** GET /api/pairing: what this browser or app may do here (docs/phase5-clients-design.md). */
 export interface PairingStatus {
   required: boolean; paired: boolean; deviceId: string | null; needsSetup: boolean; canRegister: boolean
@@ -207,7 +210,8 @@ export const api = {
 
   // ---- this device and this server ----
   pairingStatus: () => request<PairingStatus>('GET', '/api/pairing'),
-  pair: (code: string, name: string) => request<void>('POST', '/api/pairing', { code, name, type: 'browser' }),
+  pair: (code: string, name: string) =>
+    request<void>('POST', '/api/pairing', { code, name, type: inWindowsApp() ? 'windows' : 'browser' }),
   pairingCode: () => request<PairingCodeDto | undefined>('GET', '/api/instance/pairing-code'),
   newPairingCode: () => request<PairingCodeDto>('POST', '/api/instance/pairing-code'),
   instance: () => request<InstanceOverview>('GET', '/api/instance/accounts'),

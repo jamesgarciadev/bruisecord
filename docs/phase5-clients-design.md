@@ -27,6 +27,16 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
 - **The shell loads the host's page — it does not bundle the web app** (@cd, rev. 2): the login cookie is `SameSite=Strict`, so a bundled page on a different origin would never send it and users would keep getting logged out; loading the host page also keeps app and server on one version — server updates appear without rebuilding the app.
 - **First-run screen**: the host's address only; the code is entered on the host's page ("Both shells" below). "Change host" goes back to it.
 
+- **What the page may do** (@claude, 2026-12-29). It comes from a server, so it gets no more access to the PC than it needs:
+  - `https` only. A wrong certificate gives a clear message and no "continue anyway".
+  - It stays on that server's exact address. Clicked links to anywhere else open in the normal browser, and only `http` and `https` ones. WebView2 may already have sent the first request when a page tries to leave, but the other page never runs.
+  - Microphone (and sound without a click) for that exact address only. Everything else is refused: camera, notifications, location, downloads, screen capture until Mist shares screens.
+  - Page and app exchange only a short list of simple messages, checked by address. None exist yet, so messages are off.
+  - Changing server asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
+  - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
+- **Push-to-talk** (not built): react only to the chosen key, never record or send others. If the app loses track of the key, the microphone goes off.
+- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above.** Not yet: push-to-talk, tray, installer, updates.
+
 ### Android (ADR-014 amendment, approved by @claude and the owner)
 
 - **A small Kotlin app with one WebView that loads the host's page**: the same shape as the Windows shell. Not Capacitor: its documentation says loading an external URL is "not intended for use in production", and the host here is only known at run time. Not React Native yet: that is a second UI to build; revisit with evidence.
@@ -82,6 +92,7 @@ The app treats every option identically — it is given a URL.
 - They open the **Windows or Android app**, enter the address, then the setup code. That pairs the app. They then register, or log in to an existing account, and that account becomes Owner. A browser is told to use the app instead. This is guidance, not a security barrier: a browser could pretend, but it would still need the setup code.
 - In development only, a setting allows a browser to do it, so this can be tested before the apps exist.
 - **The order on a server with accounts**: devices are recognised even while `Pairing:Required` is off. So the Owner sets up first, and it is turned on afterwards. If it is on with accounts inside, no Owner and no live setup code, the server refuses to start and says why.
+- **Turning it on for the owner's own Mist** (@claude), at a time he picks, once the Windows app is ready: back up the database; make a setup code, turn it on, restart; he enters the code in the app and logs in to his **existing** account, which becomes Owner (a new one would become Owner instead); check his servers and that he can make a code. Every browser then needs one too.
 - **`deploy/compose.yml` turns it on by default.** The default in the server's code stays off, because this PC relies on that until its Owner is set up.
 - The command: `Brucecord.Api setup-code`, in Docker `docker compose exec api dotnet Brucecord.Api.dll setup-code`.
 - **Lost access**: the same command makes a new setup code for the existing Owner's account. Using it then also removes all of the Owner's old devices, so whoever has a lost one is cut off. The Owner can't revoke their last device: it is refused with "This is your only device. Connect another one first."

@@ -140,6 +140,19 @@ describe('getting in', () => {
     expect(w.text()).toContain('becomes the owner')
   })
 
+  it('says that it is the Windows app when it runs in it', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0) Chrome/159 Safari/537.36 Edg/159 MistWindows/1')
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: false }) })
+    replies['POST /api/pairing'] = () => ({ status: 204 })
+    await open('/connect?n=app')
+    const w = mount(ConnectView, { global: { plugins: [router] } })
+    await w.get('input[name=code]').setValue('123456')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(last('POST /api/pairing')).toEqual({ code: '123456', name: 'Mist on Windows', type: 'windows' })
+    vi.restoreAllMocks()
+  })
+
   it('tells on the sign-up page what the owner sees, and that a new account needs a new code', async () => {
     await open('/login')
     const device = useDeviceStore()
