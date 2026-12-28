@@ -100,7 +100,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await test(browser, seen);
     });
 
-    internal static Task OnUi(Func<Task> test, int seconds = 60)
+    internal static Task OnUi(Func<Task> test, int seconds = 120)
     {
         var done = new TaskCompletionSource();
         var ui = new Thread(() =>
@@ -477,7 +477,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         };
         window.Show();
         var page = Below(window).OfType<WebView2>().Single();
-        for (var i = 0; i < 200 && !Asked(_mist, "/ran/"); i++) await Task.Delay(50);
+        await Appears(window, () => Asked(_mist, "/ran/"));
         await test(window, page, keys);
     });
 
@@ -493,12 +493,18 @@ public sealed class MistBrowserTests : IAsyncLifetime
         };
         window.Show();
         var view = Below(window).OfType<WebView2>().Single();
-        for (var i = 0; i < 200 && !view.Visible; i++) await Task.Delay(50);
-        Assert.True(view.Visible);
+        await Appears(window, () => view.Visible);
         Assert.Equal("live", await Js(view, "navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { const t = s.getTracks()[0]; setInterval(() => t.readyState === 'live' && fetch('/mic'), 100); return t.readyState })"));
         Assert.True(await MicrophoneOn());
         await test(window, view);
     });
+
+    /// <summary>Starting WebView2 can take long on a busy machine, such as those of GitHub.</summary>
+    private static async Task Appears(MistWindow window, Func<bool> page)
+    {
+        for (var i = 0; i < 900 && !page(); i++) await Task.Delay(50);
+        Assert.True(page(), $"no page after 45 seconds; the window says: {Shown(window)}");
+    }
 
     private async Task<bool> MicrophoneOn()
     {
