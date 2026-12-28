@@ -20,7 +20,7 @@ public sealed class TestCopyFactAttribute : FactAttribute
 /// The whole app on the real pages: first-time setup, a call, reloading, and starting it again. Only against the test copy,
 /// never a live server: a setup code there would take it over. Off the screen, muted, with a made-up microphone.
 /// </summary>
-public class RealPagesTests
+public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private const string Server = "https://mist-test.localhost:15443"; // fixed on purpose
     private static readonly CoreWebView2EnvironmentOptions Options = // the test copy makes its own certificate
@@ -63,33 +63,40 @@ public class RealPagesTests
         await MistBrowserTests.Js(page, $"void {element}.click()");
     }
 
-    /// <summary>The energy of all sound sent so far. It only grows while the microphone is really heard.</summary>
-    private static async Task<double> Sent(WebView2 page) => double.Parse(await MistBrowserTests.Js(page,
-        "Promise.all((window.sent ?? []).filter((s) => s.track?.kind === 'audio').map(async (s) => [...(await s.getStats()).values()].find((r) => r.type === 'media-source')?.totalAudioEnergy ?? 0)).then((a) => a.reduce((x, y) => x + y, 0))"),
-        System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>
+    /// Listens to the track that is being sent, and keeps when it last had sound, on the audio clock. The browser's own
+    /// statistics are no use for this: their level fades for half a second after the sound has stopped.
+    /// </summary>
+    private static Task Listen(WebView2 page) => MistBrowserTests.Js(page, """
+        void (() => {
+          const track = window.sent.map((s) => s.track).filter((t) => t?.kind === 'audio' && t.readyState === 'live').at(-1)
+          const ctx = (window.probe ??= new AudioContext())
+          window.ear?.disconnect()
+          window.source = ctx.createMediaStreamSource(new MediaStream([track]))
+          window.ear = ctx.createScriptProcessor(512, 1, 1)
+          window.lastSound = -1000
+          window.ear.onaudioprocess = (e) => { if (e.inputBuffer.getChannelData(0).some((v) => Math.abs(v) > 0.001)) window.lastSound = e.playbackTime }
+          window.source.connect(window.ear)
+          window.ear.connect(ctx.destination)
+        })()
+        """);
 
-    /// <summary>For how long sound went out, in milliseconds from now; -1 if none did. Not timed by the page, whose timers are slow when hidden.</summary>
+    /// <summary>For how long sound went out, in milliseconds from now; -1 if none did.</summary>
     private static async Task<long> HeardFor(WebView2 page, int watchMs)
     {
         var clock = Stopwatch.StartNew();
-        var (before, last) = (await Sent(page), -1L);
-        while (clock.ElapsedMilliseconds < watchMs)
-        {
-            await Task.Delay(40);
-            var now = await Sent(page);
-            if (now > before + 1e-7) last = clock.ElapsedMilliseconds;
-            before = now;
-        }
-        return last;
+        await Task.Delay(watchMs);
+        var quietFor = double.Parse(await MistBrowserTests.Js(page, "(window.probe.currentTime - window.lastSound) * 1000"), System.Globalization.CultureInfo.InvariantCulture);
+        return Math.Max(-1, clock.ElapsedMilliseconds - (long)quietFor);
     }
 
     private static async Task PushToTalk(MistWindow window, WebView2 page, Action<bool> hold)
     {
+        await Listen(page);
         Assert.True(await HeardFor(page, 3000) > 1500, "the made-up microphone isn't heard, so this can't tell anything");
 
         await Click(page, "button[title='User settings']");
-        await Click(page, "nav button", "Voice & Video");
-        await Click(page, "button", "Choose a key");
+        await Click(page, "button", "Choose a key"); // settings open on Voice & Video
         for (var i = 0; i < 50 && window.OwnedForms.Length == 0; i++) await Task.Delay(50);
         var ask = (KeyWindow)window.OwnedForms.Single();
         var press = Message.Create(ask.Handle, 0x100, (int)Keys.F24, 0);
@@ -98,27 +105,32 @@ public class RealPagesTests
         await Sees(page, "the key in settings", Says("hold F24 to talk"));
         await Click(page, "button[title='Close settings (Esc)']");
         await Task.Delay(1500); // the microphone starts again, silent
+        await Listen(page);
 
         var report = new List<string>();
-        foreach (var hidden in new[] { false, true })
+        foreach (var state in new[] { "shown", "minimised", "hidden" })
         {
+            // Hidden is the worst case: the browser then slows the page's timers down, more so after five minutes.
+            var hidden = state == "hidden";
+            window.WindowState = state == "minimised" ? FormWindowState.Minimized : FormWindowState.Normal;
             page.Visible = !hidden;
             await Task.Delay(500);
-            Assert.Equal(hidden ? "true" : "false", await MistBrowserTests.Js(page, "document.hidden"));
+            var said = await MistBrowserTests.Js(page, "document.hidden");
+            if (hidden) Assert.Equal("true", said);
             if (hidden && double.TryParse(Environment.GetEnvironmentVariable("MIST_HIDDEN_MINUTES"), out var minutes)) await Task.Delay(TimeSpan.FromMinutes(minutes));
 
             Assert.Equal(-1, await HeardFor(page, 2500));
             hold(true);
             var during = await HeardFor(page, 4000);
-            Assert.True(during > 3000, $"held for 4 s, heard for {during} ms, hidden: {hidden}");
+            Assert.True(during > 3000, $"held for 4 s, heard for {during} ms, {state}");
             hold(false);
             var tail = await HeardFor(page, 2500);
-            Assert.True(tail < 700, $"still heard {tail} ms after release, hidden: {hidden}");
+            Assert.True(tail < 400, $"still heard {tail} ms after release, {state}");
             // The app says "held" once and then nothing more, as if it had hung.
             page.CoreWebView2.PostWebMessageAsJson("{\"type\":\"talk\",\"held\":true}");
-            var alone = await HeardFor(page, 4000);
-            Assert.True(alone is > 0 and < 1400, $"heard for {alone} ms after the last \"held\", hidden: {hidden}");
-            report.Add($"hidden {hidden}: held {during} ms, after release {tail} ms, after the last \"held\" {alone} ms");
+            var alone = await HeardFor(page, 3000);
+            Assert.True(alone is > 0 and < 1200, $"heard for {alone} ms after the last \"held\", {state}");
+            report.Add($"{state} (page hidden: {said}): held {during} ms, after release {tail} ms, after the last \"held\" {alone} ms");
         }
         page.Visible = true;
         if (Environment.GetEnvironmentVariable("MIST_REPORT") is { Length: > 0 } file) File.WriteAllLines(file, report);
@@ -134,6 +146,7 @@ public class RealPagesTests
             {
                 var held = false;
                 using var window = Window(folder, _ => held);
+                window.FormClosed += (_, e) => output.WriteLine($"{DateTime.Now:T} something closed the window: {e.CloseReason}");
                 window.Show();
                 var all = MistBrowserTests.Below(window).ToList();
                 var (go, page) = (all.OfType<Button>().Single(), all.OfType<WebView2>().Single());
