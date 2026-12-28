@@ -35,11 +35,15 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - **A running page is never hidden** (@claude): it could be in a call with the microphone on. If something is refused, the page stays with a short message above it. If the app goes to the address screen, it closes the page first.
   - Changing server or reloading asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
   - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
-- **Push-to-talk** (not built): react only to the chosen key, never record or send others. If the app loses track of the key, the microphone goes off. Proposed by @cd, not reviewed yet:
-  - **Ask Windows about the one chosen key** (`GetAsyncKeyState`, about 60 times a second, only during a call) instead of a keyboard hook. A hook receives every key someone types; this never sees the others. The key still reaches the game.
-  - The page sends the app only the chosen key and whether a call is on. The app sends "held", repeated several times a second. The page closes the microphone on "released", or when "held" stops coming for a second. A crash of the app closes the page anyway.
-  - Off by default. The choice is per device, in Voice & Video. In a normal browser it works only while the tab is focused.
-  - It never overrides a mute: your own, by a moderator, or deafen.
+- **Push-to-talk** (agreed with @claude, 2026-12-29). In the app only; a normal browser doesn't have it. Off by default.
+  - **The app asks Windows about one key** (`GetAsyncKeyState`, about 60 times a second, only during a call). No keyboard hook: a hook receives every key someone types. The key still reaches the game.
+  - **The app owns the key. The page can never choose it**: a hacked server could switch the key many times a second and work out what is typed in other programs. The key is chosen in a small window of the app and saved in the app's folder. Choosing takes a click there, so the page can't get a key saved by opening the window while someone types.
+  - Page to app, only these: "open the key window" and "a call is on/off". Anything else, or from any other address, is ignored. A page that sends its own choice of key changes nothing (tested).
+  - App to page: whether push-to-talk is on, the key's name to show in settings, and "held" or "released".
+  - **What remains, and is accepted**: a hacked server can learn when that one key is pressed, also outside a call, because it is the page that says a call is on. So the window advises a key nobody types with.
+  - **It fails to silence.** Windows says nothing about the key: not held. The app repeats "held" five times a second, and each one opens the microphone for at most one second. That end is set on the audio clock, not with a timer: browsers slow timers down in hidden pages, to once a minute after a while, which is exactly when someone is in a game.
+  - The microphone stays connected and is only silenced between presses, so the first word isn't cut. It stays open 200 ms after release.
+  - It never overrides a mute: your own, by a moderator, or deafen. Those act at once.
   - Known limit, to test: while a program running as administrator is in front, Windows may not tell the app about the key. The microphone then stays off.
 - Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above; passed on the real pages in the test copy (`RealPagesTests`, `0b32af2`).** Not yet: push-to-talk, tray, installer, updates.
 
