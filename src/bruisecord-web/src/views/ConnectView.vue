@@ -61,6 +61,14 @@ async function submit(): Promise<void> {
 
 const input = 'w-full rounded bg-rail px-3 py-2.5 text-body outline-none focus:ring-2 focus:ring-brand'
 const label = 'mb-1 block text-xs font-bold tracking-wide text-muted uppercase'
+const ways = computed(() => {
+  const login = { name: 'login', text: 'I already have an account' }
+  if (!device.status?.canRegister) return [login]
+  const register = { name: 'register', text: 'Create an account' }
+  // After a setup code, logging in comes first: a new account by mistake would take the owner's place.
+  return setup.value ? [login, register] : [register, login]
+})
+const secondary = 'block w-full rounded bg-composer py-2.5 text-center font-medium text-body hover:opacity-90'
 const primary = 'block w-full rounded bg-brand py-2.5 text-center font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50'
 </script>
 
@@ -70,12 +78,17 @@ const primary = 'block w-full rounded bg-brand py-2.5 text-center font-medium te
       <template v-if="done">
         <h1 class="mb-1 text-2xl font-semibold text-header">This device is connected</h1>
         <p class="mb-6 text-sm text-muted">
-          {{ setup ? 'Now log in or create an account. If this server has no owner yet, that account becomes the owner.' : 'Now log in, or create your account.' }}
+          <template v-if="setup">
+            The first account in becomes the owner of this server.
+            <strong class="text-body">If you have used Mist on this server before, log in with that account.</strong>
+          </template>
+          <template v-else>Now log in, or create your account.</template>
         </p>
-        <RouterLink v-if="device.status.canRegister" :to="{ name: 'register', query: next }" :class="primary">Create an account</RouterLink>
-        <RouterLink :to="{ name: 'login', query: next }" class="mt-3 block rounded bg-composer py-2.5 text-center font-medium text-body hover:opacity-90">
-          I already have an account
-        </RouterLink>
+        <div class="flex flex-col gap-3">
+          <RouterLink v-for="(way, i) in ways" :key="way.name" :to="{ name: way.name, query: next }" :class="i ? secondary : primary">
+            {{ way.text }}
+          </RouterLink>
+        </div>
       </template>
 
       <template v-else>

@@ -140,6 +140,23 @@ describe('getting in', () => {
     expect(w.text()).toContain('becomes the owner')
   })
 
+  it('does not lead the owner of an older server to a new account', async () => {
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: false, needsSetup: true }) })
+    replies['POST /api/pairing'] = () => ({ status: 204 })
+    await open('/connect?n=setup')
+    const w = mount(ConnectView, { global: { plugins: [router] } })
+    await flushPromises()
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: true, needsSetup: true, canRegister: true }) })
+    await w.get('input[name=code]').setValue('ABCDEFGHJKMNPQRS')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.text()).toContain('used Mist on this server before, log in with that account')
+    const links = w.findAll('a')
+    expect(links.map((l) => l.text())).toEqual(['I already have an account', 'Create an account'])
+    expect(links[0]!.classes()).toContain('bg-brand')
+    expect(links[1]!.classes()).not.toContain('bg-brand')
+  })
+
   it('says that it is the Windows app when it runs in it', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0) Chrome/159 Safari/537.36 Edg/159 MistWindows/1')
     replies['GET /api/pairing'] = () => ({ body: status({ paired: false }) })
