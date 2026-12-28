@@ -1,10 +1,10 @@
 # Project Bible — Self-Hosted Discord-like Voice & Video App
 
-> **Product:** **Bruisecord** — the user-facing name. Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
+> **Product:** **Burn'c** — the user-facing title (short for "Bruisemaker's unregulated new comms"; renamed from Bruisecord by owner directive 2026-12-28, **title only**). Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
 > **Owner:** James Garcia
 > **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — `docs/rust-comms-task.md`, `docs/rust-comms-design.md`); M1 + the `voice-test/` latency prototype are committed and D1–D4 are resolved (v1.10: coexist model + server-selected token backend), M2 wiring deferred. Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
-> **Last updated:** 2026-12-26
-> **Doc version:** 1.10
+> **Last updated:** 2026-12-28
+> **Doc version:** 1.11 (Phase 5 revision — Burn'c title, Windows+Android clients, host connection & pairing: `docs/phase5-clients-design.md`, proposed by @hermes from the owner's directive; the ADR-014 amendment is pending @claude + owner)
 
 ---
 
@@ -22,16 +22,16 @@ This file is the **single source of truth** for the project. Every AI model, age
 6. **When something is undefined here**, check §15 *Open Questions*. If it's not there, make the smallest reasonable choice, mark it with `// DECISION-NEEDED:` in code, and report it.
 7. **Discord-like ≠ Discord.** Mimic layout and UX patterns; never copy Discord's name, logo, mascot, proprietary font (gg sans), sound files, or icons. Use our own assets.
 8. Keep changes **small and phase-aligned** (§13). Don't scaffold Phase 4 while Phase 1 is unfinished.
-9. **Naming (§0.3):** anything user-facing — UI titles, labels, copy, user docs, the GitHub README — says **Bruisecord**. The spellings `Brucecord` (code: projects, classes, solution prefix) and `bruisecord` (infra: repo folder, DB, Docker network, package names) are for code/files only. Never write "Brucecord" where a user would read it.
+9. **Naming (§0.3):** anything user-facing — UI titles, labels, copy, user docs, the GitHub README — says **Burn'c** (title only; renamed from Bruisecord by owner directive 2026-12-28). The spellings `Brucecord` (code: projects, classes, solution prefix) and `bruisecord` (infra: repo folder, DB, Docker network, package names) are for code/files only and are **not renamed**. Never write "Brucecord" where a user would read it.
 
 ### 0.3 Naming
 | Thing | Value | Examples |
 |---|---|---|
-| **Product name — all user-facing text** | **Bruisecord** | UI titles, labels, settings, copy, README, anything a user reads |
+| **Product name — all user-facing text** | **Burn'c** | UI titles, labels, settings, copy, README, anything a user reads — short for "Bruisemaker's unregulated new comms" |
 | Code identifiers | `Brucecord` | `Brucecord.Api`, `Brucecord.Domain`, `Brucecord.slnx` |
 | Infra / repo / packages (lowercase) | `bruisecord` | repo `bruisecord`, folder `bruisecord2`, `bruisecord-web`, DB `bruisecord`, Docker network `bruisecord_net`, `localStorage` keys `bruisecord.*` |
 
-> **Rule:** `Brucecord`/`bruisecord` never appear in user-facing copy — that is always **Bruisecord**. *(History: the placeholder codename `Hearth` and the v1.5 decision to use "Brucecord" for UI text are both superseded by this table.)*
+> **Rule:** `Brucecord`/`bruisecord` never appear in user-facing copy — that is always **Burn'c**. The rename is **title only** (owner directive 2026-12-28): no file, repo, DB, package or code renames. *(History: the placeholder codename `Hearth`, the v1.5 "Brucecord"-for-UI decision, and the Bruisecord product name are all superseded by this table.)*
 
 ---
 
@@ -68,10 +68,11 @@ A **self-hosted, private Discord-like app** for a small group (friends, team, ho
 | **Soundboard** | Upload clips per guild, play clip into voice, per-user soundboard volume, cooldown |
 | **Presence** | Online / idle / DND / invisible, who is in which voice channel |
 | **UI** | Discord-like 4-column layout, dark theme, user settings modal, guild settings modal |
-| **Desktop client** *(Phase 5)* | Native Windows `.exe` via a .NET WebView2 shell wrapping the same web app — global push-to-talk, system tray, native context menus, auto-update (ADR-013) |
+| **Desktop client** *(Phase 5)* | Native Windows `.exe` via a .NET WebView2 shell wrapping the same web app — global push-to-talk, system tray, native context menus, auto-update (ADR-013); first-run host connection + quick-connect pairing (`docs/phase5-clients-design.md`) |
+| **Android client** *(Phase 5 — amendment proposed)* | Capacitor wrapper around the same web app: sideload APK, foreground-service call survival, host connection + pairing (ADR-014 amendment pending @claude + owner — `docs/phase5-clients-design.md`) |
 
 ### 2.2 Out of Scope (v1) — do not build unless asked
-DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · mobile native apps *(post-v1 direction — §3.3 / ADR-014)* · message search · federation · stickers/custom emoji · voice recording · push notifications.
+DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · native iOS app *(post-v1 — ADR-014; the Android build moved to Phase 5 as a proposed amendment — `docs/phase5-clients-design.md`)* · message search · federation · stickers/custom emoji · voice recording · push notifications.
 
 ### 2.3 Text Channels — scope note
 Text channels exist so the guild structure feels complete. v1 supports: send message, show history (paginated), edit/delete own message, simple markdown. Nothing more.
@@ -121,8 +122,8 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | Platform | Status | Approach | Native integrations |
 |---|---|---|---|
 | **Web** | v1 (shipping) | Vue 3 SPA in the browser | Browser media APIs; push-to-talk only while the tab is focused |
-| **Desktop (Windows `.exe`)** | Phase 5 (ADR-013) | .NET **WebView2** shell wrapping the same web app | Global push-to-talk hotkey, system tray, **native context menus**, OS/file integration, auto-update |
-| **Mobile — Android** | post-v1 (ADR-014) | **React Native** | LiveKit RN SDK, background voice, call controls, push |
+| **Desktop (Windows `.exe`)** | Phase 5 (ADR-013) | .NET **WebView2** shell wrapping the same web app | Global push-to-talk hotkey, system tray, **native context menus**, OS/file integration, auto-update; first-run host connection + quick-connect pairing (`docs/phase5-clients-design.md`) |
+| **Mobile — Android** | **Phase 5 — amendment proposed** (ADR-014 revision pending @claude + owner) | **Capacitor** wrapper around the same web app | LiveKit web SDK in the WebView + mic permission, foreground-service call survival, sideload APK now / Play Store later; push deferred |
 | **Mobile — iOS** | post-v1 (ADR-014) | **Native Swift / SwiftUI** | LiveKit iOS SDK, CallKit, background audio, push |
 
 **Context menus** are defined once per target and rendered natively per platform (§7.6). **Media plane:** LiveKit (Go) today; a self-built **Rust SFU** is in progress (ADR-015), mirroring Discord's Go→Rust evolution. Mobile and desktop consume the identical gateway/REST contracts — adding a platform needs no server changes.
@@ -145,8 +146,8 @@ The web app (Vue 3 SPA) is the **single implementation of the product**; every o
 | ADR-010 | **Reverse proxy: Caddy** | Automatic Let's Encrypt, tiny config | Nginx + certbot, Traefik |
 | ADR-011 | **Deployment: Docker Compose on a single Linode VPS** | Simple for v1 scale | Kubernetes (overkill) |
 | ADR-012 | **IDs: UUIDv7** for all entities | Sortable by time, safe to expose, no enumeration | Snowflake IDs, int identity |
-| ADR-013 | **Desktop client: native Windows `.exe` via a .NET WebView2 shell** (Phase 5) | Reuses the C#/.NET stack and the existing Vue web app; adds global push-to-talk, system tray, native context menus, and auto-update that a browser tab cannot | Tauri v2 (Rust — new toolchain, smaller binary), Electron (heavy, JS runtime) |
-| ADR-014 | **Mobile: React Native (Android) + native Swift/SwiftUI (iOS)** (post-v1 direction) | Owner's call: React Native for Android velocity + the LiveKit RN SDK; native iOS for platform polish (CallKit, background audio). Trade-off accepted: two mobile stacks to maintain | React Native on both (one codebase, less iOS polish), Flutter (not in our stack), native Kotlin Android |
+| ADR-013 | **Desktop client: native Windows `.exe` via a .NET WebView2 shell** (Phase 5; revised 2026-12-28 — adds the first-run host connection + quick-connect pairing, `docs/phase5-clients-design.md`) | Reuses the C#/.NET stack and the existing Vue web app; adds global push-to-talk, system tray, native context menus, and auto-update that a browser tab cannot | Tauri v2 (Rust — new toolchain, smaller binary), Electron (heavy, JS runtime) |
+| ADR-014 | **Mobile: React Native (Android) + native Swift/SwiftUI (iOS)** (post-v1 direction; **amendment proposed 2026-12-28** — Android moves to Phase 5 as a Capacitor wrapper of the same web app, RN revisited later with evidence from that build; pending @claude + owner — `docs/phase5-clients-design.md`) | Owner's call: React Native for Android velocity + the LiveKit RN SDK; native iOS for platform polish (CallKit, background audio). Trade-off accepted: two mobile stacks to maintain | React Native on both (one codebase, less iOS polish), Flutter (not in our stack), native Kotlin Android |
 | ADR-015 | **Media plane: self-built Rust comms service** — *revised 2026-12-25 (owner directive): the build starts now; the original "post-v1, trigger-gated" stance is superseded. ADR-002 (LiveKit) remains the v1 media plane; once the Rust plane is proven it takes over **voice audio**, while LiveKit keeps video/screen share (coexist, decided 2026-12-26).* | Discord's Go→Rust story: GC pauses in a Go SFU caused latency spikes unfixable by tuning; owning the latency-critical media path in Rust (no GC) is the ceiling-raiser. Owner goals: quick join, minimal latency, properly tested. Integration strategy **decided 2026-12-26 (bible v1.10, D2): coexist** — comms owns voice audio, LiveKit owns video/screen share; video is the secondary transport (if it drops, audio must not; separate transports in the M2 voice store) | Keep LiveKit indefinitely, mediasoup (C++/Node), Janus |
 
 ---
@@ -784,7 +785,7 @@ App__RegistrationMode, App__PublicBaseUrl
 ### 12.6 Repo structure
 ```
 bruisecord2/
-├─ README.md                ← GitHub front page (user-facing: "Bruisecord")
+├─ README.md                ← GitHub front page (user-facing: "Burn'c")
 ├─ docs/                    ← this bible lives here as PROJECT_BIBLE.md
 ├─ src/
 │  ├─ Brucecord.Api/           ← controllers, hubs, webhooks, Program.cs
@@ -809,7 +810,7 @@ bruisecord2/
 | **2 — Voice core** | LiveKit token, join/leave, speaking ring, self mute/deafen, voice states in sidebar, device selection, input/output volume, per-user volume, join/leave sounds | 5 people talk smoothly for 30 min; sidebar always accurate |
 | **3 — Video, Screen & Moderation** | Camera, grid/focus, screen share + audio, Watch Stream, LIVE badge; Admin/Moderator tools from §10 (server mute/deafen, disconnect, move, lock, mute/move/clear all, channel toggles, overrides, channel moderators, audit log) | Two cameras + one stream work on a 4G hotspot; a Moderator can run a 10-person channel without Admin help |
 | **4 — Soundboard & polish** | Soundboard upload/play/volume, PTT, VAD sensitivity, mic test, keybinds, text channels, settings modals complete | Feature list in §2.1 fully checked |
-| **5 — Desktop client** | .NET WebView2 shell packaging the web app into a Windows `.exe` (ADR-013): global push-to-talk, system tray, native context menus (§7.6), auto-update | Installer `.exe` runs; right-click shows **native** OS menus; global PTT works with the app **unfocused** |
+| **5 — Windows & Android clients** *(revised 2026-12-28, owner directive)* | .NET WebView2 shell → Windows `.exe` (ADR-013); Android build (ADR-014 amendment proposed: Capacitor wrapper of the same web app); explicit host connection + 6-digit quick-connect pairing, instance roles, owner page, first-run owner establishment (`docs/phase5-clients-design.md`); global push-to-talk, system tray, native context menus (§7.6), auto-update | Installer `.exe` runs; right-click shows **native** OS menus; global PTT works with the app **unfocused**; a sideloaded Android APK joins the same call; both connect only via host URL + pairing code (P1–P7 in the design doc) |
 | **6 — Production** | Linode deploy, TURN/TLS, backups (pg_dump + MinIO), monitoring (LiveKit Prometheus + Grafana), password reset via SMTP | Friends use it daily for a week without you touching the server |
 
 ---
@@ -917,7 +918,7 @@ bruisecord2/
 
 | # | Question | Default until decided |
 |---|---|---|
-| Q1 | Accent color *(product name decided: **Bruisecord**, §0.3)* | `#5865f2` |
+| Q1 | Accent color *(product name decided: **Burn'c**, title only — renamed from Bruisecord 2026-12-28, §0.3)* | `#5865f2` |
 | Q2 | Allow open registration or invite-only? | `invite_only` |
 | Q3 | ~~Desktop wrapper for global PTT?~~ **Decided — ADR-013** (WebView2 `.exe`, Phase 5) | Native Windows client |
 | Q4 | Custom roles/permissions system (Discord-style) | Fixed 4 roles in v1 |
@@ -926,9 +927,13 @@ bruisecord2/
 | Q7 | Do we keep text channels in v1 at all? | Yes, minimal (§2.3) |
 | Q8 | SMTP provider for password reset / email verification | Phase 6 |
 | Q9 | Recording of voice sessions | Out of scope |
-| Q10 | Mobile direction | **Decided — ADR-014** (React Native Android + native Swift/SwiftUI iOS), post-v1 |
+| Q10 | Mobile direction | **Decided — ADR-014** (React Native Android + native Swift/SwiftUI iOS), post-v1 — **amendment proposed (Q15)**: the Android build moves to Phase 5 as a Capacitor wrapper (`docs/phase5-clients-design.md`) |
 | Q11 | ~~Self-built Rust SFU — what scale trigger starts it?~~ **Started 2026-12-25 by owner directive; resolved 2026-12-26 (v1.10)**: crate at `src/bruisecord-comms`, brief `docs/rust-comms-task.md`, design `docs/rust-comms-design.md`. **Coexist decided (D2)** — comms takes over voice audio; LiveKit keeps video/screen share | Trigger-gated stance superseded; coexist |
 | Q12 | Desktop auto-update channel (ADR-013) | Open — decide in Phase 5 |
+| Q13 | IP retention on the Phase 5 owner page (`docs/phase5-clients-design.md`) | 90 days, or last N per account |
+| Q14 | Android distribution for Phase 5 testing — sideload APK only, or Play Store (AAB + review)? | Sideload APK |
+| Q15 | ADR-014 amendment (Android = Capacitor wrapper in Phase 5, RN revisited later) | Pending @claude review + owner confirmation |
+| Q16 | Instance Admins beyond the owner — who gets Admin, when? | Owner assigns after first-run establishment |
 
 ---
 
