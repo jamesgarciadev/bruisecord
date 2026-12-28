@@ -349,7 +349,7 @@ All stored client-side in `localStorage` key `hearth.audio.v1`.
 | **Per-user volume** | Right-click user → slider 0–200% → `RemoteParticipant.setVolume()`; persisted per `userId` | 100% |
 | **Input Mode** | `VoiceActivity` or `PushToTalk` | VoiceActivity |
 | **Input Sensitivity** | Toggle "Automatically determine" (VAD) or manual threshold slider in dBFS (−100 to 0) with live level meter; below threshold → gate (silence) mic | Auto |
-| **Push-to-Talk key + release delay** | Keydown → unmute mic track; keyup + delay (default 20 ms, max 2000 ms) → mute. Note: browser PTT only works while tab is focused | — |
+| **Push-to-Talk key + release delay** | Keydown → unmute mic track; keyup + delay (default 200 ms, max 2000 ms) → mute. Note: browser PTT only works while tab is focused | — |
 | **Echo Cancellation** | `getUserMedia` constraint `echoCancellation` | On |
 | **Noise Suppression** | `noiseSuppression` constraint (optional RNNoise via AudioWorklet in Phase 4) | On |
 | **Automatic Gain Control** | `autoGainControl` constraint | On |

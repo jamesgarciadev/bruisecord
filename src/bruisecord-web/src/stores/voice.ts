@@ -25,6 +25,7 @@ import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useNoticesStore } from '@/stores/notices'
+import { usePushToTalkStore } from '@/stores/pushToTalk'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
 // reference/legacy-voice/web/views/HomeView.vue onto the guild-scoped token endpoint:
@@ -117,6 +118,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const notices = useNoticesStore()
   const lockIn = useLockInStore()
   const lockInGroup = useLockInGroupStore()
+  const ptt = usePushToTalkStore()
 
   // ---- connection state ----
   const status = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'>('idle')
@@ -661,6 +663,7 @@ export const useVoiceStore = defineStore('voice', () => {
     const mic = await startMic(r, {
       deviceId: audio.inputDeviceId || undefined,
       gain: audio.inputGain,
+      gated: ptt.on !== false,
       noiseSuppression: audio.noiseSuppression,
       audioContext: unlockCtx,
       signal: s.abort.signal,
@@ -675,6 +678,7 @@ export const useVoiceStore = defineStore('voice', () => {
     s.micSentMuted = mic ? true : micMuted.value
     // The slider may have moved while the prompt was open.
     if (mic?.setGain(audio.inputGain) === false) s.micRestart = true
+    if (mic?.talk(untilKey()) === false) s.micRestart = true // push-to-talk was turned on meanwhile
     // Distinguish "browser won't give us a mic on this origin" (plain http from a
     // non-localhost origin is not a secure context — getUserMedia doesn't exist there)
     // from a genuine permission/device problem, so the banner tells the truth.
@@ -813,6 +817,19 @@ export const useVoiceStore = defineStore('voice', () => {
       if (current && room.value && current.mic?.setGain(g) === false) void restartMic(current, room.value)
     },
   )
+
+  // Push-to-talk (Windows app): between presses the mic stays connected but silent. It only closes the
+  // gate behind the mute; it never unmutes.
+  const untilKey = (): number => (ptt.on === false ? Infinity : 0)
+  ptt.onTalk((s) => void current?.mic?.talk(s))
+  watch(
+    () => ptt.on,
+    () => {
+      if (current && room.value && current.mic?.talk(untilKey()) === false) void restartMic(current, room.value)
+    },
+    { flush: 'sync' },
+  )
+  watch(inRoom, (inside) => ptt.call(inside), { immediate: true, flush: 'sync' })
 
   // Chime volume applies live - its own track, independent of voice/master volume.
   watch(() => audio.soundsVolume, (v) => setToneVolume(v))

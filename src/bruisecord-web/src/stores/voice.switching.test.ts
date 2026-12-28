@@ -289,13 +289,35 @@ interface Prompt {
   deny: () => void
 }
 let prompts: Prompt[] = []
-let gainNodes: Array<{ gain: { value: number } }> = []
+let gainNodes: Array<{ gain: FakeParam }> = []
 /** People being played through Web Audio right now. */
 let boosted: Array<{ who: unknown; gain: { value: number } }> = []
 const ctxFlags = { state: 'running', sink: 'ok' as 'ok' | 'fails' | 'missing' }
 let contexts: FakeAudioContext[] = []
 
+/** An AudioParam that follows its schedule on the audio clock, with no timer involved. */
+class FakeParam {
+  private base = 1
+  private events: Array<{ at: number; value: number }> = []
+  get value(): number {
+    return this.events.filter((e) => e.at <= Date.now() / 1000).at(-1)?.value ?? this.base
+  }
+  set value(v: number) {
+    this.base = v
+  }
+  setValueAtTime(value: number, at: number): void {
+    this.events.push({ at, value })
+    this.events.sort((a, b) => a.at - b.at)
+  }
+  cancelScheduledValues(from: number): void {
+    this.events = this.events.filter((e) => e.at < from)
+  }
+}
+
 class FakeAudioContext {
+  get currentTime(): number {
+    return Date.now() / 1000
+  }
   state = ctxFlags.state
   destination = {}
   sinkId = ''
@@ -342,7 +364,7 @@ class FakeAudioContext {
     }
   }
   createGain = () => {
-    const node = { gain: { value: 1 }, connect: () => undefined, disconnect: () => undefined }
+    const node = { gain: new FakeParam(), connect: () => undefined, disconnect: () => undefined }
     gainNodes.push(node)
     return node
   }
@@ -2278,5 +2300,138 @@ describe('mute and deafen across a page reload', () => {
     localStorage.setItem('bruisecord.deafened', '1')
     localStorage.setItem('bruisecord.muted', '0')
     expect(reload().micMuted).toBe(true)
+  })
+})
+
+describe('push-to-talk in the Windows app', () => {
+  let toPage: (data: unknown) => void
+  let toApp: string[]
+
+  function inApp(): void {
+    toApp = []
+    const listeners: Array<(e: { data: unknown }) => void> = []
+    toPage = (data) => listeners.forEach((l) => l({ data }))
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Edg/159 MistWindows/1')
+    vi.stubGlobal('chrome', {
+      webview: {
+        postMessage: (m: string) => toApp.push(m),
+        addEventListener: (_: string, l: (e: { data: unknown }) => void) => listeners.push(l),
+      },
+    })
+  }
+  const setting = (on: boolean): void => toPage({ type: 'push-to-talk', on, key: on ? 'Mouse 4' : '' })
+  const held = (on: boolean): void => toPage({ type: 'talk', held: on })
+  /** The mic that is published: the level of its gate, which comes after the input gain. */
+  const open = (): boolean => gainNodes.at(-1)?.gain.value === 1
+
+  async function inCall() {
+    inApp()
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    return voice
+  }
+  async function withKey() {
+    const voice = await inCall()
+    setting(true)
+    prompt(0).accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    return voice
+  }
+
+  it('is silent until the key is held, without disconnecting the mic', async () => {
+    await withKey()
+    expect(open()).toBe(false)
+    held(true)
+    expect(open()).toBe(true)
+    held(false)
+    expect(open()).toBe(false)
+    expect(room('A').micLive).toBe(true)
+    expect(prompts).toHaveLength(1)
+    expect(h.lastReport).toMatchObject({ muted: false })
+  })
+
+  it('goes silent within a second when "held" stops coming, without a timer', async () => {
+    await withKey()
+    held(true)
+    vi.setSystemTime(Date.now() + 900)
+    held(true)
+    vi.setSystemTime(Date.now() + 900) // moves the clock, but runs no timers
+    expect(open()).toBe(true)
+    vi.setSystemTime(Date.now() + 200)
+    expect(open()).toBe(false)
+  })
+
+  it('never overrides a mute, and the mute is at once', async () => {
+    const voice = await withKey()
+    held(true)
+    await voice.toggleMic()
+    expect(room('A').micLive).toBe(false)
+    held(true)
+    await tick()
+    expect(room('A').micLive).toBe(false)
+  })
+
+  it('does not get around a moderator', async () => {
+    await withKey()
+    room('A').restrict(false)
+    held(true)
+    await tick()
+    expect(room('A').micLive).toBe(false)
+  })
+
+  it('stays silent until the app has said whether it is on', async () => {
+    await inCall()
+    prompt(0).accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    expect(open()).toBe(false)
+    setting(false)
+    await tick()
+    expect(open()).toBe(true)
+  })
+
+  it('replaces an open mic when it is turned on during a call', async () => {
+    inApp()
+    const voice = useVoiceStore()
+    setting(false)
+    void voice.join('A')
+    await tick()
+    expect(prompts).toHaveLength(0) // the usual way, without a gate
+    expect(room('A').micLive).toBe(true)
+    setting(true)
+    await tick()
+    expect(room('A').micLive).toBe(false)
+    prompt(0).accept()
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    expect(open()).toBe(false)
+  })
+
+  it('has no mic rather than an open one if it cannot be silenced', async () => {
+    ctxFlags.state = 'suspended'
+    const voice = await inCall()
+    setting(true)
+    prompt(0).accept()
+    await seconds(2)
+    expect(room('A').micLive).toBe(false)
+    expect(prompt(0).track.stopped).toBe(true)
+    expect(voice.warnMsg).not.toBe('')
+  })
+
+  it('tells the app only when a call is on or off', async () => {
+    const voice = await withKey()
+    voice.leave()
+    await tick()
+    expect(toApp).toEqual(['call-off', 'call-on', 'call-off'])
+  })
+
+  it('is not there in a normal browser', async () => {
+    const voice = useVoiceStore()
+    void voice.join('A')
+    await tick()
+    expect(prompts).toHaveLength(0)
+    expect(room('A').micLive).toBe(true)
   })
 })

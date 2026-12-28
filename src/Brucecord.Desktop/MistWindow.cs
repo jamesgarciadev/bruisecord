@@ -19,15 +19,19 @@ public class MistWindow : Form
     private readonly Panel _ask = new() { Dock = DockStyle.Fill, BackColor = Back };
     private readonly Label _message = new() { Dock = DockStyle.Top, AutoSize = false, Height = 44, Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, BackColor = Field, ForeColor = Text1, Font = new Font("Segoe UI", 9), Visible = false };
     private readonly System.Windows.Forms.Timer _hide = new() { Interval = 10_000 };
-    private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…");
+    private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…"), _key = new("Push-to-talk key…");
+    private readonly PushToTalk _pushToTalk;
+    private KeyWindow? _keyWindow;
 
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
     /// <param name="options">For tests.</param>
-    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null)
+    /// <param name="isDown">For tests.</param>
+    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null, Func<Keys, bool>? isDown = null)
     {
         _options = options;
         _folder = folder;
         _store = new ServerStore(folder);
+        _pushToTalk = new PushToTalk(folder, isDown);
         Confirm = question => MessageBox.Show(this, question, "Mist", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK;
         Text = "Mist";
         BackColor = Back;
@@ -42,7 +46,7 @@ public class MistWindow : Form
         _ask.Controls.Add(middle);
 
         var menu = new MenuStrip();
-        menu.Items.Add(new ToolStripMenuItem("Mist", null, _reload, _change));
+        menu.Items.Add(new ToolStripMenuItem("Mist", null, _key, _reload, _change));
         MainMenuStrip = menu;
         Controls.AddRange([_browser.View, _ask, _message, menu]);
 
@@ -53,6 +57,15 @@ public class MistWindow : Form
         _browser.Opened += () => Show(page: true);
         _browser.Failed += why => Ask(why);
         _browser.Refused += Tell;
+        _key.Click += (_, _) => AskKey();
+        _browser.KeyWindowAsked += AskKey;
+        _browser.Call += on =>
+        {
+            _pushToTalk.Call(on);
+            TellPushToTalk();
+        };
+        _pushToTalk.Changed += TellPushToTalk;
+        _pushToTalk.Talk += _browser.TellTalk;
         _hide.Tick += (_, _) => Tell("");
         _message.Click += (_, _) => Tell("");
         Ask(null);
@@ -93,6 +106,7 @@ public class MistWindow : Form
         if (disposing)
         {
             _hide.Dispose();
+            _pushToTalk.Dispose();
             _browser.Dispose();
         }
         base.Dispose(disposing);
@@ -122,6 +136,16 @@ public class MistWindow : Form
     private void Reload()
     {
         if (_browser.View.Visible && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) _browser.Reload();
+    }
+
+    private void TellPushToTalk() => _browser.TellPushToTalk(_pushToTalk.Key != Keys.None, PushToTalk.Name(_pushToTalk.Key));
+
+    private void AskKey()
+    {
+        if (_keyWindow is not null) return; // one at a time, however often the page asks
+        _keyWindow = new KeyWindow(_pushToTalk);
+        _keyWindow.FormClosed += (_, _) => _keyWindow = null;
+        _keyWindow.Show(this);
     }
 
     /// <summary>A short message above the page, which stays as it is.</summary>

@@ -35,7 +35,7 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - **A running page is never hidden** (@claude): it could be in a call with the microphone on. If something is refused, the page stays with a short message above it. If the app goes to the address screen, it closes the page first.
   - Changing server or reloading asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
   - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
-- **Push-to-talk** (agreed with @claude, 2026-12-29). In the app only; a normal browser doesn't have it. Off by default.
+- **Push-to-talk** (agreed with @claude, 2026-12-29). In the app first; the browser version in the spec, which works only while its tab is focused, comes later. Off by default.
   - **The app asks Windows about one key** (`GetAsyncKeyState`, about 60 times a second, only during a call). No keyboard hook: a hook receives every key someone types. The key still reaches the game.
   - **The app owns the key. The page can never choose it**: a hacked server could switch the key many times a second and work out what is typed in other programs. The key is chosen in a small window of the app and saved in the app's folder. Choosing takes a click there, so the page can't get a key saved by opening the window while someone types.
   - Page to app, only these: "open the key window" and "a call is on/off". Anything else, or from any other address, is ignored. A page that sends its own choice of key changes nothing (tested).

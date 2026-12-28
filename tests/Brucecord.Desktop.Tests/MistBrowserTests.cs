@@ -100,7 +100,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await test(browser, seen);
     });
 
-    internal static Task OnUi(Func<Task> test)
+    internal static Task OnUi(Func<Task> test, int seconds = 60)
     {
         var done = new TaskCompletionSource();
         var ui = new Thread(() =>
@@ -116,7 +116,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         });
         ui.SetApartmentState(ApartmentState.STA);
         ui.Start();
-        return done.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        return done.Task.WaitAsync(TimeSpan.FromSeconds(seconds));
     }
 
     /// <summary>Runs it as if the user had clicked, and waits for the answer.</summary>
@@ -135,11 +135,6 @@ public sealed class MistBrowserTests : IAsyncLifetime
         b.Open(_mist);
         Assert.Equal("", await seen.Result());
         Assert.EndsWith(MistBrowser.Mark, await Js(b, "navigator.userAgent"));
-        var messages = 0; // no way from the page into the app
-        b.View.WebMessageReceived += (_, _) => messages++;
-        await Js(b, "window.chrome.webview?.postMessage('hello')");
-        await Task.Delay(500);
-        Assert.Equal(0, messages);
     });
 
     [Fact]
@@ -167,6 +162,116 @@ public sealed class MistBrowserTests : IAsyncLifetime
         for (var i = 0; i < 200 && !all.OfType<Label>().Any(l => l.Text.StartsWith("Can't reach")); i++) await Task.Delay(50);
         Assert.Contains(all.OfType<Label>(), l => l.Text.StartsWith("Can't reach localhost:1"));
         Assert.Equal("https://localhost:1/", new ServerStore(_folder).Read()!.AbsoluteUri);
+    });
+
+    // ---- push-to-talk: the page may ask for the window and say that a call is on, nothing else ----
+
+    [Fact]
+    public Task The_page_can_not_choose_the_key() => WithKeys(async (window, page, keys) =>
+    {
+        await Js(page, "window.chrome.webview.postMessage('call-on')");
+        foreach (var message in new[]
+        {
+            "{ type: 'push-to-talk', on: true, key: 'A' }", "{ type: 'key', key: 65 }", "'key:A'", "'A'", "['call-on', 'A']", "{ 'key-window': 'A' }",
+        }) await Js(page, $"window.chrome.webview.postMessage({message})");
+        await Task.Delay(400);
+        Assert.NotEmpty(keys.Asked);
+        Assert.All(keys.Asked, key => Assert.Equal(Keys.F24, key));
+        Assert.Equal("F24", File.ReadAllText(Path.Combine(_folder, "push-to-talk.txt")));
+        Assert.Empty(window.OwnedForms);
+    });
+
+    [Fact]
+    public Task The_key_is_only_looked_at_during_a_call() => WithKeys(async (window, page, keys) =>
+    {
+        await Task.Delay(300);
+        Assert.Empty(keys.Asked);
+        await Js(page, "window.chrome.webview.postMessage('call-on')");
+        await Task.Delay(300);
+        Assert.NotEmpty(keys.Asked);
+        await Js(page, "window.chrome.webview.postMessage('call-off')");
+        await Task.Delay(200);
+        keys.Asked.Clear();
+        await Task.Delay(300);
+        Assert.Empty(keys.Asked);
+        await Js(page, "window.chrome.webview.postMessage('call-on')"); // a page that goes away has no call
+        ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Reload…").PerformClick();
+        await Task.Delay(1500);
+        keys.Asked.Clear();
+        await Task.Delay(300);
+        Assert.Empty(keys.Asked);
+    });
+
+    [Fact]
+    public Task Held_and_released_reach_the_page_and_held_is_repeated() => WithKeys(async (_, page, keys) =>
+    {
+        await Js(page, "void (window.got = [], window.chrome.webview.addEventListener('message', (e) => got.push([Math.round(performance.now()), JSON.stringify(e.data)])))");
+        await Js(page, "window.chrome.webview.postMessage('call-on')");
+        await Task.Delay(300);
+        Assert.Equal("""{"key":"F24","on":true,"type":"push-to-talk"}""", await Js(page, "got.map((g) => g[1]).join()"));
+        await Js(page, "void (got.length = 0)");
+        keys.Down = true;
+        await Task.Delay(1000);
+        keys.Down = false;
+        await Task.Delay(600);
+        const string Held = """{"held":true,"type":"talk"}""", Released = """{"held":false,"type":"talk"}""";
+        var got = (await Js(page, "got.map((g) => g[1]).join(';')")).Split(';');
+        Assert.Equal(Released, got[^1]);
+        Assert.All(got[..^1], g => Assert.Equal(Held, g));
+        Assert.InRange(got.Length, 5, 9);
+        // Often enough for the page, which goes silent after a second without one.
+        Assert.InRange(int.Parse(await Js(page, "Math.max(...got.slice(1).map((g, i) => g[0] - got[i][0]))")), 100, 600);
+    });
+
+    [Fact]
+    public Task Only_a_click_in_the_window_of_the_app_saves_a_key() => WithKeys(async (window, page, _) =>
+    {
+        for (var i = 0; i < 3; i++) await Js(page, "window.chrome.webview.postMessage('key-window')");
+        await Task.Delay(300);
+        var ask = Assert.IsType<KeyWindow>(Assert.Single(window.OwnedForms));
+        var use = Below(ask).OfType<Button>().Single(b => b.Text == "Use this key");
+        Assert.False(use.Enabled);
+        bool Press(int message, int w)
+        {
+            var m = Message.Create(use.Handle, message, w, 0);
+            return ask.PreFilterMessage(ref m);
+        }
+        Assert.False(Press(0x201, 1)); // a normal click still works the buttons
+        Assert.True(Press(0x100, (int)Keys.Enter));
+        Assert.True(Press(0x20B, 2 << 16));
+        Assert.Contains(Below(ask).OfType<Label>(), l => l.Text == "Mouse 5");
+        Assert.Equal("F24", File.ReadAllText(Path.Combine(_folder, "push-to-talk.txt")));
+        if (Environment.GetEnvironmentVariable("MIST_PICTURE") is { Length: > 0 } file)
+        {
+            using var picture = new Bitmap(ask.Width, ask.Height);
+            ask.DrawToBitmap(picture, new Rectangle(Point.Empty, ask.Size));
+            picture.Save(file);
+        }
+        use.PerformClick();
+        Assert.Equal("XButton2", File.ReadAllText(Path.Combine(_folder, "push-to-talk.txt")));
+        Assert.Empty(window.OwnedForms);
+    });
+
+    private sealed class FakeKeys
+    {
+        public bool Down;
+        public readonly List<Keys> Asked = [];
+    }
+
+    private Task WithKeys(Func<MistWindow, WebView2, FakeKeys, Task> test) => OnUi(async () =>
+    {
+        new ServerStore(_folder).Write(_mist);
+        File.WriteAllText(Path.Combine(_folder, "push-to-talk.txt"), "F24");
+        var keys = new FakeKeys();
+        using var window = new MistWindow(_folder, new CoreWebView2EnvironmentOptions("--mute-audio --ignore-certificate-errors"),
+            key => { keys.Asked.Add(key); return keys.Down; })
+        {
+            StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true,
+        };
+        window.Show();
+        var page = Below(window).OfType<WebView2>().Single();
+        for (var i = 0; i < 200 && !Asked(_mist, "/ran/"); i++) await Task.Delay(50);
+        await test(window, page, keys);
     });
 
     // ---- the app never hides a page that is still running ----

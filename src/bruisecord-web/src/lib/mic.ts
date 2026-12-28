@@ -4,7 +4,8 @@ import type { LocalParticipant, LocalTrack, Room as LKRoom } from 'livekit-clien
 // Local mic capture pipeline for a LiveKit room.
 // Two ways to capture:
 //   gain === 1 -> the SDK captures (createTracks), with its own source tagging and processing.
-//   gain != 1  -> getUserMedia(deviceId) -> AudioContext GainNode -> MediaStreamDestination.
+//   gain != 1, or push-to-talk
+//              -> getUserMedia(deviceId) -> AudioContext GainNode -> gate -> MediaStreamDestination.
 // Both then publish the same way, with source=MICROPHONE, so the SDK's setMicrophoneEnabled()
 // finds the publication by source and mutes/unmutes it in place.
 //
@@ -22,6 +23,12 @@ export interface MicHandle {
    * new level to apply (the SDK path, which only ever runs at normal level).
    */
   setGain(g: number): boolean
+  /**
+   * Let the mic be heard for this many seconds from now, or not at all (0), without disconnecting it.
+   * The end is kept by the audio clock: page timers are slowed down in hidden pages. False if this
+   * pipeline has no gate, so it must be restarted to be silenced.
+   */
+  talk(seconds: number): boolean
   /** Stop capture and unpublish. Idempotent; safe after the room has disconnected. */
   stop(): Promise<void>
 }
@@ -45,6 +52,8 @@ function captureOpts(opts: { deviceId?: string; noiseSuppression?: boolean }) {
 type StartMicOpts = {
   deviceId?: string
   gain: number
+  /** Push-to-talk: start silent, and rather have no mic than one that can't be silenced. */
+  gated?: boolean
   noiseSuppression?: boolean
   audioContext?: AudioContext | null
   /** Aborted when this start is superseded (channel switch, leave). */
@@ -84,6 +93,7 @@ async function runningContext(
 interface Capture {
   track: LocalTrack
   setGain(g: number): boolean
+  talk(seconds: number): boolean
   /** Turn the device off and free audio resources. Synchronous and idempotent. */
   release(): void
 }
@@ -101,7 +111,12 @@ async function captureViaSdk(
   // If gain was asked for and we are here anyway, the browser refused the gain path: a restart
   // would only end up here again, so don't ask for one.
   const canRestart = opts.gain === 1
-  return { track, setGain: (g) => g === 1 || !canRestart, release: () => track.stop() }
+  return {
+    track,
+    setGain: (g) => g === 1 || !canRestart,
+    talk: (s) => s === Infinity,
+    release: () => track.stop(),
+  }
 }
 
 /** Gain path — route capture through a WebAudio GainNode. Null if superseded meanwhile. */
@@ -123,6 +138,7 @@ async function captureViaGain(
       if (running?.owned) void running.ctx.close().catch(() => undefined)
       return null
     }
+    if (!running && opts.gated) throw new Error('AudioContext not running, so push-to-talk could not silence the mic')
     if (!running) {
       console.warn(
         '[mic] AudioContext not running (mobile autoplay policy?) — falling back to SDK mic path; input gain will apply after rejoin.',
@@ -136,8 +152,21 @@ async function captureViaGain(
     const gainNode = ctx.createGain()
     gainNode.gain.value = opts.gain
     const dest = ctx.createMediaStreamDestination()
+    const gate = opts.gated ? ctx.createGain() : null
+    const talk = (s: number): boolean => {
+      if (!gate) return s === Infinity
+      const now = ctx.currentTime
+      gate.gain.cancelScheduledValues(now)
+      gate.gain.setValueAtTime(s > 0 ? 1 : 0, now)
+      if (s > 0 && s !== Infinity) gate.gain.setValueAtTime(0, now + s)
+      return true
+    }
     src.connect(gainNode)
-    gainNode.connect(dest)
+    if (gate) {
+      gate.gain.value = 0
+      gainNode.connect(gate)
+      gate.connect(dest)
+    } else gainNode.connect(dest)
     const output = dest.stream.getAudioTracks()[0]
     if (!output) throw new Error('no audio track from gain pipeline')
     const track = new LocalAudioTrack(output)
@@ -149,6 +178,7 @@ async function captureViaGain(
         gainNode.gain.value = Math.min(2, Math.max(0, g))
         return true
       },
+      talk,
       release(): void {
         if (released) return
         released = true
@@ -156,6 +186,7 @@ async function captureViaGain(
         track.stop()
         src.disconnect()
         gainNode.disconnect()
+        gate?.disconnect()
         if (owned) void ctx.close().catch(() => undefined) // never close a borrowed context
       },
     }
@@ -172,9 +203,9 @@ async function openMic(
   deviceId: string | undefined,
 ): Promise<MicHandle | null> {
   const { signal } = opts
-  const capture = await (opts.gain === 1 ? captureViaSdk : captureViaGain)(lp, opts, deviceId)
+  const capture = await (opts.gain === 1 && !opts.gated ? captureViaSdk : captureViaGain)(lp, opts, deviceId)
   if (!capture) return null
-  const { track, release, setGain } = capture
+  const { track, release, setGain, talk } = capture
   const stop = async (): Promise<void> => {
     signal?.removeEventListener('abort', release)
     release() // first: the device is off even if unpublishing stalls
@@ -197,7 +228,7 @@ async function openMic(
     await stop()
     return null
   }
-  return { setGain, stop }
+  return { setGain, talk, stop }
 }
 
 /**

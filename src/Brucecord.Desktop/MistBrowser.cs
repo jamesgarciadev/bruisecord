@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -24,6 +25,11 @@ public sealed class MistBrowser : IDisposable
     /// <summary>Something was refused, but the page is still running.</summary>
     public event Action<string>? Refused;
 
+    /// <summary>The page says that a call started or ended. A new page has no call.</summary>
+    public event Action<bool>? Call;
+    /// <summary>The page asks for the window where the push-to-talk key is chosen.</summary>
+    public event Action? KeyWindowAsked;
+
     /// <param name="openOutside">Opens a link in the normal browser.</param>
     public MistBrowser(Action<Uri> openOutside) => _openOutside = openOutside;
 
@@ -34,7 +40,17 @@ public sealed class MistBrowser : IDisposable
         var web = View.CoreWebView2;
 
         web.Settings.AreHostObjectsAllowed = false;
-        web.Settings.IsWebMessageEnabled = false;
+        web.WebMessageReceived += (_, e) =>
+        {
+            // Everything the page can ask of the app. It can't choose the key: it could read along with what is typed.
+            if (!_running || !PageRules.IsServer(_server, e.Source)) return;
+            switch (e.WebMessageAsJson)
+            {
+                case "\"call-on\"": Call?.Invoke(true); break;
+                case "\"call-off\"": Call?.Invoke(false); break;
+                case "\"key-window\"": KeyWindowAsked?.Invoke(); break;
+            }
+        };
         web.Settings.IsBuiltInErrorPageEnabled = false;
         web.Settings.AreBrowserAcceleratorKeysEnabled = false;
         web.Settings.IsStatusBarEnabled = false;
@@ -80,6 +96,7 @@ public sealed class MistBrowser : IDisposable
         web.ContentLoading += (_, e) =>
         {
             _running = !e.IsErrorPage && PageRules.IsServer(_server, web.Source);
+            Call?.Invoke(false);
             if (_running) Opened?.Invoke();
         };
         web.NavigationCompleted += (_, e) =>
@@ -93,6 +110,7 @@ public sealed class MistBrowser : IDisposable
             // The others, such as graphics, come back by themselves while the page keeps running.
             if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)) return;
             _running = false;
+            Call?.Invoke(false);
             Failed?.Invoke(e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited ? Restart : "The page stopped working. Connect again.");
         };
     }
@@ -116,11 +134,22 @@ public sealed class MistBrowser : IDisposable
     {
         _server = null;
         _running = false;
+        Call?.Invoke(false);
         try { View.CoreWebView2?.Navigate(Blank); }
         catch (InvalidOperationException) { } // its browser process is gone, and the page with it
     }
 
+    public void TellPushToTalk(bool on, string keyName) => Send(new { type = "push-to-talk", on, key = keyName });
+    public void TellTalk(bool held) => Send(new { type = "talk", held });
+
     public void Dispose() => View.Dispose();
+
+    private void Send(object message)
+    {
+        if (!_running) return;
+        try { View.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message)); }
+        catch (InvalidOperationException) { } // its browser process is gone, and the microphone with it
+    }
 
     private void Problem(string why)
     {

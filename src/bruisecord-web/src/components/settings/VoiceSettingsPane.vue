@@ -9,6 +9,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { useAudioStore } from '@/stores/audio'
+import { usePushToTalkStore } from '@/stores/pushToTalk'
 import { useMicPreview } from '@/composables/useMicPreview'
 
 interface Dev {
@@ -17,6 +18,7 @@ interface Dev {
 }
 
 const audio = useAudioStore()
+const ptt = usePushToTalkStore()
 
 const inputs = ref<Dev[]>([])
 const outputs = ref<Dev[]>([])
@@ -168,6 +170,17 @@ const btnGhost =
           :style="{ width: levelPct + '%' }"
         ></div>
       </div>
+    </section>
+
+    <!-- ============ PUSH-TO-TALK (Windows app only; the key is chosen in the app's own window) ============ -->
+    <section v-if="ptt.inApp" :class="card">
+      <h2 class="mb-3 text-base font-semibold text-header">Push-to-talk</h2>
+      <p class="mb-3 text-sm text-body">
+        <template v-if="ptt.on">On — hold <strong>{{ ptt.keyName }}</strong> to talk, also while you're in a game.</template>
+        <template v-else>Off — your microphone is on whenever you aren't muted.</template>
+      </p>
+      <button :class="btn" @click="ptt.chooseKey()">{{ ptt.on ? 'Change key or turn off' : 'Choose a key' }}</button>
+      <p :class="hint">Muting and deafening still work, and the key can't get around them.</p>
     </section>
 
     <!-- ============ OUTPUT ============ -->

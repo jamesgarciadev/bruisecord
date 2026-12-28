@@ -26,7 +26,7 @@ public class RealPagesTests
     private static readonly CoreWebView2EnvironmentOptions Options = // the test copy makes its own certificate
         new("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors");
 
-    private static MistWindow Window(string folder) => new(folder, Options)
+    private static MistWindow Window(string folder, Func<Keys, bool>? isDown = null) => new(folder, Options, isDown)
     {
         StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true,
     };
@@ -63,6 +63,67 @@ public class RealPagesTests
         await MistBrowserTests.Js(page, $"void {element}.click()");
     }
 
+    /// <summary>The energy of all sound sent so far. It only grows while the microphone is really heard.</summary>
+    private static async Task<double> Sent(WebView2 page) => double.Parse(await MistBrowserTests.Js(page,
+        "Promise.all((window.sent ?? []).filter((s) => s.track?.kind === 'audio').map(async (s) => [...(await s.getStats()).values()].find((r) => r.type === 'media-source')?.totalAudioEnergy ?? 0)).then((a) => a.reduce((x, y) => x + y, 0))"),
+        System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>For how long sound went out, in milliseconds from now; -1 if none did. Not timed by the page, whose timers are slow when hidden.</summary>
+    private static async Task<long> HeardFor(WebView2 page, int watchMs)
+    {
+        var clock = Stopwatch.StartNew();
+        var (before, last) = (await Sent(page), -1L);
+        while (clock.ElapsedMilliseconds < watchMs)
+        {
+            await Task.Delay(40);
+            var now = await Sent(page);
+            if (now > before + 1e-7) last = clock.ElapsedMilliseconds;
+            before = now;
+        }
+        return last;
+    }
+
+    private static async Task PushToTalk(MistWindow window, WebView2 page, Action<bool> hold)
+    {
+        Assert.True(await HeardFor(page, 3000) > 1500, "the made-up microphone isn't heard, so this can't tell anything");
+
+        await Click(page, "button[title='User settings']");
+        await Click(page, "nav button", "Voice & Video");
+        await Click(page, "button", "Choose a key");
+        for (var i = 0; i < 50 && window.OwnedForms.Length == 0; i++) await Task.Delay(50);
+        var ask = (KeyWindow)window.OwnedForms.Single();
+        var press = Message.Create(ask.Handle, 0x100, (int)Keys.F24, 0);
+        ask.PreFilterMessage(ref press);
+        MistBrowserTests.Below(ask).OfType<Button>().Single(b => b.Text == "Use this key").PerformClick();
+        await Sees(page, "the key in settings", Says("hold F24 to talk"));
+        await Click(page, "button[title='Close settings (Esc)']");
+        await Task.Delay(1500); // the microphone starts again, silent
+
+        var report = new List<string>();
+        foreach (var hidden in new[] { false, true })
+        {
+            page.Visible = !hidden;
+            await Task.Delay(500);
+            Assert.Equal(hidden ? "true" : "false", await MistBrowserTests.Js(page, "document.hidden"));
+            if (hidden && double.TryParse(Environment.GetEnvironmentVariable("MIST_HIDDEN_MINUTES"), out var minutes)) await Task.Delay(TimeSpan.FromMinutes(minutes));
+
+            Assert.Equal(-1, await HeardFor(page, 2500));
+            hold(true);
+            var during = await HeardFor(page, 4000);
+            Assert.True(during > 3000, $"held for 4 s, heard for {during} ms, hidden: {hidden}");
+            hold(false);
+            var tail = await HeardFor(page, 2500);
+            Assert.True(tail < 700, $"still heard {tail} ms after release, hidden: {hidden}");
+            // The app says "held" once and then nothing more, as if it had hung.
+            page.CoreWebView2.PostWebMessageAsJson("{\"type\":\"talk\",\"held\":true}");
+            var alone = await HeardFor(page, 4000);
+            Assert.True(alone is > 0 and < 1400, $"heard for {alone} ms after the last \"held\", hidden: {hidden}");
+            report.Add($"hidden {hidden}: held {during} ms, after release {tail} ms, after the last \"held\" {alone} ms");
+        }
+        page.Visible = true;
+        if (Environment.GetEnvironmentVariable("MIST_REPORT") is { Length: > 0 } file) File.WriteAllLines(file, report);
+    }
+
     [TestCopyFact]
     public async Task Set_up_a_server_in_the_app_join_a_call_and_start_the_app_again()
     {
@@ -71,11 +132,15 @@ public class RealPagesTests
         {
             await MistBrowserTests.OnUi(async () =>
             {
-                using var window = Window(folder);
+                var held = false;
+                using var window = Window(folder, _ => held);
                 window.Show();
                 var all = MistBrowserTests.Below(window).ToList();
                 var (go, page) = (all.OfType<Button>().Single(), all.OfType<WebView2>().Single());
                 for (var i = 0; i < 200 && !go.Enabled; i++) await Task.Delay(50);
+                // Lets the test measure the sound that is really sent.
+                await page.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "{ const P = RTCPeerConnection.prototype, real = P.addTransceiver; P.addTransceiver = function (...a) { const t = real.apply(this, a); (window.sent ??= []).push(t.sender); return t } }");
                 all.OfType<TextBox>().Single().Text = Server;
                 go.PerformClick();
 
@@ -106,10 +171,12 @@ public class RealPagesTests
                 await MistBrowserTests.Js(page, $"void {channel}.click()");
                 await Sees(page, "in a call", Says("Voice Connected"));
 
-                ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems[0].PerformClick(); // Reload
+                await PushToTalk(window, page, down => held = down);
+
+                ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Reload…").PerformClick();
                 await Task.Delay(1500);
                 await Sees(page, "still signed in after reloading", $"location.pathname.startsWith('/guild/') && {Says("App check")} && !{Says("Voice Connected")}");
-            });
+            }, seconds: 900);
 
             await MistBrowserTests.OnUi(async () =>
             {
