@@ -22,6 +22,8 @@ public class MistWindow : Form
     private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…"), _key = new("Push-to-talk key…");
     private readonly PushToTalk _pushToTalk;
     private KeyWindow? _keyWindow;
+    private readonly System.Windows.Forms.Timer _settle = new() { Interval = 10_000 }; // moving to another channel is not the end of a call
+    private bool _page, _saysCall, _quitting;
 
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
     /// <param name="options">For tests.</param>
@@ -33,6 +35,7 @@ public class MistWindow : Form
         _store = new ServerStore(folder);
         _pushToTalk = new PushToTalk(folder, isDown);
         Confirm = question => MessageBox.Show(this, question, "Mist", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK;
+        Inform = message => MessageBox.Show(this, message, "Mist", MessageBoxButtons.OK, MessageBoxIcon.Information);
         Text = "Mist";
         BackColor = Back;
         ClientSize = new Size(1280, 800);
@@ -59,10 +62,25 @@ public class MistWindow : Form
         _browser.Refused += Tell;
         _key.Click += (_, _) => AskKey();
         _browser.KeyWindowAsked += AskKey;
+        _browser.MicrophoneAllowed = () => Visible || InCall;
+        _browser.Dialog = (message, question) =>
+        {
+            if (!Visible) return false; // nobody is there to answer
+            if (question) return Confirm!(message);
+            Inform!(message);
+            return true;
+        };
         _browser.Call += on =>
         {
             _pushToTalk.Call(on);
             TellPushToTalk();
+            _saysCall = on;
+            CheckCall();
+        };
+        _settle.Tick += (_, _) =>
+        {
+            _settle.Stop();
+            if (!_saysCall && !Visible) _browser.Reload();
         };
         _pushToTalk.Changed += TellPushToTalk;
         _pushToTalk.Talk += _browser.TellTalk;
@@ -74,6 +92,68 @@ public class MistWindow : Form
     /// <summary>Asks before something that ends a call.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<string, bool> Confirm { get; init; }
+
+    /// <summary>Tells something that can't be missed.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Action<string> Inform { get; init; }
+
+    /// <summary>Closing the window leaves Mist running. For <see cref="Tray"/>, which then is the way back.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool CloseHides { get; set; }
+
+    /// <summary>
+    /// In a call, or the microphone could still be on behind a closed window. So with the window closed, either this is
+    /// true or the microphone is off, whatever the page says.
+    /// </summary>
+    public bool InCall { get; private set; }
+    public event Action? InCallChanged;
+
+    public void Open()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    public void Quit()
+    {
+        if (InCall && !Confirm("Quit Mist?\n\nYour call ends.")) return;
+        _quitting = true;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!CloseHides || _quitting || !_page || e.CloseReason != CloseReason.UserClosing) return; // Windows shutting down is not stopped
+        e.Cancel = true;
+        var told = Path.Combine(_folder, "told-still-running.txt");
+        if (!File.Exists(told))
+        {
+            Inform("Mist is still running, so you stay in your call.\n\nIts icon is near the clock, maybe behind the small arrow. Click it to open Mist, or right-click it to quit.");
+            File.WriteAllText(told, "");
+        }
+        _keyWindow?.Close();
+        Hide();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        CheckCall();
+        if (!Visible && !_saysCall && _browser.MicrophoneGiven) _browser.Reload(); // no call, so the page has no use for it
+    }
+
+    private void CheckCall()
+    {
+        _settle.Stop();
+        var hidden = !Visible && _browser.MicrophoneGiven;
+        if (hidden && !_saysCall) _settle.Start();
+        var now = _saysCall || hidden;
+        if (now == InCall) return;
+        InCall = now;
+        InCallChanged?.Invoke();
+    }
 
     protected override async void OnLoad(EventArgs e)
     {
@@ -106,6 +186,7 @@ public class MistWindow : Form
         if (disposing)
         {
             _hide.Dispose();
+            _settle.Dispose();
             _pushToTalk.Dispose();
             _browser.Dispose();
         }
@@ -128,14 +209,14 @@ public class MistWindow : Form
 
     private void ChangeServer()
     {
-        if (!_browser.View.Visible) return;
+        if (!_page) return;
         if (!Confirm("Go to another server?\n\nIf you are in a call, it ends. This device stays connected to the current server, so coming back needs no new code.")) return;
         Ask(null);
     }
 
     private void Reload()
     {
-        if (_browser.View.Visible && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) _browser.Reload();
+        if (_page && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) _browser.Reload();
     }
 
     private void TellPushToTalk() => _browser.TellPushToTalk(_pushToTalk.Key != Keys.None, PushToTalk.Name(_pushToTalk.Key));
@@ -172,6 +253,7 @@ public class MistWindow : Form
         // The only place that hides the page, so that none keeps running unseen, with a call and the microphone on.
         if (!page) _browser.Close();
         Tell("");
+        _page = page;
         _browser.View.Visible = page;
         _ask.Visible = !page;
         _reload.Enabled = _change.Enabled = page;

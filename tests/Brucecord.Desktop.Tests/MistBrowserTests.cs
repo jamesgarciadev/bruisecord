@@ -157,12 +157,130 @@ public sealed class MistBrowserTests : IAsyncLifetime
             picture.Save(file);
         }
         Assert.Null(new ServerStore(_folder).Read());
+        if (Environment.GetEnvironmentVariable("MIST_ICONS") is { Length: > 0 } icons)
+        {
+            using var both = new Bitmap(320, 160);
+            using var g = Graphics.FromImage(both);
+            g.DrawIcon(Tray.Draw(false), new Rectangle(0, 0, 128, 128));
+            g.DrawIcon(Tray.Draw(true), new Rectangle(160, 0, 128, 128));
+            g.DrawIcon(Tray.Draw(false), new Rectangle(0, 136, 16, 16));
+            g.DrawIcon(Tray.Draw(true), new Rectangle(160, 136, 16, 16));
+            both.Save(icons);
+        }
         all.OfType<TextBox>().Single().Text = "localhost:1";
         go.PerformClick();
         for (var i = 0; i < 200 && !all.OfType<Label>().Any(l => l.Text.StartsWith("Can't reach")); i++) await Task.Delay(50);
         Assert.Contains(all.OfType<Label>(), l => l.Text.StartsWith("Can't reach localhost:1"));
         Assert.Equal("https://localhost:1/", new ServerStore(_folder).Read()!.AbsoluteUri);
     });
+
+    // ---- the icon near the clock: with the window closed, it shows a call or the microphone is off ----
+
+    private readonly List<string> _told = [], _asks = [];
+
+    private static Task Say(WebView2 page, string message) => Js(page, $"window.chrome.webview.postMessage('{message}')");
+    private static void Pick(Tray tray, string item) => tray.Menu.Items.Cast<ToolStripItem>().Single(i => i.Text == item).PerformClick();
+
+    private Task WithTray(Func<MistWindow, WebView2, Tray, Task> test) => InCall(async (window, page) =>
+    {
+        using var tray = new Tray(window, show: false);
+        await test(window, page, tray);
+    }, question => { _asks.Add(question); return _asks.Count > 1; });
+
+    [Fact]
+    public Task A_call_goes_on_with_the_window_closed_and_the_icon_says_so() => WithTray(async (window, page, tray) =>
+    {
+        Assert.Equal("Mist", tray.Text);
+        await Say(page, "call-on");
+        await Task.Delay(300);
+        for (var i = 0; i < 2; i++)
+        {
+            window.Close();
+            Assert.False(window.Visible);
+            Assert.Equal("Mist: in a call", tray.Text);
+            Assert.True(await MicrophoneOn());
+            Pick(tray, "Open Mist");
+            Assert.True(window.Visible);
+            Assert.True(page.Visible);
+        }
+        Assert.Contains("still running", Assert.Single(_told)); // only the first time
+        window.Close();
+        Pick(tray, "Quit");
+        Assert.Contains("call ends", Assert.Single(_asks));
+        Assert.False(window.IsDisposed); // the first answer is no
+        Pick(tray, "Quit");
+        Assert.True(window.IsDisposed);
+        Assert.False(await MicrophoneOn());
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_page_that_hides_its_use_of_the_microphone_loses_it(bool resists) => WithTray(async (window, page, tray) =>
+    {
+        if (resists) await Js(page, "void (window.onbeforeunload = (e) => { e.preventDefault(); return 'stay' })");
+        window.Close(); // it never said that a call is on
+        await Task.Delay(1500);
+        Assert.False(await MicrophoneOn());
+        Assert.Equal("Mist", tray.Text);
+        Assert.Equal("NotAllowedError", await Js(page, "navigator.mediaDevices.getUserMedia({ audio: true })")); // nobody can see it ask
+        await Say(page, "call-on");
+        await Task.Delay(200);
+        Assert.Equal("Mist: in a call", tray.Text);
+        Assert.Equal("live", await Js(page, "navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks()[0].readyState)"));
+    });
+
+    [Fact]
+    public Task When_a_call_ends_behind_a_closed_window_the_microphone_is_off_before_the_sign_is() => WithTray(async (window, page, tray) =>
+    {
+        await Say(page, "call-on");
+        await Task.Delay(300);
+        window.Close();
+        await Say(page, "call-off"); // moving to another channel
+        await Task.Delay(500);
+        await Say(page, "call-on");
+        await Task.Delay(10500);
+        Assert.True(await MicrophoneOn());
+        await Say(page, "call-off"); // but it keeps the microphone
+        await Task.Delay(1000);
+        Assert.Equal("Mist: in a call", tray.Text);
+        await Task.Delay(10500);
+        Assert.Equal("Mist", tray.Text);
+        Assert.False(await MicrophoneOn());
+    });
+
+    [Fact]
+    public Task A_page_can_not_refuse_to_be_left() => WithTray(async (window, page, _) =>
+    {
+        _asks.Add(""); // yes from now on
+        await Js(page, "void (window.onbeforeunload = (e) => { e.preventDefault(); return 'stay' })");
+        ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Change server…").PerformClick();
+        await Task.Delay(1500);
+        Assert.Equal("about:blank", page.Source.AbsoluteUri);
+    });
+
+    [Fact]
+    public Task Questions_of_the_page_are_shown_by_the_app_with_its_address() => WithTray(async (window, page, _) =>
+    {
+        Assert.Equal("false", await Js(page, "confirm('Remove Fred?')"));
+        Assert.Equal("true", await Js(page, "confirm('Remove Olga?')"));
+        Assert.All(_asks, a => Assert.Contains($"localhost:{_mist.Port}", a));
+        Assert.Contains("Remove Olga?", _asks[1]);
+        window.Hide();
+        Assert.Equal("false", await Js(page, "confirm('Unseen?')")); // nobody is there to answer
+        Assert.Equal(2, _asks.Count);
+    });
+
+    [Fact]
+    public Task Windows_can_still_shut_down() => WithTray((window, _, _) =>
+    {
+        Assert.NotEqual(0, SendMessage(window.Handle, 0x11, 0, 0)); // "may I?"
+        Assert.Empty(_told);
+        return Task.CompletedTask;
+    });
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint w, nint l);
 
     // ---- push-to-talk: the page may ask for the window and say that a call is on, nothing else ----
 
@@ -282,7 +400,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         new ServerStore(_folder).Write(_mist);
         using var window = new MistWindow(_folder, new CoreWebView2EnvironmentOptions("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors"))
         {
-            StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = confirm ?? (_ => true),
+            StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = confirm ?? (_ => true), Inform = _told.Add,
         };
         window.Show();
         var view = Below(window).OfType<WebView2>().Single();

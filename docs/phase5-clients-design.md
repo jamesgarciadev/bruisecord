@@ -31,7 +31,8 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - `https` only. A wrong certificate gives a clear message and no "continue anyway".
   - It stays on that server's exact address. Clicked links to anywhere else open in the normal browser, and only `http` and `https` ones. WebView2 may already have sent the first request when a page tries to leave, but the other page never runs.
   - Microphone (and sound without a click) for that exact address only. Everything else is refused: camera, notifications, location, downloads, screen capture until Mist shares screens.
-  - Page and app exchange only a short list of simple messages, checked by address. None exist yet, so messages are off.
+  - Page and app exchange only a short list of simple messages, checked by address (listed under push-to-talk).
+  - The app shows the page's own messages and questions, with the server's address above them, and always answers "leave this page?" with yes. Otherwise a page could refuse to be closed and go on unseen.
   - **A running page is never hidden** (@claude): it could be in a call with the microphone on. If something is refused, the page stays with a short message above it. If the app goes to the address screen, it closes the page first.
   - Changing server or reloading asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
   - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
@@ -45,7 +46,10 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - The microphone stays connected and is only silenced between presses, so the first word isn't cut. It stays open 200 ms after release.
   - It never overrides a mute: your own, by a moderator, or deafen. Those act at once.
   - Known limit, to test: while a program running as administrator is in front, Windows may not tell the app about the key. The microphone then stays off.
-- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above; passed on the real pages in the test copy (`RealPagesTests`, `0b32af2`).** Not yet: push-to-talk, tray, installer, updates.
+- **The icon near the clock.** Closing the window leaves Mist running; the first time, a message says so. Clicking the icon opens Mist again, and so does starting it a second time. Quit asks first during a call. Closing the address screen, or Windows shutting down, really ends it.
+  - WebView2 can't tell whether a page is using the microphone, only that it was given it. So the app makes this true by itself, whatever the page says: **with the window closed, either the icon shows a call or the microphone is off.** If the page says there is no call but was given the microphone, the app reloads it when the window closes, or 10 seconds after a call ends (moving to another channel looks like an end). Until that is done, the icon keeps showing a call. A page nobody can see gets no microphone unless it says a call is on.
+  - Proposed, waiting for @claude: Mute and Leave call in its menu, which need new messages.
+- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk (both passed on the real pages in the test copy, `RealPagesTests`) and the icon near the clock (not on the real pages yet).** Not yet: Mute and Leave call in its menu, installer, updates.
 
 ### Android (ADR-014 amendment, approved by @claude and the owner)
 

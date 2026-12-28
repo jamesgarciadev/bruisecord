@@ -27,6 +27,14 @@ public sealed class MistBrowser : IDisposable
 
     /// <summary>The page says that a call started or ended. A new page has no call.</summary>
     public event Action<bool>? Call;
+    /// <summary>This page was given the microphone. WebView2 can't say whether it still uses it.</summary>
+    public bool MicrophoneGiven { get; private set; }
+    /// <summary>Whether the page may have the microphone right now.</summary>
+    public Func<bool> MicrophoneAllowed { get; set; } = () => true;
+
+    /// <summary>A message or question of the page itself; the answer is yes or no.</summary>
+    public Func<string, bool, bool> Dialog { get; set; } = (_, _) => false;
+
     /// <summary>The page asks for the window where the push-to-talk key is chosen.</summary>
     public event Action? KeyWindowAsked;
 
@@ -54,6 +62,17 @@ public sealed class MistBrowser : IDisposable
         web.Settings.IsBuiltInErrorPageEnabled = false;
         web.Settings.AreBrowserAcceleratorKeysEnabled = false;
         web.Settings.IsStatusBarEnabled = false;
+        web.Settings.AreDefaultScriptDialogsEnabled = false; // or a page could refuse to be left, and go on unseen
+        web.ScriptDialogOpening += (_, e) =>
+        {
+            if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) { e.Accept(); return; }
+            if (e.Kind == CoreWebView2ScriptDialogKind.Prompt || !_running || !PageRules.IsServer(_server, e.Uri)) return;
+            var (message, question, later) = ($"{_server!.Authority} says:\n\n{e.Message}", e.Kind == CoreWebView2ScriptDialogKind.Confirm, e.GetDeferral());
+            View.BeginInvoke(() =>
+            {
+                using (later) if (Dialog(message, question)) e.Accept();
+            });
+        };
         web.Settings.IsGeneralAutofillEnabled = false;
 #if !DEBUG
         web.Settings.AreDevToolsEnabled = false;
@@ -81,7 +100,10 @@ public sealed class MistBrowser : IDisposable
         {
             // Autoplay: hearing the others without clicking first.
             var needed = e.PermissionKind is CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.Autoplay;
-            e.State = needed && PageRules.IsServer(_server, e.Uri) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            var microphone = e.PermissionKind == CoreWebView2PermissionKind.Microphone;
+            needed = needed && PageRules.IsServer(_server, e.Uri) && (!microphone || MicrophoneAllowed());
+            if (needed && microphone) MicrophoneGiven = true;
+            e.State = needed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             e.SavesInProfile = false; // decided here every time
             e.Handled = true;
         };
@@ -95,6 +117,7 @@ public sealed class MistBrowser : IDisposable
         web.ScreenCaptureStarting += (_, e) => e.Cancel = true; // Mist doesn't share screens yet
         web.ContentLoading += (_, e) =>
         {
+            MicrophoneGiven = false; // the page that had it is gone
             _running = !e.IsErrorPage && PageRules.IsServer(_server, web.Source);
             Call?.Invoke(false);
             if (_running) Opened?.Invoke();
