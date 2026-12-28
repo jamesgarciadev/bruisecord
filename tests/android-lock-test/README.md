@@ -21,9 +21,25 @@ One person on the phone, another on a computer with headphones, in different roo
 **If that passes, repeat it once for 90 minutes.** Deep battery saving often starts only after half an hour or more.
 
 It passes if both sides were heard the whole time and no line says `THE PAGE WAS KILLED`, `SERVICE REFUSED`, or `PAGE DID
-NOT ANSWER`. Each line says `charging` or `battery`, and `battery,deep` while deep battery saving is on. A pass counts in
+NOT ANSWER`. Each line says `charging` or `battery`, and `battery,deep` while deep battery saving is on (`saver` is the
+separate one that people switch on themselves). A pass counts in
 full only if `deep` appears, and lines with `charging` don't count. `restarted` is normal when someone leaves. `mic SILENT` while someone is talking on the phone means that Android cut the microphone although the call
 still looks connected.
+
+If the call survives but `deep` never appears, make Android start it. This needs USB debugging, so ask the phone's owner
+first. During a call, with the phone on USB and its screen locked:
+
+```
+adb shell dumpsys battery unplug
+adb shell dumpsys deviceidle force-idle
+```
+
+Keep talking for 10 minutes and check for `battery,deep`. Afterwards, put the phone back to normal:
+
+```
+adb shell dumpsys deviceidle unforce
+adb shell dumpsys battery reset
+```
 
 If it fails, set the app's battery use to **Unrestricted** in Android's settings and repeat once. That tells whether the
 phone's battery saver is the cause.

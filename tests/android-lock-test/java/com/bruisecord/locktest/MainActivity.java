@@ -229,6 +229,7 @@ public class MainActivity extends Activity {
         String screen = getSystemService(KeyguardManager.class).isKeyguardLocked() ? on ? "locked" : "locked+off" : on ? "open" : "off";
         // "deep": Android's deep battery saving is on. It only starts on battery, with the phone lying still.
         String supply = getSystemService(BatteryManager.class).isCharging() ? "charging" : power.isDeviceIdleMode() ? "battery,deep" : "battery";
+        if (power.isPowerSaveMode()) supply += ",saver"; // the one people switch on themselves
         long seconds = callStarted == 0 ? 0 : (SystemClock.elapsedRealtime() - callStarted) / 1000;
         String line = String.format(Locale.ROOT, "%s %02d:%02d %-10s %-6s %-12s %s%n",
                 new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()), seconds / 60, seconds % 60, screen, network(), supply, text);
