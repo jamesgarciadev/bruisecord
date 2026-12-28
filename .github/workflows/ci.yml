@@ -72,8 +72,9 @@ jobs:
         run: |
           $env:MIST_SETUP_OLD = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
           $env:MIST_SETUP_NEW = "$env:RUNNER_TEMP/setup/Mist-Setup-0.2.0.exe"
-          dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal"
-          if ($LASTEXITCODE -ne 0) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
+          dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal" | Tee-Object -Variable said
+          # A skipped test also exits with 0, and must not count as tested.
+          if ($LASTEXITCODE -ne 0 -or -not ($said -match '^\s*Passed: 1\s*$')) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
       # The exact 0.1.0 that passed the install test, plus its SHA-256, so @user can be
       # handed the very file GitHub tested. Both steps run only after "Install, update,
       # remove" succeeds: that step exits 1 on any test failure, which skips them, so an
