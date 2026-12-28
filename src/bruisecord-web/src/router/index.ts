@@ -35,15 +35,28 @@ const router = createRouter({
       component: () => import('@/views/InviteView.vue'),
       // anonymous preview allowed (bible §6.4); joining requires a session
     },
+    {
+      path: '/connect',
+      name: 'connect',
+      component: () => import('@/views/ConnectView.vue'),
+      // always reachable: also for a second account, and to set up a server that doesn't ask for codes yet
+    },
     // Phase 2+: /settings, per-channel message routes
   ],
 })
 
-// Global guard: restore the session from the httpOnly refresh cookie once,
+// Global guard: enter a code first if this server wants one, then restore the session from the httpOnly refresh cookie once,
 // then enforce per-route auth requirements.
 router.beforeEach(async (to) => {
   const { useAuthStore } = await import('@/stores/auth')
+  const { useDeviceStore } = await import('@/stores/device')
   const auth = useAuthStore()
+  const device = useDeviceStore()
+  if (!device.loaded) await device.load()
+  if (device.locked) {
+    if (to.name === 'connect') return true
+    return { name: 'connect', query: to.meta.guestOnly ? to.query : { redirect: to.fullPath } }
+  }
   if (!auth.initialized) await auth.bootstrap()
 
   // Signed-in users get the in-app invite dialog (pops over the lobby):

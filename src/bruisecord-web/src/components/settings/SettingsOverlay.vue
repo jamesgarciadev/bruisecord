@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Headphones,
   Info,
+  KeyRound,
   Languages,
   LogOut,
   MessageSquare,
@@ -22,12 +23,15 @@ import {
   Search,
   ShieldCheck,
   User,
+  Users,
   X,
 } from 'lucide-vue-next'
 
 import { useAuthStore } from '@/stores/auth'
 import { useVoiceStore } from '@/stores/voice'
 import { api } from '@/lib/api'
+import ConnectCodePane from '@/components/settings/ConnectCodePane.vue'
+import PeoplePane from '@/components/settings/PeoplePane.vue'
 import VoiceSettingsPane from '@/components/settings/VoiceSettingsPane.vue'
 
 const emit = defineEmits<{ close: [] }>()
@@ -40,7 +44,13 @@ type Leaf = { id: string; label: string; icon?: Component }
 type Entry = { id?: string; label: string; icon?: Component; badge?: string; children?: Leaf[] }
 
 // Experience leads — voice/video is our main foundation and function.
+const role = auth.user?.instanceRole
+const mist: Leaf[] = [
+  ...(role === 'Owner' || role === 'Admin' ? [{ id: 'connect-code', label: 'Connect a friend', icon: KeyRound }] : []),
+  ...(role === 'Owner' ? [{ id: 'people', label: 'People & devices', icon: Users }] : []),
+]
 const sections: Entry[] = [
+  ...(mist.length ? [{ id: 'mist', label: 'This Mist', icon: ShieldCheck, children: mist }] : []),
   {
     label: 'Experience', children: [
       { id: 'voice', label: 'Voice & Video', icon: Headphones },
@@ -551,6 +561,8 @@ const editBtn =
 
             <!-- ============ Voice & Video pane (PR-2 — real settings) ============ -->
             <VoiceSettingsPane v-else-if="active === 'voice'" />
+            <ConnectCodePane v-else-if="active === 'connect-code' || (active === 'mist' && mist.length)" />
+            <PeoplePane v-else-if="active === 'people'" />
 
             <!-- ============ Coming-soon pane ============ -->
             <div v-else class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">

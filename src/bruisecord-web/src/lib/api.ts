@@ -10,6 +10,26 @@ export interface PublicUser {
   status: string
   avatarKey: string | null
   customStatusText: string | null
+  /** On the whole server; guild roles are separate. */
+  instanceRole: 'Owner' | 'Admin' | 'Member'
+}
+
+/** GET /api/pairing: what this browser or app may do here (docs/phase5-clients-design.md). */
+export interface PairingStatus {
+  required: boolean; paired: boolean; deviceId: string | null; needsSetup: boolean; canRegister: boolean
+}
+export interface PairingCodeDto { code: string; expiresAt: string }
+
+/** GET /api/instance/accounts, for the Owner only. */
+export interface InstanceOverview {
+  accounts: Array<{
+    id: string; username: string; displayName: string | null; role: PublicUser['instanceRole']
+    disabled: boolean; createdAt: string; lastSeenAt: string | null
+  }>
+  devices: Array<{
+    id: string; name: string; type: string; pairedById: string | null; pairedAt: string; lastUsedAt: string; accountIds: string[]
+  }>
+  addresses: Array<{ address: string; userId: string | null; deviceId: string | null; lastAt: string }>
 }
 
 // Flat shape returned by login/register/refresh — the refresh token itself is
@@ -103,6 +123,11 @@ let accessToken: string | null = null
 export function setAccessToken(token: string | null): void { accessToken = token }
 export function getAccessToken(): string | null { return accessToken }
 
+type Lost = 'device' | 'session'
+let lostHandler: (what: Lost) => void = () => {}
+/** Called when the server stops accepting this device, or this login. */
+export function onAccessLost(handler: (what: Lost) => void): void { lostHandler = handler }
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 async function rawRequest<T>(method: Method, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
@@ -120,7 +145,9 @@ async function rawRequest<T>(method: Method, path: string, body?: unknown, extra
   if (!res.ok) {
     // RFC 7807 ProblemDetails: { title, status, detail?, errors? }
     const detail = parsed?.detail ?? parsed?.title ?? res.statusText
-    throw new ApiError(res.status, String(detail), parsed)
+    const error = new ApiError(res.status, String(detail), parsed)
+    if (parsed?.code === 'device_required') lostHandler('device')
+    throw error
   }
   return parsed as T
 }
@@ -134,8 +161,11 @@ async function tryRefresh(): Promise<boolean> {
       const result = await rawRequest<AuthResult>('POST', '/api/auth/refresh')
       setAccessToken(result.accessToken)
       return true
-    } catch {
+    } catch (e) {
+      const had = accessToken !== null
       setAccessToken(null)
+      // Refused, not merely unreachable: the login ended or the account was disabled.
+      if (had && e instanceof ApiError && (e.status === 401 || e.status === 403)) lostHandler('session')
       return false
     } finally {
       // allow a fresh attempt after this settles
@@ -174,6 +204,16 @@ export const api = {
   logout: () => request<void>('POST', '/api/auth/logout'),
   usernameAvailable: (username: string) =>
     request<{ available: boolean }>('GET', `/api/auth/username-available?u=${encodeURIComponent(username)}`, undefined, false),
+
+  // ---- this device and this server ----
+  pairingStatus: () => request<PairingStatus>('GET', '/api/pairing'),
+  pair: (code: string, name: string) => request<void>('POST', '/api/pairing', { code, name, type: 'browser' }),
+  pairingCode: () => request<PairingCodeDto | undefined>('GET', '/api/instance/pairing-code'),
+  newPairingCode: () => request<PairingCodeDto>('POST', '/api/instance/pairing-code'),
+  instance: () => request<InstanceOverview>('GET', '/api/instance/accounts'),
+  changeAccount: (id: string, change: { role?: 'Admin' | 'Member'; disabled?: boolean }) =>
+    request<void>('PATCH', `/api/instance/accounts/${id}`, change),
+  removeDevice: (id: string) => request<void>('DELETE', `/api/instance/devices/${id}`),
 
   // ---- guilds ----
   listGuilds: () => request<GuildDto[]>('GET', '/api/guilds'),

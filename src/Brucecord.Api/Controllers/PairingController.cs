@@ -14,7 +14,14 @@ public class PairingController(PairingService pairing, OwnerPage page, CurrentDe
     [HttpGet("api/pairing")]
     [AllowAnonymous]
     public Task<IActionResult> Status(CancellationToken ct) => AttemptAsync(async () =>
-        Ok(new { required = options.Value.Required, paired = current.Device is not null, needsSetup = await pairing.NeedsSetupAsync(ct) }));
+        Ok(new
+        {
+            required = options.Value.Required,
+            paired = current.Device is not null,
+            deviceId = current.Device?.Id,
+            needsSetup = await pairing.NeedsSetupAsync(ct),
+            canRegister = !options.Value.Required || current.Device?.RegisterUntil > DateTime.UtcNow,
+        }));
 
     [HttpPost("api/pairing")]
     [AllowAnonymous]

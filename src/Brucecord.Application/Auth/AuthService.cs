@@ -233,7 +233,7 @@ public partial class AuthService(
     }
 
     public static PublicUser ToPublic(User u) =>
-        new(u.Id, u.Username, u.DisplayName, u.Email, u.Status.ToString(), u.AvatarKey, u.CustomStatusText);
+        new(u.Id, u.Username, u.DisplayName, u.Email, u.Status.ToString(), u.AvatarKey, u.CustomStatusText, u.InstanceRole.ToString());
 }
 
 /// <summary>Auth-side view of JWT settings (lives in Application to avoid a Dependency on Infrastructure types).</summary>

@@ -4,8 +4,10 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
+import { useDeviceStore } from '@/stores/device'
 
 const auth = useAuthStore()
+const device = useDeviceStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -40,7 +42,8 @@ const valid = computed(
     /^[a-z0-9_.]{2,32}$/i.test(form.value.username) &&
     passwordRules.every((r) => r.test(form.value.password)) &&
     minAge.value &&
-    form.value.agreeTerms,
+    form.value.agreeTerms &&
+    device.status.canRegister,
 )
 
 async function submit(): Promise<void> {
@@ -66,6 +69,11 @@ async function submit(): Promise<void> {
   <div class="flex min-h-full items-center justify-center bg-main p-6">
     <div class="w-full max-w-md rounded-lg bg-floating p-8 shadow-xl">
       <h1 class="mb-1 text-2xl font-semibold text-header">Create an account</h1>
+
+      <p v-if="!device.status.canRegister" class="mt-4 rounded bg-composer px-3 py-2 text-sm text-body" role="alert">
+        Every new account needs its own code.
+        <RouterLink :to="{ name: 'connect', query: route.query }" class="text-brand hover:underline">Enter another code</RouterLink>
+      </p>
 
       <form class="mt-6 space-y-4" @submit.prevent="submit">
         <label class="block">
@@ -107,7 +115,8 @@ async function submit(): Promise<void> {
             You must be at least 13 years old.
           </span>
         </label>
-        <label class="block">
+        <!-- where codes are required, the one that let this device in was the invitation -->
+        <label v-if="!device.status.required" class="block">
           <span class="mb-1 block text-xs font-bold tracking-wide text-muted uppercase">Invite code (optional)</span>
           <input v-model="form.inviteCode" type="text"
             class="w-full rounded bg-rail px-3 py-2.5 text-body outline-none focus:ring-2 focus:ring-brand" />
@@ -116,6 +125,11 @@ async function submit(): Promise<void> {
           <input v-model="form.agreeTerms" type="checkbox" class="mt-1 accent-[var(--brand)]" />
           <span>I agree to the Terms of Service and Privacy Policy.</span>
         </label>
+
+        <p class="text-xs text-muted">
+          The owner of this server can see your account, your devices, and the internet addresses you connect from.
+          Addresses are deleted after 90 days.
+        </p>
 
         <p v-if="auth.error" class="text-sm text-danger" role="alert">{{ auth.error }}</p>
 
@@ -130,7 +144,7 @@ async function submit(): Promise<void> {
 
       <p class="mt-4 text-sm text-muted">
         Already have an account?
-        <RouterLink to="/login" class="text-brand hover:underline">Log In</RouterLink>
+        <RouterLink :to="{ name: 'login', query: route.query }" class="text-brand hover:underline">Log In</RouterLink>
       </p>
     </div>
   </div>

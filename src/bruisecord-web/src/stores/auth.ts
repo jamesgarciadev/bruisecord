@@ -86,13 +86,18 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       /* cookie may already be gone — still clear local state */
     }
-    await disconnectGateway()
+    await forget()
+  }
+
+  /** Signed out here, whatever the server thinks. */
+  async function forget(): Promise<void> {
     setAccessToken(null)
     user.value = null
+    await disconnectGateway()
   }
 
   /** Replace the cached user (e.g. after a profile edit returns the fresh PublicUser). */
   function setUser(u: PublicUser): void { user.value = u }
 
-  return { user, initialized, busy, error, isAuthenticated, bootstrap, login, register, logout, setUser }
+  return { user, initialized, busy, error, isAuthenticated, bootstrap, login, register, logout, forget, setUser }
 })

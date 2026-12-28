@@ -64,7 +64,7 @@ async function submit(): Promise<void> {
 
       <p class="mt-4 text-sm text-muted">
         Need an account?
-        <RouterLink to="/register" class="text-brand hover:underline">Register</RouterLink>
+        <RouterLink :to="{ name: 'register', query: route.query }" class="text-brand hover:underline">Register</RouterLink>
       </p>
     </div>
   </div>

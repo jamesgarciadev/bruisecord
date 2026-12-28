@@ -207,7 +207,8 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         var code = await SetupCode();
         var c = Visitor();
         await Is(204, Pair(c, string.Join('-', code.Chunk(4).Select(x => new string(x))).ToLowerInvariant())); // as printed, typed carelessly
-        await Is(200, Register(c, "olga"));
+        var me = await ModerationWorld.Json(await Register(c, "olga"));
+        Assert.Equal("Owner", me.GetProperty("user").GetProperty("instanceRole").GetString());
         Assert.Equal(InstanceRole.Owner, await Role("olga"));
         Assert.False((await ModerationWorld.Json(await c.GetAsync("/api/pairing"))).GetProperty("needsSetup").GetBoolean());
         await Is(403, Pair(Visitor(), code));
@@ -874,7 +875,9 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         var c = await Friend(owner);
         await Is(400, c.PostAsJsonAsync("/api/auth/register", new { email = "fred@example.com", username = "fred", password = "short", dateOfBirth = "1990-01-01", agreeTerms = true }));
         await Is(409, Register(c, "olga")); // a taken name doesn't use it up
+        Assert.True((await ModerationWorld.Json(await c.GetAsync("/api/pairing"))).GetProperty("canRegister").GetBoolean());
         await Is(200, Register(c, "fred"));
+        Assert.False((await ModerationWorld.Json(await c.GetAsync("/api/pairing"))).GetProperty("canRegister").GetBoolean());
         c.DefaultRequestHeaders.Remove("Test-Address"); // 3 attempts an hour per address
         c.DefaultRequestHeaders.Add("Test-Address", "203.0.113.77");
         Assert.Equal(InstanceRole.Member, await Role("fred"));

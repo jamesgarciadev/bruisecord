@@ -42,6 +42,10 @@ type Handler<K extends keyof GatewayEvents> = (payload: GatewayEvents[K]) => voi
 
 let connection: HubConnection | null = null
 
+let droppedHandler: () => void = () => {}
+/** Called when the connection is lost without us closing it. The server also closes it when it removes a device. */
+export function onGatewayDropped(handler: () => void): void { droppedHandler = handler }
+
 export function gatewayState(): HubConnectionState | 'none' {
   return connection?.state ?? 'none'
 }
@@ -55,6 +59,10 @@ export async function connectGateway(): Promise<HubConnection> {
     .withAutomaticReconnect()
     .configureLogging(LogLevel.Warning)
     .build()
+  connection.onreconnecting(() => droppedHandler())
+  connection.onclose((error) => {
+    if (error) droppedHandler()
+  })
   await connection.start()
   return connection
 }
