@@ -469,12 +469,15 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         var res = await Pair(c, await Code(owner), "android");
         var cookie = Assert.Single(res.Headers.GetValues("Set-Cookie"));
         foreach (var part in new[] { "httponly", "secure", "samesite=strict", "path=/;" }) Assert.Contains(part, cookie + ";", StringComparison.OrdinalIgnoreCase);
+        // Browsers refuse to let a neighbouring address set a cookie with this prefix, and refuse it with a domain.
+        Assert.StartsWith("__Host-", cookie);
+        Assert.DoesNotContain("domain=", cookie, StringComparison.OrdinalIgnoreCase);
         var raw = cookie.Split(';')[0].Split('=')[1];
         Assert.False(await w.Read(db => db.Devices.AnyAsync(d => d.TokenHash == raw)));
         Assert.True((await ModerationWorld.Json(await c.GetAsync("/api/pairing"))).GetProperty("paired").GetBoolean());
         await Is(401, c.GetAsync("/api/guilds")); // let in, but not logged in
         var forged = Visitor();
-        forged.DefaultRequestHeaders.Add("Cookie", $"bruisecord.device={raw[..^1]}{(raw[^1] == 'A' ? 'B' : 'A')}");
+        forged.DefaultRequestHeaders.Add("Cookie", $"__Host-bruisecord.device={raw[..^1]}{(raw[^1] == 'A' ? 'B' : 'A')}");
         Assert.Equal("device_required", await Problem(await forged.GetAsync("/api/guilds")));
     }
 
