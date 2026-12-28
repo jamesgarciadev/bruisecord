@@ -58,10 +58,10 @@ const WAV_SECONDS = 1200 // longer than any run; nothing depends on Edge looping
 // bob's hi, clear of the rumble filter that risks anything below carol's lo. alice fills the
 // gap between carol and bob. Control 1 verifies none of these bleeds into a neighbour.
 const USERS = {
-  alice: { username: 'spikealice', port: 9333, band: 'alice', hz: [800, 1200], x: 0 },
-  bob: { username: 'spikebob', port: 9343, band: 'bob', hz: [1300, 2200], x: 500 },
-  carol: { username: 'spikecarol', port: 9353, band: 'carol', hz: [360, 720], x: 1000 },
-  dave: { username: 'spikedave', port: 9363, band: 'dave', hz: [2400, 3200], x: 1500 },
+  alice: { username: 'spikealice', port: 9333, band: 'alice', hz: [800, 1200] },
+  bob: { username: 'spikebob', port: 9343, band: 'bob', hz: [1300, 2200] },
+  carol: { username: 'spikecarol', port: 9353, band: 'carol', hz: [360, 720] },
+  dave: { username: 'spikedave', port: 9363, band: 'dave', hz: [2400, 3200] },
 }
 const LABELS = ['alice', 'bob', 'carol', 'dave']
 const PARTNER = { alice: 'bob', bob: 'alice', carol: 'dave', dave: 'carol' }
@@ -289,6 +289,7 @@ class Client {
     while (await portBusy(port)) port++
     this.profile = path.join(HERE, `profile-${this.label}-${TS}`)
     spawn(EDGE, [
+      '--headless=new', // hidden window: a test must never pop visible browsers on the owner's screen
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${this.profile}`,
       '--no-first-run', '--no-default-browser-check', '--disable-sync',
@@ -297,7 +298,7 @@ class Client {
       '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
       `--use-file-for-fake-audio-capture=${path.join(WAV_DIR, `${this.label}.wav`)}`,
       '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
-      `--window-position=${this.x},40`, '--window-size=1150,800', 'about:blank',
+      '--window-size=1150,800', 'about:blank',
     ], { detached: true, stdio: 'ignore' }).unref()
     let page
     for (let i = 0; i < 120 && !page; i++) {
