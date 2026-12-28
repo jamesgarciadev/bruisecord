@@ -142,7 +142,7 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
         foreach (var p in change.PeopleIn(channelId).Where(p => p.UserId == userId && p.DroppedAt is not null))
         {
             p.DroppedAt = null;
-            change.SaveOnly(channelId);
+            change.Touch(channelId);
         }
         return true;
     });
@@ -178,7 +178,7 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
                     else
                     {
                         p.DroppedAt = present.Contains(p.UserId) ? null : gate.Now();
-                        change.SaveOnly(channelId);
+                        change.Touch(channelId);
                     }
                 }
             return true;
@@ -219,19 +219,19 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
         using var _ = await gate.EnterAsync(ct);
         var change = new Change(await store.ListAsync());
         var result = apply(change);
-        if (change.ToSave.Count == 0) return result;
-        foreach (var channel in change.ToSave)
+        if (change.Touched.Count == 0) return result;
+        foreach (var channel in change.Touched)
             channel.Groups.RemoveAll(g => g.People.Count < 2 || g.People.All(p => p.State != LockInState.Joined));
-        await store.SaveAsync(change.ToSave);
-        foreach (var channel in change.ToAnnounce) await gateway.LockInUpdatedAsync(channel.GuildId, LockInChannelDto.From(channel));
+        await store.SaveAsync(change.Touched);
+        foreach (var channel in change.Touched) await gateway.LockInUpdatedAsync(channel.GuildId, LockInChannelDto.From(channel));
         foreach (var (userId, invitation) in change.Invitations) await gateway.LockInInvitedAsync(userId, invitation);
         return result;
     }
 
     private sealed class Change(List<LockInChannel> channels)
     {
-        public HashSet<LockInChannel> ToSave { get; } = [];
-        public HashSet<LockInChannel> ToAnnounce { get; } = [];
+        /// <summary>To save and announce.</summary>
+        public HashSet<LockInChannel> Touched { get; } = [];
         public List<(Guid UserId, LockInInvitedDto Invitation)> Invitations { get; } = [];
 
         public List<LockInGroup> GroupsIn(Guid channelId) => channels.SingleOrDefault(c => c.ChannelId == channelId)?.Groups ?? [];
@@ -240,9 +240,12 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
         public LockInGroup Find(Guid channelId, Guid groupId) =>
             TryFind(channelId, groupId) ?? throw new AppException(404, "That Lock In has ended.");
 
-        /// <summary>In any channel: someone can be in two calls with two tabs, but in one Lock In.</summary>
+        /// <summary>
+        /// In any channel: someone can be in two calls with two tabs, but in one Lock In. A place that is only being held
+        /// doesn't count: it lets them come back, and joining elsewhere gives it up.
+        /// </summary>
         public LockInGroup? JoinedGroupOf(Guid userId) =>
-            channels.SelectMany(c => c.Groups).FirstOrDefault(g => g.People.Any(p => p.UserId == userId && p.State == LockInState.Joined));
+            channels.SelectMany(c => c.Groups).FirstOrDefault(g => g.People.Any(p => p.UserId == userId && p.State == LockInState.Joined && p.DroppedAt is null));
 
         /// <summary>The channel's record, to add a group to.</summary>
         public LockInChannel Channel(Guid channelId, Guid guildId)
@@ -252,14 +255,7 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
             return channels.Single(c => c.ChannelId == channelId);
         }
 
-        public void Touch(Guid channelId)
-        {
-            SaveOnly(channelId);
-            ToAnnounce.Add(channels.Single(c => c.ChannelId == channelId));
-        }
-
-        /// <summary>For what others don't see.</summary>
-        public void SaveOnly(Guid channelId) => ToSave.Add(channels.Single(c => c.ChannelId == channelId));
+        public void Touch(Guid channelId) => Touched.Add(channels.Single(c => c.ChannelId == channelId));
 
         public void Remove(Guid channelId, LockInGroup group, Guid userId)
         {

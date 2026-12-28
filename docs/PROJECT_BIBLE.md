@@ -513,7 +513,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `audit.entry.created` | AuditLogEntry, with `guildId` | Whoever is Moderator+ at that moment, looked up in the database for each entry |
 | `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
 | `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
-| `lockin.updated` | `{ channelId, groups[] }`: every Shared Lock In group in that channel, each `{ id, starterId, people[{ userId, state }] }`, `state` being `joined`, `invited` or `declined` | Guild |
+| `lockin.updated` | `{ channelId, groups[] }`: every Shared Lock In group in that channel, each `{ id, starterId, people[{ userId, state, away }] }`, `state` being `joined`, `invited` or `declined`, `away` while a dropped person's place is held | Guild |
 | `lockin.invited` | `{ channelId, groupId, fromUserId }` | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |

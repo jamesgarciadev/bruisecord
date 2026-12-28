@@ -46,10 +46,11 @@ public interface ILockInStore
 
 // ---- API and gateway ----
 
-public record LockInPersonDto(Guid UserId, LockInState State);
+/// <summary>`Away`: dropped out of the call; their place is held for a while, but doesn't keep them from joining another group.</summary>
+public record LockInPersonDto(Guid UserId, LockInState State, bool Away);
 public record LockInGroupDto(Guid Id, Guid StarterId, IReadOnlyList<LockInPersonDto> People)
 {
-    public static LockInGroupDto From(LockInGroup g) => new(g.Id, g.StarterId, g.People.Select(p => new LockInPersonDto(p.UserId, p.State)).ToList());
+    public static LockInGroupDto From(LockInGroup g) => new(g.Id, g.StarterId, g.People.Select(p => new LockInPersonDto(p.UserId, p.State, p.DroppedAt is not null)).ToList());
 }
 public record LockInChannelDto(Guid ChannelId, IReadOnlyList<LockInGroupDto> Groups)
 {

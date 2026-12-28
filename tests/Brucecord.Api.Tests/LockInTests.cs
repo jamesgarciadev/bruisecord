@@ -310,6 +310,75 @@ public class LockInTests : IDisposable
         Assert.Equal("joined - invited", await States(ch, group, u[0], u[1], u[2]));
     }
 
+    /// <summary>u1 is in u0's group in A, crashed, and came back in B, where u2 is.</summary>
+    private async Task<(Guid A, Guid B, Guid Held, User[] U)> CrashedInAAndNowInB()
+    {
+        var (g, a, u) = await Call(3);
+        var b = await _w.NewChannel(g);
+        var held = await Start(u[0], a, u[1], u[3]);
+        await Join(u[1], a, held);
+        await _w.Drop(u[1], a);
+        await _w.Connect(u[1], b);
+        await _w.Connect(u[2], b);
+        return (a, b, held, u);
+    }
+
+    [Fact]
+    public async Task G13_a_held_place_does_not_stop_them_from_being_picked_or_joining_elsewhere()
+    {
+        var (a, b, held, u) = await CrashedInAAndNowInB();
+        var result = await ModerationWorld.Json(await TryStart(u[2], b, u[1]));
+        Assert.Empty(Skipped(result));
+        var group = result.GetProperty("group").GetProperty("id").GetGuid();
+        Assert.Equal("joined joined", await States(a, held, u[0], u[1])); // only asked so far
+        await Join(u[1], b, group);
+        Assert.Equal("joined joined", await States(b, group, u[1], u[2]));
+        Assert.Equal("joined - invited", await States(a, held, u[0], u[1], u[3]));
+    }
+
+    [Fact]
+    public async Task G13_or_from_starting_their_own()
+    {
+        var (a, b, held, u) = await CrashedInAAndNowInB();
+        var group = await Start(u[1], b, u[2]);
+        Assert.Equal("joined invited", await States(b, group, u[1], u[2]));
+        Assert.Equal("-", await States(a, held, u[1]));
+    }
+
+    [Fact]
+    public async Task G13_asked_elsewhere_but_going_back_they_still_have_their_place()
+    {
+        var (a, b, held, u) = await CrashedInAAndNowInB();
+        var group = await Start(u[2], b, u[1]);
+        await _w.Connect(u[1], a);
+        Later(61);
+        await _w.Sweep();
+        Assert.Equal("joined", await States(a, held, u[1]));
+        Assert.Equal(409, await Status(TryJoin(u[1], b, group))); // really in both rooms: still one group
+    }
+
+    [Fact]
+    public async Task G13_everyone_is_told_who_is_away_and_who_is_back()
+    {
+        var (_, ch, u) = await Call(2);
+        await Start(u[0], ch, u[1], u[2]);
+        await using var gateway = await _w.Gateway(u[2]);
+        async Task<string> Away(int updates)
+        {
+            for (var i = 0; i < 60 && Seen(gateway, "lockin.updated").Count < updates; i++) await Task.Delay(50);
+            var seen = Seen(gateway, "lockin.updated");
+            Assert.Equal(updates, seen.Count);
+            return string.Join(" ", seen[^1].GetProperty("groups")[0].GetProperty("people").EnumerateArray().Select(p => p.GetProperty("away").GetBoolean() ? "away" : "here"));
+        }
+        await _w.Drop(u[1], ch);
+        Assert.Equal("here away here", await Away(1));
+        await _w.Connect(u[1], ch);
+        Assert.Equal("here here here", await Away(2));
+        await _w.Drop(u[1], ch, webhook: false);
+        await _w.Sweep();
+        Assert.Equal("here away here", await Away(3));
+    }
+
     [Fact]
     public async Task G6_a_second_tab_in_another_room_hides_nothing()
     {
