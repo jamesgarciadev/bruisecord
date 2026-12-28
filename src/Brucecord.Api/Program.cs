@@ -4,6 +4,7 @@ using Brucecord.Api.Hubs;
 using Brucecord.Api.Realtime;
 using Brucecord.Application;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -72,9 +73,24 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(policy =>
 
 var app = builder.Build();
 
+// `Brucecord.Api setup-code`: for whoever installs the server. Printed here and never logged, because logs get shared.
+if (args is ["setup-code"])
+{
+    using var scope = app.Services.CreateScope();
+    var code = await scope.ServiceProvider.GetRequiredService<PairingService>().CreateSetupCodeAsync();
+    Console.WriteLine($"Setup code, valid for 15 minutes, works once: {string.Join('-', code.Chunk(4).Select(c => new string(c)))}");
+    return;
+}
+if (app.Configuration.GetValue<bool>("Pairing:Required"))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<PairingService>().CheckBeforeStartAsync();
+}
+
 app.UseForwardedHeaders(); // first: everything after sees the real client address
 app.UseCors();
 app.UseRateLimiter();
+app.UseMiddleware<DeviceGate>(); // before logging in: unknown devices get no further
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

@@ -15,6 +15,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<Device> Devices => Set<Device>();
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<MemberRestriction> MemberRestrictions => Set<MemberRestriction>();
     public DbSet<ChannelRestriction> ChannelRestrictions => Set<ChannelRestriction>();
@@ -58,6 +59,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
             e.HasIndex(u => u.Email).IsUnique();
             e.Property(u => u.Username).HasMaxLength(32);
             e.Property(u => u.Email).HasMaxLength(254);
+            e.HasIndex(u => u.InstanceRole).IsUnique().HasFilter($"\"InstanceRole\" = {(int)InstanceRole.Owner}"); // one Owner
         });
 
         mb.Entity<Guild>(e =>
@@ -138,8 +140,20 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
              .OnDelete(DeleteBehavior.Cascade);
         });
 
+        mb.Entity<Device>(e =>
+        {
+            e.HasIndex(d => d.TokenHash).IsUnique();
+            e.Property(d => d.TokenHash).HasMaxLength(128);
+            e.Property(d => d.Name).HasMaxLength(40);
+            e.Property(d => d.Type).HasMaxLength(16);
+            e.HasOne(d => d.PairedBy).WithMany().HasForeignKey(d => d.PairedById)
+             .OnDelete(DeleteBehavior.SetNull);
+        });
+
         mb.Entity<RefreshToken>(e =>
         {
+            e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId)
+             .OnDelete(DeleteBehavior.Cascade);
             e.Property(t => t.TokenHash).HasMaxLength(128);
             e.HasIndex(t => t.TokenHash).IsUnique();
             e.HasIndex(t => t.FamilyId);

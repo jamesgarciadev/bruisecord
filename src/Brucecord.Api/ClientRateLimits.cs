@@ -38,7 +38,7 @@ public static class ClientRateLimits
             new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = window, QueueLimit = 0 });
 
     /// <summary>IPv4: the address. IPv6: its /64, because one home or server is handed a whole /64.</summary>
-    private static string ClientKey(IPAddress? ip)
+    public static string ClientKey(IPAddress? ip)
     {
         if (ip is null) return "unknown";
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();

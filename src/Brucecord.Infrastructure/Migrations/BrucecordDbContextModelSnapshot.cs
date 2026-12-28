@@ -156,6 +156,58 @@ namespace Brucecord.Infrastructure.Migrations
                     b.ToTable("ChannelRestrictions");
                 });
 
+            modelBuilder.Entity("Brucecord.Domain.Device", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("PairedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("RegisterUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("SetupUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PairedById");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("Devices");
+                });
+
             modelBuilder.Entity("Brucecord.Domain.Guild", b =>
                 {
                     b.Property<Guid>("Id")
@@ -328,6 +380,9 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("DeviceId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -349,6 +404,8 @@ namespace Brucecord.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
 
                     b.HasIndex("FamilyId");
 
@@ -432,6 +489,9 @@ namespace Brucecord.Infrastructure.Migrations
                         .HasMaxLength(254)
                         .HasColumnType("character varying(254)");
 
+                    b.Property<int>("InstanceRole")
+                        .HasColumnType("integer");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
@@ -451,6 +511,10 @@ namespace Brucecord.Infrastructure.Migrations
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("InstanceRole")
+                        .IsUnique()
+                        .HasFilter("\"InstanceRole\" = 2");
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -504,6 +568,16 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Navigation("Channel");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.Device", b =>
+                {
+                    b.HasOne("Brucecord.Domain.User", "PairedBy")
+                        .WithMany()
+                        .HasForeignKey("PairedById")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("PairedBy");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Guild", b =>
@@ -595,11 +669,18 @@ namespace Brucecord.Infrastructure.Migrations
 
             modelBuilder.Entity("Brucecord.Domain.RefreshToken", b =>
                 {
+                    b.HasOne("Brucecord.Domain.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("Brucecord.Domain.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Device");
 
                     b.Navigation("User");
                 });

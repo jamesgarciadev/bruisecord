@@ -1,5 +1,6 @@
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +15,10 @@ public static class DependencyInjection
         services.Configure<JwtishOptions>(configuration.GetSection(JwtishOptions.SectionName));
         services.Configure<AuthPolicyOptions>(configuration.GetSection("App"));
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.Configure<PairingOptions>(configuration.GetSection(PairingOptions.SectionName));
+        services.AddSingleton<PairingGuard>();
+        services.AddScoped<CurrentDevice>();
+        services.AddScoped<PairingService>();
         services.AddScoped<AuthService>();
         services.AddScoped<AccountService>();
         services.AddScoped<GuildService>();

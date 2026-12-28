@@ -12,6 +12,10 @@ public class RefreshToken : BaseEntity
     /// <summary>All rotations of one login share a FamilyId; reuse detection revokes the whole family.</summary>
     public Guid FamilyId { get; set; }
 
+    /// <summary>The device it was issued to; it works on no other. Null: from before devices existed.</summary>
+    public Guid? DeviceId { get; set; }
+    public Device? Device { get; set; }
+
     public DateTime ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 }

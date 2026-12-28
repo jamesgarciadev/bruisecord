@@ -51,6 +51,7 @@ public class ModerationWorld : IAsyncLifetime
             b.UseSetting("LiveKit:ApiSecret", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             b.UseSetting("ConnectionStrings:Postgres", _postgres.GetConnectionString());
             b.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
+            Configure(b);
             b.ConfigureTestServices(s =>
             {
                 s.RemoveAll<IVoiceRoomAdmin>();
@@ -70,6 +71,8 @@ public class ModerationWorld : IAsyncLifetime
         await Db(db => db.Database.MigrateAsync());
         Api.Services.GetRequiredService<IVoiceLiveStore>(); // sets Live
     }
+
+    protected virtual void Configure(IWebHostBuilder b) { }
 
     public async Task DisposeAsync()
     {

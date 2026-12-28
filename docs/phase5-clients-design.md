@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Mist" title, explicit host connection
 
-Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. Nothing is built yet. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`).** Not yet: revoking a device, its page and the Owner page. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
@@ -59,6 +59,7 @@ The app treats every option identically — it is given a URL.
 - **Generate**: the Instance Owner or an Instance Admin. 6 digits from a CSPRNG, valid for 3 minutes, one live code per admin. While one is live, the page shows it with its countdown; **Make a new code** warns that the current one stops working. In Redis with an expiry, never in logs. Taken out atomically when used, so two people can't both use it.
 - **It applies to browsers too.** The server can't tell a browser from the app, because a request can claim to be either. If browsers were exempt, anyone with the link could skip the code.
 - **Redeem**: `POST /api/pairing` sets a **device cookie**: random, `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`, stored hashed on the server. Page scripts and the shell never see it. A cookie also travels with the gateway connection.
+- A copied login cookie doesn't work on another device.
 - **The gate**: one check in front of all of `/api` and `/hubs`. Exempt: `/health`, the LiveKit webhook (it has its own signature), and pairing itself. The page's own files are public; they contain nothing private. LiveKit still needs a voice token, which only a paired device can get.
 - **A pairing code also allows one registration** from that device, within 24 hours. The code is the invitation, so a friend doesn't need a second one. Joining a guild still takes a guild invite.
 - **Pairing isn't login.** A device belongs to nobody: several accounts can use one app, and one account several devices. The server records which accounts used which device.
@@ -79,6 +80,8 @@ The app treats every option identically — it is given a URL.
 - Whoever installs the server runs a command on it that prints a **setup code**: 16 characters, valid for 15 minutes, one use. A command, not a line in the log, because logs get shared.
 - They open the **Windows or Android app**, enter the address, then the setup code. That pairs the app. They then register, or log in to an existing account, and that account becomes Owner. A browser is told to use the app instead. This is guidance, not a security barrier: a browser could pretend, but it would still need the setup code.
 - In development only, a setting allows a browser to do it, so this can be tested before the apps exist.
+- **The order on a server with accounts**: devices are recognised even while `Pairing:Required` is off. So the Owner sets up first, and it is turned on afterwards. If it is on with accounts inside, no Owner and no live setup code, the server refuses to start and says why.
+- The command: `Brucecord.Api setup-code`, in Docker `docker compose exec api dotnet Brucecord.Api.dll setup-code`.
 - **Lost access**: the same command makes a new setup code for the existing Owner's account. Using it then also removes all of the Owner's old devices, so whoever has a lost one is cut off. The Owner can't revoke their last device: it is refused with "This is your only device. Connect another one first."
 
 ## Build order

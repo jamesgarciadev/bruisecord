@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Brucecord.Application.Auth;
+using Brucecord.Application.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -71,6 +72,7 @@ public class AuthController(AuthService auth, IAccessTokenProvider tokens) : Con
             return Ok(await BuildResponseAsync(result));   // §6.1: register → auto-login
         }
         catch (AuthException ex) { return Problem(statusCode: ex.StatusCode, detail: ex.Message); }
+        catch (AppException ex) { return Problem(statusCode: ex.StatusCode, detail: ex.Message); }
     }
 
     /// <summary>Change password (current password required, project standard enforced).
@@ -97,7 +99,7 @@ public class AuthController(AuthService auth, IAccessTokenProvider tokens) : Con
         Response.Cookies.Append(RefreshCookie, result.Tokens.RefreshToken, new CookieOptions
         {
             HttpOnly = true,
-            Secure = Request.IsHttps,
+            Secure = true, // not Request.IsHttps: behind Caddy the API itself only sees plain HTTP
             SameSite = SameSiteMode.Strict,
             Path = "/api/auth",
             MaxAge = TimeSpan.FromDays(30),

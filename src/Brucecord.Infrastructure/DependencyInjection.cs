@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Brucecord.Infrastructure.Auth;
 using Brucecord.Infrastructure.Guilds;
@@ -47,6 +48,8 @@ public static class DependencyInjection
 
         // Auth (Phase 1)
         services.AddScoped<IAuthRepository, EfAuthRepository>();
+        services.AddScoped<IDeviceRepository, EfDeviceRepository>();
+        services.AddSingleton<IPairingCodeStore, RedisPairingCodeStore>();
         services.AddScoped<IAccessTokenProvider, JwtAccessTokenProvider>();
         services.AddScoped<IVoiceTokenProvider, LiveKitTokenProvider>();
         services.AddScoped<IVoiceWebhookVerifier, LiveKitWebhookVerifier>();

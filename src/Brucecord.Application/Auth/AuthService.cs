@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Brucecord.Application.Pairing;
 using Brucecord.Domain;
 using Microsoft.Extensions.Options;
 
@@ -12,7 +13,11 @@ public partial class AuthService(
     IPasswordHasher hasher,
     IAccessTokenProvider tokens,
     IOptions<JwtishOptions> jwtOptions,
-    IOptions<AuthPolicyOptions> policy)
+    IOptions<AuthPolicyOptions> policy,
+    IOptions<PairingOptions> pairingOptions,
+    PairingService pairing,
+    IDeviceRepository devices,
+    CurrentDevice current)
 {
     // --- Username rules (§5.1): 2–32, lowercase [a-z0-9_.], no consecutive dots ---
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9_.]*[a-z0-9])?$")]
@@ -58,7 +63,7 @@ public partial class AuthService(
         {
             case RegistrationMode.Closed:
                 throw new AuthException(403, "Registration is currently closed.");
-            case RegistrationMode.InviteOnly:
+            case RegistrationMode.InviteOnly when !pairingOptions.Value.Required: // else the pairing code is the invitation
                 if (string.IsNullOrWhiteSpace(req.InviteCode))
                     throw new AuthException(403, "Registration is invite-only — a valid invite code is required.");
                 var invite = await repo.FindInviteByCodeAsync(req.InviteCode.Trim(), ct);
@@ -80,8 +85,14 @@ public partial class AuthService(
             PasswordHash = hasher.Hash(req.Password),
             Status = UserStatus.Online,
         };
-        await repo.AddUserAsync(user, ct);
-        return await IssueTokensAsync(user, ct);
+        return await devices.TogetherAsync(async () =>
+        {
+            await pairing.UseRegistrationAsync(current.Device, ct);
+            await repo.AddUserAsync(user, ct);
+            await repo.SaveChangesAsync(ct);
+            await pairing.ClaimOwnerAsync(current.Device, user, ct);
+            return await IssueTokensAsync(user, ct);
+        }, ct);
     }
 
     public async Task<AuthResult> LoginAsync(LoginRequest req, CancellationToken ct = default)
@@ -93,7 +104,11 @@ public partial class AuthService(
             throw new AuthException(401, "Invalid credentials.");
         if (user.DisabledAt is not null)
             throw new AuthException(403, "This account has been disabled.");
-        return await IssueTokensAsync(user, ct);
+        return await devices.TogetherAsync(async () =>
+        {
+            await pairing.ClaimOwnerAsync(current.Device, user, ct);
+            return await IssueTokensAsync(user, ct);
+        }, ct);
     }
 
     /// <summary>Rotates the refresh token. Presents-of-an-already-revoked token = theft: revoke whole family (§6.1).</summary>
@@ -103,6 +118,9 @@ public partial class AuthService(
         var stored = await repo.FindRefreshTokenByHashAsync(hash, ct)
                      ?? throw new AuthException(401, "Invalid refresh token.");
 
+        // Before the reuse check: a copied cookie on another device must not log the real one out.
+        if (stored.DeviceId is not null && stored.DeviceId != current.Device?.Id)
+            throw new AuthException(401, "This login belongs to another device.");
         if (stored.RevokedAt is not null)
         {
             // Reuse detected → revoke the entire family, force fresh login.
@@ -194,6 +212,7 @@ public partial class AuthService(
             UserId = user.Id,
             TokenHash = HashToken(raw),
             FamilyId = familyId ?? Guid.NewGuid(),
+            DeviceId = current.Device?.Id,
             ExpiresAt = DateTime.UtcNow.AddDays(jwtOptions.Value.RefreshTokenDays),
         };
         await repo.AddRefreshTokenAsync(refresh, ct);

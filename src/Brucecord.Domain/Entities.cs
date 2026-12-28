@@ -11,6 +11,7 @@ public class User : BaseEntity
     public string? AvatarKey { get; set; }               // MinIO object key
     public UserStatus Status { get; set; } = UserStatus.Online;
     public string? CustomStatusText { get; set; }
+    public InstanceRole InstanceRole { get; set; }       // on the whole server; guild roles are separate
     public DateTime? DisabledAt { get; set; }           // non-null = disabled: login + refresh blocked, data preserved
 
     public ICollection<GuildMember> GuildMemberships { get; set; } = new List<GuildMember>();
