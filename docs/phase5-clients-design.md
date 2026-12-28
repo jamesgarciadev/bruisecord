@@ -60,6 +60,7 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - The app's version goes up with every release and is in its user agent (`MistWindows/0.1.0`), so that a page can say that the app is too old.
   - Tested by installing, updating and removing it on GitHub's throwaway machines (`InstallTests`, CI job `installer`), never on anyone's own PC. Not covered there: a PC without WebView2.
   - Not signed yet, so Windows warns. No automatic updates yet; they come before friends get the app.
+  - **The rule for updates, written down now (@claude, 2026-12-29): a Mist server must never be able to supply the app's updates.** Otherwise a hacked server could install any program on everyone's PC. Updates come from one fixed place, and the app installs only those signed with our own key; that key stays off the server and out of GitHub.
 - Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk, the icon near the clock (all passed on the real pages in the test copy) and the installer.** Not yet: updates, signing.
 
 ### Android (ADR-014 amendment, approved by @claude and the owner)
