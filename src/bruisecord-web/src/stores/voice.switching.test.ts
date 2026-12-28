@@ -312,11 +312,20 @@ class FakeAudioContext {
     this.state = state
     for (const fn of this.onState) fn()
   }
+  suspend = vi.fn<() => Promise<void>>(async () => {
+    await Promise.resolve()
+    this.become('suspended')
+  })
   createDynamicsCompressor = () => {
     const p = () => ({ value: 0 })
     return { threshold: p(), knee: p(), ratio: p(), attack: p(), release: p(), connect: () => undefined, disconnect: () => undefined }
   }
-  resume = async (): Promise<void> => undefined
+  resumes = 0
+  resume = async (): Promise<void> => {
+    this.resumes++
+    await Promise.resolve() // browsers never announce it during the call itself
+    if (this.suspend.mock.calls.length > 0) this.become('running') // only what we suspended ourselves
+  }
   close = async (): Promise<void> => undefined
   createMediaStreamSource = (stream: { tracks?: unknown[] }) => {
     const entry = { who: stream.tracks?.[0], gain: { value: 0 } }
@@ -2006,6 +2015,39 @@ describe('Lock In during a call', () => {
       expect(gains()).toEqual({ ann: 1.5 })
       voice.leave()
       expect(gains()).toEqual({})
+    })
+
+    it('Web Audio rests once nobody has been boosted for a while, and wakes up when needed', async () => {
+      const { voice, lockIn, ann } = await boostedCall()
+      const engine = contexts.at(-1)!
+      await seconds(60)
+      expect(engine.state).toBe('running') // in use
+      lockIn.setVolume('chosen', 1)
+      await seconds(1)
+      lockIn.setVolume('chosen', 1.4) // only dragging across 100
+      await seconds(60)
+      expect([engine.suspend.mock.calls.length, gains()]).toEqual([0, { ann: 1.4 }])
+
+      const resumes = engine.resumes
+      lockIn.setVolume('chosen', 1)
+      await seconds(60)
+      expect([engine.state, engine.resumes, sound(ann)]).toEqual(['suspended', resumes, 1])
+      lockIn.setVolume('chosen', 1.5)
+      await tick()
+      expect([engine.state, gains(), sound(ann)]).toEqual(['running', { ann: 1.5 }, 0])
+      voice.leave()
+      await seconds(60)
+      expect([engine.state, engine.resumes]).toEqual(['suspended', resumes + 1])
+      expect(contexts[0]!.state).toBe('running') // the one for chimes and the mic
+    })
+
+    it('and stays at rest while the chosen speaker cannot play it', async () => {
+      const { ann } = await boostedCall()
+      const engine = contexts.at(-1)!
+      ctxFlags.sink = 'fails'
+      useAudioStore().setOutputDevice('gone')
+      await seconds(60)
+      expect([engine.state, gains(), sound(ann)]).toEqual(['suspended', {}, 1])
     })
 
     it('B7: crossing 100 never has a moment without sound, nor lets an event undo it halfway', async () => {

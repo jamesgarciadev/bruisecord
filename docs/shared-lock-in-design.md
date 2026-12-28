@@ -130,6 +130,10 @@ server part, because it also improves today's Lock In.
   output device, stay on the element at 100%.
 - The `volumechange` guard (F8, F9) must also expect `muted` while someone is boosted. Deafen and every mute silence the
   boosted path too.
+- The audio engine sleeps when nobody has been boosted for 5 s, to save battery on phones. Going to sleep or a speaker
+  that can't be used doesn't wake it.
+- Next call with real people: unplug the headset while someone is boosted. If a browser doesn't report that, they could
+  go silent.
 - Browsers may not cancel echo from boosted sound as well. Check with two real people on speakers.
 
 Tests, failing first:

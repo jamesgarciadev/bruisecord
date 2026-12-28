@@ -174,14 +174,22 @@ const voiceChannel = (name) =>
   `[...document.querySelectorAll('button')].find((e) => e.textContent.includes('🔊') && e.textContent.trim().endsWith(${JSON.stringify(name)}))`
 /** Every audio element the page has started, collected by the script added in Person.open(). */
 const sound = `(window.__played ?? []).filter((e) => e.srcObject?.active)`
-/** The loudest moment in 2.5 s of what Web Audio plays, i.e. of boosted people. */
+/**
+ * The loudest moment in 2.5 s of what Web Audio plays, i.e. of boosted people. A tap still returns the old sound for
+ * about 60 ms after it is disconnected, so wait first. While its context sleeps it returns the last sound forever, so
+ * a wave only counts if it differs from the one before.
+ */
 const boostPeak = `(async () => {
   let peak = 0
+  await new Promise((r) => setTimeout(r, 100))
+  const last = new Map()
   for (let i = 0; i < 50; i++) {
     for (const tap of window.__taps) {
       const wave = new Float32Array(tap.fftSize)
       tap.getFloatTimeDomainData(wave)
-      for (const x of wave) peak = Math.max(peak, Math.abs(x))
+      const before = last.get(tap)
+      last.set(tap, wave)
+      if (before && wave.some((x, n) => x !== before[n])) peak = wave.reduce((m, x) => Math.max(m, Math.abs(x)), peak)
     }
     await new Promise((r) => setTimeout(r, 50))
   }
@@ -272,6 +280,15 @@ async function flow(alice, bob, carol) {
   await alice.sees('boost: back on his element at 100', '!window.__picked.muted && window.__picked.volume === 1')
   const after = await alice.js(boostPeak)
   check('boost: and gone from Web Audio', after < 0.001, `peak ${after}`)
+  const engine = `window.__taps.at(-1).context.state`
+  await alice.sees('boost: the audio engine goes to sleep', `${engine} === 'suspended'`)
+  await sleep(1500)
+  check('boost: and stays asleep', (await alice.js(engine)) === 'suspended')
+  await alice.js(slide('locked in', 150))
+  await alice.sees('boost: it wakes up when needed', `${engine} === 'running' && window.__picked.muted`)
+  const again = await alice.js(boostPeak)
+  check('boost: and he is heard again', again > 0.01, `peak ${again}`)
+  await alice.js(slide('locked in', 100))
   await alice.click(`document.querySelector('button[aria-label="Mute locked in"]')`)
   await alice.sees('Lock In: muting the bar mutes him', `${sound}.every((e) => e.muted)`)
   await alice.js(`${sound}.forEach((e) => { e.muted = false })`) // what LiveKit's startAudio() does

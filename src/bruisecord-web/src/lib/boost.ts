@@ -14,6 +14,8 @@ const RATIO = 20
 const MAKEUP_DB = -(THRESHOLD_DB - THRESHOLD_DB / RATIO) * 0.6
 const TRIM = 10 ** (-MAKEUP_DB / 20)
 
+const IDLE_MS = 5000
+
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> }
 
 /** `onChange`: boosting became possible or impossible, so ask canPlayOn() again. */
@@ -22,12 +24,23 @@ export function createBooster(onChange: () => void) {
   let ctx: SinkContext | null = null
   let sink = ''
   let wantedSink = ''
+  let playing = 0
+  let idle: ReturnType<typeof setTimeout> | undefined
+
+  /** Let the audio engine sleep when nobody is boosted. Not at once: a slider may be moving across 100. */
+  function restSoon(): void {
+    clearTimeout(idle)
+    idle = setTimeout(() => {
+      if (playing === 0 && ctx?.state === 'running') void ctx.suspend().catch(() => undefined)
+    }, IDLE_MS)
+  }
 
   function context(): SinkContext | null {
     if (!ctx && window.AudioContext) {
       try {
         ctx = new window.AudioContext()
         ctx.addEventListener('statechange', onChange)
+        restSoon()
       } catch {
         /* no audio hardware, or too many contexts: stay on the elements */
       }
@@ -49,8 +62,10 @@ export function createBooster(onChange: () => void) {
         () => undefined,
       )
     }
-    if (c.state !== 'running') void c.resume().catch(() => undefined) // works after a click; then onChange
-    return c.state === 'running' && sink === deviceId
+    if (sink !== deviceId) return false // and don't wake it for nothing
+    if (c.state === 'running') return true
+    void c.resume().catch(() => undefined) // works after a click; then onChange
+    return false
   }
 
   /** Null if the browser refuses. */
@@ -73,12 +88,15 @@ export function createBooster(onChange: () => void) {
       limiter.connect(trim)
       trim.connect(c.destination)
       source.connect(amp)
+      playing++
       return {
         setGain: (g) => {
           amp.gain.value = g
         },
         stop: () => {
           for (const node of [source, amp, limiter, trim]) node.disconnect()
+          playing--
+          restSoon()
         },
       }
     } catch {
