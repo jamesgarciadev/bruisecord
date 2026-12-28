@@ -43,8 +43,11 @@ export const useGuildsStore = defineStore('guilds', () => {
   const lockInInvited = ref<GatewayEvents['lockin.invited'] | null>(null)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
+  /** The server list of this connection has arrived. */
+  const loaded = ref(false)
 
   let unsubscribe: (() => void) | null = null
+  let connection: unknown
 
   // ---- derived -------------------------------------------------------------
 
@@ -107,6 +110,7 @@ export const useGuildsStore = defineStore('guilds', () => {
 
   function hydrate(ready: ReadyDto): void {
     guilds.value = ready.guilds
+    loaded.value = true
     channels.value = ready.channels
     presence.value = Object.fromEntries(ready.presences.map((p) => [p.userId, p]))
     voiceStates.value = Object.fromEntries(ready.voiceStates.map((v) => [v.userId, v]))
@@ -150,7 +154,9 @@ export const useGuildsStore = defineStore('guilds', () => {
   // ---- gateway wiring ----------------------------------------------------------
 
   async function start(): Promise<void> {
-    await connectGateway()
+    const current = await connectGateway()
+    if (current !== connection) loaded.value = false // maybe another account
+    connection = current
     if (connected.value) return
     connected.value = true
     const offs: Array<() => void> = []
@@ -265,6 +271,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     voiceStatesForChannel,
     voiceStateName,
     hydrate,
+    loaded,
     start,
     stop,
     selectGuild,

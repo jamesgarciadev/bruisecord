@@ -50,6 +50,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
+import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
 import { initials } from '@/lib/participants'
@@ -62,6 +63,7 @@ const guilds = useGuildsStore()
 const voice = useVoiceStore()
 const lockIn = useLockInStore()
 const shared = useLockInGroupStore()
+const notices = useNoticesStore()
 
 // Mobile drawer state (bible §7.4): below 768px the rail + sidebar slide out from the
 // left; below 1024px the member list slides in from the right. Owned here, passed to
@@ -400,13 +402,10 @@ function openVoiceSettings(): void {
 
 watch(guildId, (id) => { if (id) void guilds.selectGuild(id) }, { immediate: true })
 
+const started = ref(false)
 onMounted(async () => {
   await guilds.start()
-  // Fall back to the first guild when the route id is stale (guild deleted live).
-  const first = guilds.guilds[0]
-  if (!guilds.workspace && first) {
-    void router.replace({ name: 'guild', params: { guildId: first.id } })
-  }
+  started.value = true
 })
 
 // PR-1 step 7: if the connected channel disappears from the live channel list
@@ -419,13 +418,19 @@ watch(
   },
 )
 
-// Removed from this server, or it was deleted: don't stay on its address.
+// Not on the address of a server we aren't in.
 watch(
-  () => guilds.guilds.some((g) => g.id === guildId.value),
-  (present, wasPresent) => {
-    if (present || !wasPresent) return
-    const next = guilds.guilds[0]
-    void router.replace(next ? { name: 'guild', params: { guildId: next.id } } : '/')
+  () => [guildId.value, guilds.guilds.some((g) => g.id === guildId.value), started.value && guilds.loaded] as const,
+  ([id, present, known], [oldId, wasPresent]) => {
+    if (!id || present) return
+    if (id === oldId && wasPresent) {
+      // Removed from it, or it was deleted, while it was open.
+      const next = guilds.guilds[0]
+      void router.replace(next ? { name: 'guild', params: { guildId: next.id } } : '/')
+    } else if (known) {
+      notices.show("That server no longer exists, or you're not in it.") // an old link
+      void router.replace('/')
+    }
   },
 )
 

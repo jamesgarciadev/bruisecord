@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Mist" title, explicit host connection
 
-Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`), removing a device, and the Owner page.** The web screens are built (`/connect`, and "This Mist" in the settings) but not yet tried in a real browser. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`), removing a device, and the Owner page.** The web screens are built (`/connect`, and "This Mist" in the settings) and passed the click-through on the test copy (`tests/voice-harness/run-pairing-ui.mjs`, 56 checks, `19db750`). The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
