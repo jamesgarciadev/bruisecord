@@ -6,11 +6,13 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/layout/AppShell.vue'
+import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 
 const router = useRouter()
 const auth = useAuthStore()
+const settingsOpen = ref(false)
 const guilds = useGuildsStore()
 
 const newName = ref('')
@@ -59,13 +61,13 @@ const initials = (name: string): string =>
       <div class="w-full max-w-lg">
         <div class="flex items-center justify-between">
           <h1 class="text-2xl font-bold text-header">Mist</h1>
-          <button
-            v-if="auth.user"
-            class="text-sm text-muted hover:text-body"
-            @click="auth.logout().then(() => router.push('/login'))"
-          >
-            Sign out ({{ auth.user.displayName ?? auth.user.username }})
-          </button>
+          <div v-if="auth.user" class="flex items-center gap-4 text-sm text-muted">
+            <!-- also here: a new owner has no server yet, but needs to connect friends -->
+            <button class="hover:text-body" title="User settings" @click="settingsOpen = true">Settings</button>
+            <button class="hover:text-body" @click="auth.logout().then(() => router.push('/login'))">
+              Sign out ({{ auth.user.displayName ?? auth.user.username }})
+            </button>
+          </div>
         </div>
 
         <!-- Your servers -->
@@ -136,5 +138,6 @@ const initials = (name: string): string =>
         </section>
       </div>
     </div>
+    <SettingsOverlay v-if="settingsOpen" @close="settingsOpen = false" />
   </AppShell>
 </template>

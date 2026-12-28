@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/device'
 import { useNoticesStore } from '@/stores/notices'
 import ConnectView from '@/views/ConnectView.vue'
+import HomeView from '@/views/HomeView.vue'
 import RegisterView from '@/views/RegisterView.vue'
 
 const h = vi.hoisted(() => ({ dropped: (() => {}) as () => void }))
@@ -20,6 +21,7 @@ vi.mock('@/lib/gateway', () => ({
   connectGateway: async () => undefined,
   disconnectGateway: async () => undefined,
   onGatewayDropped: (fn: () => void) => (h.dropped = fn),
+  onGatewayEvent: () => () => {},
   gateway: {},
 }))
 vi.mock('@/stores/voice', () => ({ useVoiceStore: () => ({ leave: () => {} }) }))
@@ -351,6 +353,18 @@ describe("the Owner's page", () => {
     await press('[data-account=olga] [data-device=d2]', 'Remove') // reloads
     await press('[data-account=fred]', 'Enable')
     expect(last('PATCH /api/instance/accounts/fred')).toEqual({ disabled: false })
+  })
+
+  it('is within reach before there is any server', async () => {
+    signIn('Owner')
+    replies['GET /api/guilds'] = () => ({ body: [] })
+    const w = mount(HomeView, { global: { plugins: [router], stubs: { VoiceSettingsPane: true } } })
+    await flushPromises()
+    await w.get('button[title="User settings"]').trigger('click')
+    expect(w.text()).toContain('Connect a friend')
+    await w.get('button[title^="Close settings"]').trigger('click')
+    expect(w.text()).not.toContain('Connect a friend')
+    w.unmount()
   })
 
   it.each([['Owner', true, true], ['Admin', true, false], ['Member', false, false]])('%s finds the right pages in the settings', (role, codes, people) => {
