@@ -20,6 +20,9 @@ public class AuthRateLimitTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Jwt:SigningKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+            // Nowhere, also on a computer where both are running: turning down a bad login needs neither.
+            b.UseSetting("Redis:ConnectionString", "localhost:1,connectTimeout=300");
+            b.UseSetting("ConnectionStrings:Postgres", "Host=localhost;Port=1");
             if (trustedNetwork is not null) b.UseSetting("ReverseProxy:TrustedNetworks:0", trustedNetwork);
         });
 

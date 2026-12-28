@@ -15,7 +15,7 @@ public partial class AuthService(
     IOptions<JwtishOptions> jwtOptions,
     IOptions<AuthPolicyOptions> policy,
     IOptions<PairingOptions> pairingOptions,
-    PairingService pairing,
+    DeviceRights rights,
     IDeviceRepository devices,
     CurrentDevice current)
 {
@@ -87,9 +87,9 @@ public partial class AuthService(
         };
         return await devices.TogetherAsync(async () =>
         {
-            await pairing.UseRegistrationAsync(current.Device, ct);
+            await rights.UseRegistrationAsync(current.Device, ct);
             await repo.AddUserAsync(user, ct);
-            await pairing.ClaimOwnerAsync(current.Device, user, ct);
+            await rights.ClaimOwnerAsync(current.Device, user, ct);
             return await IssueTokensAsync(user, ct);
         }, ct);
     }
@@ -105,7 +105,7 @@ public partial class AuthService(
             throw new AuthException(403, "This account has been disabled.");
         return await devices.TogetherAsync(async () =>
         {
-            await pairing.ClaimOwnerAsync(current.Device, user, ct);
+            await rights.ClaimOwnerAsync(current.Device, user, ct);
             return await IssueTokensAsync(user, ct);
         }, ct);
     }

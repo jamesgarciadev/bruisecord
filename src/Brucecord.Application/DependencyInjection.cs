@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddSingleton<PairingGuard>();
         services.AddScoped<CurrentDevice>();
         services.AddScoped<PairingService>();
+        services.AddScoped<DeviceRights>();
         services.AddScoped<AuthService>();
         services.AddScoped<AccountService>();
         services.AddScoped<GuildService>();
