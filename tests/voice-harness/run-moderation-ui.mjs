@@ -136,15 +136,16 @@ class Person {
     await this.type('input:not([type=password])', this.user.username)
     await this.type('input[type=password]', this.user.pass)
     await this.click(`document.querySelector('button[type=submit]')`)
-    if (invite) { // joins through the screen, which saves an API login
+    if (invite) { // joins through the screen, which saves an API login and opens the server
       await this.sees(`${this.name}: logged in`, `!document.querySelector('input[type=password]')`)
       await send('Page.navigate', { url: `${base}/invite/${invite}` }, this.session)
       await this.sees(`${this.name}: invited`, exact('button', 'Join server'))
       await this.click(exact('button', 'Join server'))
+    } else {
+      const server = `[...document.querySelectorAll('li button')].find((e) => e.textContent.includes(${JSON.stringify(SERVER)}))`
+      await this.sees(`${this.name}: logged in and sees the server`, server)
+      await this.click(server)
     }
-    const server = `[...document.querySelectorAll('li button')].find((e) => e.textContent.includes(${JSON.stringify(SERVER)}))`
-    await this.sees(`${this.name}: logged in and sees the server`, server)
-    await this.click(server)
     await this.sees(`${this.name}: member list`, member('Bob'))
   }
 }
