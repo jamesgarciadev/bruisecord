@@ -1,4 +1,4 @@
-# Phase 5 revision — Windows & Android clients, the "Burn'c" title, explicit host connection
+# Phase 5 revision — Windows & Android clients, the "Mist" title, explicit host connection
 
 Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. Nothing is built yet. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
@@ -13,11 +13,11 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
 - **First deployment**: the owner must immediately connect a Windows or Android app to establish the admin permissions — **mandatory**.
 - Open question the owner asked: hosting on e.g. Cloudflare vs self-hosted — **is a static IP needed?** (Answered below.)
 
-## Naming — "Burn'c", title only
+## Naming — "Mist", title only
 
-- **Burn'c** becomes the user-facing display name: UI titles, labels, copy, the README, window/tray titles of the future shells. Bible §0.3 and rule 9 are updated to match.
+- The owner renamed the app twice on 2026-12-28: Bruisecord → "Burn'c" (short for "Bruisemaker's unregulated new comms") → **Mist** — "this time and the last". **Mist** is the user-facing display name: UI titles, labels, copy, the README, window/tray titles of the future shells. Bible §0.3 and rule 9 are updated to match.
 - Code identifiers stay `Brucecord*`, infra stays `bruisecord*` — **no renames anywhere in files**, per the owner.
-- Where the title lives today: the web app's `<title>` and manifest. Implementation is a small @cd task; nothing else changes name.
+- The Burn'c strings shipped in `f9c0aaa` (unpushed); @cd's Mist change replaces them before anything is published.
 
 ## The clients
 
@@ -99,7 +99,7 @@ Everyone has to pair once when step 2 goes live, and the test scripts need a way
 - **P3b registration**: one per code, within 24 hours; then refused.
 - **P4 shells**: only `https://`; changing host doesn't carry anything over; another origin gets no bridge.
 - **P5 owner page**: accounts + saved IPs visible to the Instance Owner only; members see nothing; saved IPs match the login/pairing events.
-- **P6 naming**: every user-facing surface says Burn'c; code and infra names are unchanged.
+- **P6 naming**: every user-facing surface says Mist; code and infra names are unchanged.
 - **P7 client builds**: the Windows shell connects to a LAN host and pairs; the Android APK does the same (sideload); both survive a host restart (token persistence) and a host URL change.
 
 ## Decided by the owner (2026-12-28)

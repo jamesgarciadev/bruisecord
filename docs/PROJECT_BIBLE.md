@@ -1,10 +1,10 @@
 # Project Bible — Self-Hosted Discord-like Voice & Video App
 
-> **Product:** **Burn'c** — the user-facing title (short for "Bruisemaker's unregulated new comms"; renamed from Bruisecord by owner directive 2026-12-28, **title only**). Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord` (see §0.3).
+> **Product:** **Mist** — the user-facing title (owner directive 2026-12-28, **title only**; the same-day Bruisecord → Burn'c → Mist renames supersede in order — see §0.3). Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord`.
 > **Owner:** James Garcia
 > **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — `docs/rust-comms-task.md`, `docs/rust-comms-design.md`); M1 + the `voice-test/` latency prototype are committed and D1–D4 are resolved (v1.10: coexist model + server-selected token backend), M2 wiring deferred. Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
 > **Last updated:** 2026-12-28
-> **Doc version:** 1.11 (Phase 5 revision — Burn'c title, Windows+Android clients, host connection & pairing: `docs/phase5-clients-design.md`, proposed by @hermes from the owner's directive; the ADR-014 amendment is approved by @claude, pending owner)
+> **Doc version:** 1.12 (naming: the user-facing title is **Mist** — owner directive 2026-12-28, title only, "this time and the last"; Phase 5 revision unchanged: `docs/phase5-clients-design.md`, ADR-014 amendment approved by @claude and the owner)
 
 ---
 
@@ -22,16 +22,16 @@ This file is the **single source of truth** for the project. Every AI model, age
 6. **When something is undefined here**, check §15 *Open Questions*. If it's not there, make the smallest reasonable choice, mark it with `// DECISION-NEEDED:` in code, and report it.
 7. **Discord-like ≠ Discord.** Mimic layout and UX patterns; never copy Discord's name, logo, mascot, proprietary font (gg sans), sound files, or icons. Use our own assets.
 8. Keep changes **small and phase-aligned** (§13). Don't scaffold Phase 4 while Phase 1 is unfinished.
-9. **Naming (§0.3):** anything user-facing — UI titles, labels, copy, user docs, the GitHub README — says **Burn'c** (title only; renamed from Bruisecord by owner directive 2026-12-28). The spellings `Brucecord` (code: projects, classes, solution prefix) and `bruisecord` (infra: repo folder, DB, Docker network, package names) are for code/files only and are **not renamed**. Never write "Brucecord" where a user would read it.
+9. **Naming (§0.3):** anything user-facing — UI titles, labels, copy, user docs, the GitHub README — says **Mist** (title only; owner directive 2026-12-28). The spellings `Brucecord` (code: projects, classes, solution prefix) and `bruisecord` (infra: repo folder, DB, Docker network, package names) are for code/files only and are **not renamed**. Never write "Brucecord" where a user would read it.
 
 ### 0.3 Naming
 | Thing | Value | Examples |
 |---|---|---|
-| **Product name — all user-facing text** | **Burn'c** | UI titles, labels, settings, copy, README, anything a user reads — short for "Bruisemaker's unregulated new comms" |
+| **Product name — all user-facing text** | **Mist** | UI titles, labels, settings, copy, README, anything a user reads |
 | Code identifiers | `Brucecord` | `Brucecord.Api`, `Brucecord.Domain`, `Brucecord.slnx` |
 | Infra / repo / packages (lowercase) | `bruisecord` | repo `bruisecord`, folder `bruisecord2`, `bruisecord-web`, DB `bruisecord`, Docker network `bruisecord_net`, `localStorage` keys `bruisecord.*` |
 
-> **Rule:** `Brucecord`/`bruisecord` never appear in user-facing copy — that is always **Burn'c**. The rename is **title only** (owner directive 2026-12-28): no file, repo, DB, package or code renames. *(History: the placeholder codename `Hearth`, the v1.5 "Brucecord"-for-UI decision, and the Bruisecord product name are all superseded by this table.)*
+> **Rule:** `Brucecord`/`bruisecord` never appear in user-facing copy — that is always **Mist**. The rename is **title only** (owner directive 2026-12-28): no file, repo, DB, package or code renames. *(History: the placeholder codename `Hearth`, the v1.5 "Brucecord"-for-UI decision, the Bruisecord product name, and the same-day Burn'c are all superseded by this table — the owner called Mist "this time and the last".)*
 
 ---
 
@@ -785,7 +785,7 @@ App__RegistrationMode, App__PublicBaseUrl
 ### 12.6 Repo structure
 ```
 bruisecord2/
-├─ README.md                ← GitHub front page (user-facing: "Burn'c")
+├─ README.md                ← GitHub front page (user-facing: "Mist")
 ├─ docs/                    ← this bible lives here as PROJECT_BIBLE.md
 ├─ src/
 │  ├─ Brucecord.Api/           ← controllers, hubs, webhooks, Program.cs
@@ -918,7 +918,7 @@ bruisecord2/
 
 | # | Question | Default until decided |
 |---|---|---|
-| Q1 | Accent color *(product name decided: **Burn'c**, title only — renamed from Bruisecord 2026-12-28, §0.3)* | `#5865f2` |
+| Q1 | Accent color *(product name decided: **Mist**, title only — owner directive 2026-12-28, §0.3)* | `#5865f2` |
 | Q2 | Allow open registration or invite-only? | `invite_only` |
 | Q3 | ~~Desktop wrapper for global PTT?~~ **Decided — ADR-013** (WebView2 `.exe`, Phase 5) | Native Windows client |
 | Q4 | Custom roles/permissions system (Discord-style) | Fixed 4 roles in v1 |
