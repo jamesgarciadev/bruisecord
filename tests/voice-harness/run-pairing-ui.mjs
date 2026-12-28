@@ -184,6 +184,7 @@ async function flow(olga, fred) {
   await olga.phoneShot('setup-phone')
 
   // ---- first-time setup ----
+  await olga.goto('/') // the page remembers where she was going, and that was a server that doesn't exist
   check('setup: Connect waits for a whole code', await olga.js(`${submit}.disabled`))
   await olga.enterCode('AAAA-BBBB-CCCC-DDDD')
   await olga.sees('setup: a wrong code is refused', `${alert}?.textContent.includes('wrong')`)
