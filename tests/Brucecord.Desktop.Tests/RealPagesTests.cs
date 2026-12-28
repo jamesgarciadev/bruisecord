@@ -28,7 +28,7 @@ public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
 
     private static MistWindow Window(string folder, Func<Keys, bool>? isDown = null) => new(folder, Options, isDown)
     {
-        StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true,
+        StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true, Inform = _ => { },
     };
 
     /// <summary>Printed only here and kept in memory.</summary>
@@ -136,6 +136,35 @@ public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
         if (Environment.GetEnvironmentVariable("MIST_REPORT") is { Length: > 0 } file) File.WriteAllLines(file, report);
     }
 
+    /// <summary>With the window closed: still heard, muted, heard again, and out of the call.</summary>
+    private static async Task FromTheIcon(MistWindow window, WebView2 page, Action<bool> hold)
+    {
+        var notes = new List<string>();
+        using var tray = new Tray(window, show: false) { Notify = notes.Add };
+        void Pick(string item) => tray.Menu.Items.Cast<ToolStripItem>().Single(i => i.Text == item && i.Available).PerformClick();
+        window.Close();
+        Assert.False(window.Visible);
+        Assert.Equal("Mist: in a call", tray.Text);
+        hold(true);
+        Assert.True(await HeardFor(page, 3000) > 2000, "not heard with the window closed");
+        Pick("Mute");
+        await Task.Delay(1000);
+        Assert.Equal("Mist: in a call, muted", tray.Text);
+        Assert.True(await HeardFor(page, 2500) < 0, "heard while muted, with the key held");
+        Pick("Unmute");
+        await Task.Delay(2000);
+        Assert.Equal("Mist: in a call", tray.Text);
+        await Listen(page);
+        Assert.True(await HeardFor(page, 3000) > 2000, "not heard after unmuting");
+        Pick("Leave call");
+        await Task.Delay(4500);
+        hold(false);
+        Assert.Equal("Mist", tray.Text);
+        Assert.Empty(notes);
+        window.Open();
+        await Sees(page, "out of the call, still signed in", $"{Says("App check")} && !{Says("Voice Connected")}");
+    }
+
     [TestCopyFact]
     public async Task Set_up_a_server_in_the_app_join_a_call_and_start_the_app_again()
     {
@@ -185,6 +214,7 @@ public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
                 await Sees(page, "in a call", Says("Voice Connected"));
 
                 await PushToTalk(window, page, down => held = down);
+                await FromTheIcon(window, page, down => held = down);
 
                 ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Reload…").PerformClick();
                 await Task.Delay(1500);

@@ -2424,7 +2424,60 @@ describe('push-to-talk in the Windows app', () => {
     const voice = await withKey()
     voice.leave()
     await tick()
-    expect(toApp).toEqual(['call-off', 'call-on', 'call-off'])
+    expect(toApp).toEqual(['call-off', 'call-on', 'unmuted', 'call-off'])
+  })
+
+  const mute = (on: boolean): void => toPage({ type: 'mute', on })
+
+  it('"mute" from the icon never unmutes, however often it comes', async () => {
+    const voice = await withKey()
+    for (let i = 0; i < 3; i++) {
+      mute(true)
+      await tick()
+      expect(voice.micMuted).toBe(true)
+      expect(room('A').micLive).toBe(false)
+    }
+    expect(toApp.at(-1)).toBe('muted')
+    mute(false)
+    mute(false)
+    await tick()
+    expect(voice.micMuted).toBe(false)
+    expect(toApp.at(-1)).toBe('unmuted')
+  })
+
+  it('"mute" leaves you deafened, and "unmute" undeafens as the button does', async () => {
+    const voice = await withKey()
+    await voice.toggleDeafen()
+    mute(true)
+    await tick()
+    expect([voice.deafened, voice.micMuted]).toEqual([true, true])
+    mute(false)
+    await tick()
+    expect([voice.deafened, voice.micMuted]).toEqual([false, false])
+  })
+
+  it('"unmute" does not get around a moderator, and "mute" outlasts one', async () => {
+    const voice = await withKey()
+    room('A').restrict(false)
+    await tick()
+    expect(toApp.at(-1)).toBe('muted')
+    mute(false)
+    await tick()
+    expect(room('A').micLive).toBe(false)
+    mute(true)
+    room('A').restrict(true)
+    await seconds(2)
+    expect(voice.micMuted).toBe(true)
+    expect(room('A').micLive).toBe(false)
+    expect(toApp.at(-1)).toBe('muted')
+  })
+
+  it('leaves the call when the app asks', async () => {
+    const voice = await withKey()
+    toPage({ type: 'leave' })
+    await tick()
+    expect(voice.inRoom).toBe(false)
+    expect(toApp.at(-1)).toBe('call-off')
   })
 
   it('is not there in a normal browser', async () => {

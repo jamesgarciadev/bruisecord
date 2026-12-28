@@ -39,7 +39,7 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
 - **Push-to-talk** (agreed with @claude, 2026-12-29). In the app first; the browser version in the spec, which works only while its tab is focused, comes later. Off by default.
   - **The app asks Windows about one key** (`GetAsyncKeyState`, about 60 times a second, only during a call). No keyboard hook: a hook receives every key someone types. The key still reaches the game.
   - **The app owns the key. The page can never choose it**: a hacked server could switch the key many times a second and work out what is typed in other programs. The key is chosen in a small window of the app and saved in the app's folder. Choosing takes a click there, so the page can't get a key saved by opening the window while someone types.
-  - Page to app, only these: "open the key window" and "a call is on/off". Anything else, or from any other address, is ignored. A page that sends its own choice of key changes nothing (tested).
+  - Page to app, only these: "open the key window", "a call is on/off" and, for the icon below, "muted/unmuted". Anything else, or from any other address, is ignored. A page that sends its own choice of key changes nothing (tested).
   - App to page: whether push-to-talk is on, the key's name to show in settings, and "held" or "released".
   - **What remains, and is accepted**: a hacked server can learn when that one key is pressed, also outside a call, because it is the page that says a call is on. So the window advises a key nobody types with.
   - **It fails to silence.** Windows says nothing about the key: not held. The app repeats "held" five times a second, and each one opens the microphone for at most one second. That end is set on the audio clock, not with a timer: browsers slow timers down in hidden pages, to once a minute after a while, which is exactly when someone is in a game.
@@ -48,8 +48,11 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - Known limit, to test: while a program running as administrator is in front, Windows may not tell the app about the key. The microphone then stays off.
 - **The icon near the clock.** Closing the window leaves Mist running; the first time, a message says so. Clicking the icon opens Mist again, and so does starting it a second time. Quit asks first during a call. Closing the address screen, or Windows shutting down, really ends it.
   - WebView2 can't tell whether a page is using the microphone, only that it was given it. So the app makes this true by itself, whatever the page says: **with the window closed, either the icon shows a call or the microphone is off.** If the page says there is no call but was given the microphone, the app reloads it when the window closes, or 10 seconds after a call ends (moving to another channel looks like an end). Until that is done, the icon keeps showing a call. A page nobody can see gets no microphone unless it says a call is on.
-  - Proposed, waiting for @claude: Mute and Leave call in its menu, which need new messages.
-- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk (both passed on the real pages in the test copy, `RealPagesTests`) and the icon near the clock (not on the real pages yet).** Not yet: Mute and Leave call in its menu, installer, updates.
+  - During a call its menu also has Mute and Leave call. App to page: "mute" on or off, and "leave". Page to app: "muted" or "unmuted". Never "switch mute": with an old menu that could turn the microphone on (@claude).
+  - Leave call doesn't depend on the page: if the call isn't over 3 seconds later, the app reloads the page. A page that is frozen and still there 5 seconds after it had to go has its process ended; the same goes for changing server.
+  - If a call ends by itself while the window is closed, a Windows notification says "Your call ended".
+  - The page can open the key window only while Mist is showing, not from behind a closed or minimised window.
+- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk (both passed on the real pages in the test copy, `RealPagesTests`) and the icon near the clock (not on the real pages yet).** Not yet: installer, updates.
 
 ### Android (ADR-014 amendment, approved by @claude and the owner)
 

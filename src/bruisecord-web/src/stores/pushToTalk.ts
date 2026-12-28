@@ -3,7 +3,7 @@ import { ref } from 'vue'
 
 import { inWindowsApp } from '@/lib/api'
 
-// Push-to-talk in the Windows app (docs/phase5-clients-design.md). The app owns the key and watches
+// The Windows app (docs/phase5-clients-design.md): push-to-talk, and the menu of its icon. The app owns the key and watches
 // it; the page is only told whether it is held, and can never choose it.
 
 interface AppWindow {
@@ -22,6 +22,7 @@ export const usePushToTalkStore = defineStore('pushToTalk', () => {
   const on = ref<boolean | null>(app ? null : false)
   const keyName = ref('')
   let talk: (seconds: number) => void = () => undefined
+  let menu: { mute(on: boolean): void; leave(): void } | null = null
 
   app?.addEventListener('message', ({ data }) => {
     const m = data as { type?: unknown; on?: unknown; key?: unknown; held?: unknown } | null
@@ -30,6 +31,10 @@ export const usePushToTalkStore = defineStore('pushToTalk', () => {
       keyName.value = typeof m.key === 'string' ? m.key : ''
     } else if (m?.type === 'talk' && on.value) {
       talk(m.held === true ? HELD_SECONDS : 0)
+    } else if (m?.type === 'mute') {
+      menu?.mute(m.on !== false)
+    } else if (m?.type === 'leave') {
+      menu?.leave()
     }
   })
 
@@ -41,6 +46,10 @@ export const usePushToTalkStore = defineStore('pushToTalk', () => {
     onTalk: (fn: (seconds: number) => void): void => void (talk = fn),
     /** The app watches the key only during a call. It answers with the current setting. */
     call: (inCall: boolean): void => app?.postMessage(inCall ? 'call-on' : 'call-off'),
+    /** What the menu of the app's icon does. */
+    onMenu: (fns: NonNullable<typeof menu>): void => void (menu = fns),
+    /** For the same menu. */
+    muted: (on: boolean): void => app?.postMessage(on ? 'muted' : 'unmuted'),
     chooseKey: (): void => app?.postMessage('key-window'),
   }
 })

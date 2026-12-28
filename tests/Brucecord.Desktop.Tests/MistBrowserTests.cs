@@ -176,14 +176,14 @@ public sealed class MistBrowserTests : IAsyncLifetime
 
     // ---- the icon near the clock: with the window closed, it shows a call or the microphone is off ----
 
-    private readonly List<string> _told = [], _asks = [];
+    private readonly List<string> _told = [], _asks = [], _notes = [];
 
     private static Task Say(WebView2 page, string message) => Js(page, $"window.chrome.webview.postMessage('{message}')");
     private static void Pick(Tray tray, string item) => tray.Menu.Items.Cast<ToolStripItem>().Single(i => i.Text == item).PerformClick();
 
     private Task WithTray(Func<MistWindow, WebView2, Tray, Task> test) => InCall(async (window, page) =>
     {
-        using var tray = new Tray(window, show: false);
+        using var tray = new Tray(window, show: false) { Notify = _notes.Add };
         await test(window, page, tray);
     }, question => { _asks.Add(question); return _asks.Count > 1; });
 
@@ -211,6 +211,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Pick(tray, "Quit");
         Assert.True(window.IsDisposed);
         Assert.False(await MicrophoneOn());
+        Assert.Empty(_notes);
     });
 
     [Theory]
@@ -223,6 +224,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await Task.Delay(1500);
         Assert.False(await MicrophoneOn());
         Assert.Equal("Mist", tray.Text);
+        Assert.Empty(_notes); // there was no call
         Assert.Equal("NotAllowedError", await Js(page, "navigator.mediaDevices.getUserMedia({ audio: true })")); // nobody can see it ask
         await Say(page, "call-on");
         await Task.Delay(200);
@@ -244,9 +246,83 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await Say(page, "call-off"); // but it keeps the microphone
         await Task.Delay(1000);
         Assert.Equal("Mist: in a call", tray.Text);
+        Assert.Empty(_notes);
         await Task.Delay(10500);
         Assert.Equal("Mist", tray.Text);
         Assert.False(await MicrophoneOn());
+        Assert.Equal(["Your call ended"], _notes);
+    });
+
+    [Theory]
+    [InlineData("obeys", true)]
+    [InlineData("obeys", false)]
+    [InlineData("ignores", true)]
+    [InlineData("ignores", false)]
+    [InlineData("keeps the microphone", true)]
+    [InlineData("hangs", true)]
+    public Task Leave_call_works_whatever_the_page_does(string page_, bool closed) => WithTray(async (window, page, tray) =>
+    {
+        ToolStripItem Item(string text) => tray.Menu.Items.Cast<ToolStripItem>().Single(i => i.Text == text);
+        Assert.False(Item("Leave call").Available);
+        await Say(page, "call-on");
+        await Task.Delay(300);
+        Assert.True(Item("Leave call").Available);
+        await Js(page, "void (window.kept = true)");
+        if (page_ is "obeys" or "keeps the microphone")
+            await Js(page, "void window.chrome.webview.addEventListener('message', (e) => { if (e.data.type === 'leave') window.chrome.webview.postMessage('call-off') })");
+        if (closed) window.Close();
+        if (page_ == "hangs") _ = Js(page, "void setTimeout(() => { while (true); }, 0)");
+        await Task.Delay(200);
+        Item("Leave call").PerformClick();
+        await Task.Delay(page_ == "hangs" ? 12000 : 4500);
+        Assert.Equal("Mist", tray.Text);
+        if (closed || page_ == "ignores") Assert.False(await MicrophoneOn());
+        else Assert.Equal("true", await Js(page, "window.kept")); // it obeyed and is still in sight, so it wasn't reloaded
+        Assert.Empty(_notes);
+    });
+
+    [Fact]
+    public Task Mute_says_what_it_means() => WithTray(async (window, page, tray) =>
+    {
+        await Js(page, "void (window.got = [], window.chrome.webview.addEventListener('message', (e) => { if (e.data.type === 'mute') got.push(e.data.on) }))");
+        await Say(page, "call-on");
+        await Task.Delay(300);
+        Pick(tray, "Mute");
+        Pick(tray, "Mute"); // the page hasn't answered yet
+        await Say(page, "muted");
+        await Task.Delay(300);
+        Assert.Equal("Mist: in a call, muted", tray.Text);
+        Pick(tray, "Unmute");
+        await Task.Delay(300);
+        Assert.Equal("true,true,false", await Js(page, "got.join()"));
+        // Muted by something else while the menu is open: it still does what it said when it opened.
+        await Say(page, "unmuted");
+        await Task.Delay(300);
+        typeof(ContextMenuStrip).GetMethod("OnOpening", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(tray.Menu, [new System.ComponentModel.CancelEventArgs()]);
+        await Say(page, "muted");
+        await Task.Delay(300);
+        Pick(tray, "Mute");
+        await Task.Delay(300);
+        Assert.Equal("true,true,false,true", await Js(page, "got.join()"));
+        await Say(page, "call-off");
+        await Task.Delay(300);
+        Assert.Equal("Mist", tray.Text);
+        Assert.Empty(_notes); // the window is open
+    });
+
+    [Fact]
+    public Task The_page_can_not_open_the_key_window_unseen() => WithTray(async (window, page, _) =>
+    {
+        window.Close();
+        await Say(page, "key-window");
+        await Task.Delay(300);
+        Assert.Empty(window.OwnedForms);
+        window.Open();
+        window.WindowState = FormWindowState.Minimized;
+        await Say(page, "key-window");
+        await Task.Delay(300);
+        Assert.Empty(window.OwnedForms);
     });
 
     [Fact]
@@ -257,6 +333,19 @@ public sealed class MistBrowserTests : IAsyncLifetime
         ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Change server…").PerformClick();
         await Task.Delay(1500);
         Assert.Equal("about:blank", page.Source.AbsoluteUri);
+    });
+
+    [Fact]
+    public Task A_frozen_page_is_ended_when_changing_server() => WithTray(async (window, page, tray) =>
+    {
+        _asks.Add(""); // yes from now on
+        var before = page.CoreWebView2.Environment.GetProcessInfos().Single(p => p.Kind == CoreWebView2ProcessKind.Renderer).ProcessId;
+        _ = Js(page, "void setTimeout(() => { while (true); }, 0)");
+        await Task.Delay(300);
+        ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Change server…").PerformClick();
+        await Task.Delay(7000);
+        Assert.DoesNotContain(page.CoreWebView2.Environment.GetProcessInfos(), p => p.ProcessId == before);
+        Assert.False(page.Visible);
     });
 
     [Fact]

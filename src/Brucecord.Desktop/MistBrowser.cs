@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -14,6 +16,7 @@ public sealed class MistBrowser : IDisposable
 
     private readonly Action<Uri> _openOutside;
     private Uri? _server;
+    private readonly System.Windows.Forms.Timer _mustGo = new() { Interval = 5_000 };
     private bool _badCertificate;
     private bool _running; // a page of the server is loaded, and may be in a call
 
@@ -34,6 +37,9 @@ public sealed class MistBrowser : IDisposable
 
     /// <summary>A message or question of the page itself; the answer is yes or no.</summary>
     public Func<string, bool, bool> Dialog { get; set; } = (_, _) => false;
+
+    /// <summary>The page says whether you are muted, for the menu of the icon.</summary>
+    public event Action<bool>? Muted;
 
     /// <summary>The page asks for the window where the push-to-talk key is chosen.</summary>
     public event Action? KeyWindowAsked;
@@ -56,6 +62,8 @@ public sealed class MistBrowser : IDisposable
             {
                 case "\"call-on\"": Call?.Invoke(true); break;
                 case "\"call-off\"": Call?.Invoke(false); break;
+                case "\"muted\"": Muted?.Invoke(true); break;
+                case "\"unmuted\"": Muted?.Invoke(false); break;
                 case "\"key-window\"": KeyWindowAsked?.Invoke(); break;
             }
         };
@@ -115,9 +123,11 @@ public sealed class MistBrowser : IDisposable
         web.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
         web.DownloadStarting += (_, e) => e.Cancel = true;
         web.ScreenCaptureStarting += (_, e) => e.Cancel = true; // Mist doesn't share screens yet
+        _mustGo.Tick += (_, _) => EndProcess();
         web.ContentLoading += (_, e) =>
         {
             MicrophoneGiven = false; // the page that had it is gone
+            _mustGo.Stop();
             _running = !e.IsErrorPage && PageRules.IsServer(_server, web.Source);
             Call?.Invoke(false);
             if (_running) Opened?.Invoke();
@@ -132,7 +142,7 @@ public sealed class MistBrowser : IDisposable
         {
             // The others, such as graphics, come back by themselves while the page keeps running.
             if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)) return;
-            _running = false;
+            _running = MicrophoneGiven = false;
             Call?.Invoke(false);
             Failed?.Invoke(e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited ? Restart : "The page stopped working. Connect again.");
         };
@@ -146,8 +156,10 @@ public sealed class MistBrowser : IDisposable
     }
 
     /// <summary>Loads the current page again. Ends any call.</summary>
-    public void Reload()
+    /// <param name="mustGo">Even if the page is frozen, or its server too slow to replace it.</param>
+    public void Reload(bool mustGo = false)
     {
+        if (mustGo) _mustGo.Start();
         try { View.CoreWebView2.Reload(); }
         catch (InvalidOperationException) { Failed?.Invoke(Restart); }
     }
@@ -158,14 +170,32 @@ public sealed class MistBrowser : IDisposable
         _server = null;
         _running = false;
         Call?.Invoke(false);
+        if (View.CoreWebView2 is not null) _mustGo.Start();
         try { View.CoreWebView2?.Navigate(Blank); }
         catch (InvalidOperationException) { } // its browser process is gone, and the page with it
     }
 
     public void TellPushToTalk(bool on, string keyName) => Send(new { type = "push-to-talk", on, key = keyName });
+    /// <summary>Says what it should be, not "switch", so that an old menu can't turn the microphone on by mistake.</summary>
+    public void TellMute(bool on) => Send(new { type = "mute", on });
+    public void TellLeave() => Send(new { type = "leave" });
     public void TellTalk(bool held) => Send(new { type = "talk", held });
 
-    public void Dispose() => View.Dispose();
+    public void Dispose()
+    {
+        _mustGo.Dispose();
+        View.Dispose();
+    }
+
+    private void EndProcess()
+    {
+        _mustGo.Stop();
+        foreach (var process in View.CoreWebView2.Environment.GetProcessInfos().Where(p => p.Kind == CoreWebView2ProcessKind.Renderer))
+        {
+            try { Process.GetProcessById(process.ProcessId).Kill(); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { } // gone already
+        }
+    }
 
     private void Send(object message)
     {

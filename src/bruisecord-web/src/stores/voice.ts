@@ -775,8 +775,18 @@ export const useVoiceStore = defineStore('voice', () => {
   // setting; the mic and audio elements pick it up when they start. A moderator's mute or deafen
   // locks the button.
   async function toggleMic(): Promise<void> {
-    if (serverMuted.value) return
-    const muted = !micMuted.value
+    if (!serverMuted.value) await setMuted(!micMuted.value)
+  }
+
+  /** Says what it should be, not "switch", so that an old menu can never open the mic by mistake. */
+  async function setMuted(muted: boolean): Promise<void> {
+    if (micMuted.value === muted) return
+    if (serverMuted.value) {
+      if (!muted) return
+      micMuted.value = true // silent already, and stays so when the moderator lifts it
+      if (room.value) reportVoiceState()
+      return
+    }
     micMuted.value = muted
     if (!muted && deafened.value) {
       deafened.value = false // nobody should talk into a room they can't hear
@@ -830,6 +840,14 @@ export const useVoiceStore = defineStore('voice', () => {
     { flush: 'sync' },
   )
   watch(inRoom, (inside) => ptt.call(inside), { immediate: true, flush: 'sync' })
+  ptt.onMenu({ mute: (on) => void setMuted(on), leave })
+  watch(
+    () => (inRoom.value ? micMuted.value || serverMuted.value : null),
+    (muted) => {
+      if (muted !== null) ptt.muted(muted)
+    },
+    { flush: 'sync' },
+  )
 
   // Chime volume applies live - its own track, independent of voice/master volume.
   watch(() => audio.soundsVolume, (v) => setToneVolume(v))

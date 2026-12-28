@@ -23,7 +23,8 @@ public class MistWindow : Form
     private readonly PushToTalk _pushToTalk;
     private KeyWindow? _keyWindow;
     private readonly System.Windows.Forms.Timer _settle = new() { Interval = 10_000 }; // moving to another channel is not the end of a call
-    private bool _page, _saysCall, _quitting;
+    private readonly System.Windows.Forms.Timer _leave = new() { Interval = 3_000 };
+    private bool _page, _saysCall, _quitting, _hadCall, _left;
 
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
     /// <param name="options">For tests.</param>
@@ -61,7 +62,10 @@ public class MistWindow : Form
         _browser.Failed += why => Ask(why);
         _browser.Refused += Tell;
         _key.Click += (_, _) => AskKey();
-        _browser.KeyWindowAsked += AskKey;
+        _browser.KeyWindowAsked += () =>
+        {
+            if (Visible && WindowState != FormWindowState.Minimized) AskKey(); // or a page could open it over a game
+        };
         _browser.MicrophoneAllowed = () => Visible || InCall;
         _browser.Dialog = (message, question) =>
         {
@@ -75,12 +79,23 @@ public class MistWindow : Form
             _pushToTalk.Call(on);
             TellPushToTalk();
             _saysCall = on;
+            if (on) _hadCall = true;
             CheckCall();
+        };
+        _browser.Muted += on =>
+        {
+            Muted = on;
+            InCallChanged?.Invoke();
+        };
+        _leave.Tick += (_, _) =>
+        {
+            _leave.Stop();
+            if (InCall) _browser.Reload(mustGo: true); // the page didn't end it, or still has the microphone behind a closed window
         };
         _settle.Tick += (_, _) =>
         {
             _settle.Stop();
-            if (!_saysCall && !Visible) _browser.Reload();
+            if (!_saysCall && !Visible) _browser.Reload(mustGo: true);
         };
         _pushToTalk.Changed += TellPushToTalk;
         _pushToTalk.Talk += _browser.TellTalk;
@@ -106,7 +121,22 @@ public class MistWindow : Form
     /// true or the microphone is off, whatever the page says.
     /// </summary>
     public bool InCall { get; private set; }
+    /// <summary>What the page says.</summary>
+    public bool Muted { get; private set; }
+    /// <summary>One of these two changed.</summary>
     public event Action? InCallChanged;
+    /// <summary>A call ended by itself while the window was closed.</summary>
+    public event Action? CallLost;
+
+    public void Mute(bool on) => _browser.TellMute(on);
+
+    public void LeaveCall()
+    {
+        if (!InCall) return;
+        _left = true;
+        _browser.TellLeave();
+        _leave.Start();
+    }
 
     public void Open()
     {
@@ -130,7 +160,7 @@ public class MistWindow : Form
         var told = Path.Combine(_folder, "told-still-running.txt");
         if (!File.Exists(told))
         {
-            Inform("Mist is still running, so you stay in your call.\n\nIts icon is near the clock, maybe behind the small arrow. Click it to open Mist, or right-click it to quit.");
+            Inform("Mist is still running. If you're in a call, it continues.\n\nIts icon is near the clock, maybe behind the small arrow. Click it to open Mist, or right-click it to quit.");
             File.WriteAllText(told, "");
         }
         _keyWindow?.Close();
@@ -141,7 +171,7 @@ public class MistWindow : Form
     {
         base.OnVisibleChanged(e);
         CheckCall();
-        if (!Visible && !_saysCall && _browser.MicrophoneGiven) _browser.Reload(); // no call, so the page has no use for it
+        if (!Visible && !_saysCall && _browser.MicrophoneGiven) _browser.Reload(mustGo: true); // no call, so the page has no use for it
     }
 
     private void CheckCall()
@@ -152,6 +182,13 @@ public class MistWindow : Form
         var now = _saysCall || hidden;
         if (now == InCall) return;
         InCall = now;
+        if (!now)
+        {
+            _leave.Stop();
+            var lost = _hadCall && !_left && !Visible && !_quitting;
+            _hadCall = _left = Muted = false;
+            if (lost) CallLost?.Invoke();
+        }
         InCallChanged?.Invoke();
     }
 
@@ -187,6 +224,7 @@ public class MistWindow : Form
         {
             _hide.Dispose();
             _settle.Dispose();
+            _leave.Dispose();
             _pushToTalk.Dispose();
             _browser.Dispose();
         }
