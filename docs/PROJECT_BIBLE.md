@@ -505,7 +505,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 ### 8.2 Server → Client (events)
 | Event | Payload | Audience |
 |---|---|---|
-| `ready` | `{ user, guilds[], channels[], voiceStates[], presences[] }` | Connecting client |
+| `ready` | `{ user, guilds[], channels[], voiceStates[], presences[], lockIns[] }` | Connecting client |
 | `guild.created` / `guild.updated` / `guild.deleted` | Guild | Members |
 | `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member, with `guildId`, `serverMuted`, `serverDeafened` | Guild |
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
@@ -513,6 +513,8 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `audit.entry.created` | AuditLogEntry, with `guildId` | Whoever is Moderator+ at that moment, looked up in the database for each entry |
 | `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
 | `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
+| `lockin.updated` | `{ channelId, groups[] }`: every Shared Lock In group in that channel, each `{ id, starterId, people[{ userId, state }] }`, `state` being `joined`, `invited` or `declined` | Guild |
+| `lockin.invited` | `{ channelId, groupId, fromUserId }` | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
 | `typing.started` | `{ channelId, userId }` | Channel |
@@ -521,7 +523,6 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `channel.permissions.updated` | `{ channelId, overrides[], moderators[] }` | Guild |
 | `channel.moderation.applied` | `{ channelId, action: 'mute_all' \| 'unmute_all' \| 'move_all' \| 'clear' \| 'lock' \| 'unlock', actorId }` | Channel participants |
 | `voice.track.stopped` | `{ source: 'camera' \| 'screen_share', byUserId }` | Target user |
-| `audit.entry.created` | AuditLogEntry | Moderator+ in guild |
 
 **SignalR groups:** `guild:{guildId}`, `channel:{channelId}`, `user:{userId}`.
 
@@ -548,6 +549,11 @@ Base: `/api` · JSON · camelCase · errors as RFC 7807 Problem Details.
 | DELETE | `/guilds/{id}/members/@me` | Leave |
 | DELETE | `/guilds/{id}/members/{userId}` | Kick |
 | PUT | `/guilds/{id}/channels/{channelId}/members/{userId}/room-mute` | Room Mute, Moderator+: `{ muted }` → `{ muted, applied }`; repeating it retries the voice server and logs nothing new |
+| POST | `/channels/{channelId}/lock-in` | Shared Lock In (`docs/shared-lock-in-design.md`): start a group with `{ userIds }`; the caller and everyone picked must be in the call |
+| POST | `/channels/{channelId}/lock-in/{groupId}/invites` | Invite more, `{ userIds }`; members of the group |
+| POST | `/channels/{channelId}/lock-in/{groupId}/join`, `/decline` | Answer an invitation; 409 if already in another group |
+| DELETE | `/channels/{channelId}/lock-in/{groupId}/me` | Leave |
+| DELETE | `/channels/{channelId}/lock-in/{groupId}/people/{userId}` | Remove someone; the starter |
 | POST | `/guilds/{id}/members/{userId}/voice/disconnect` | Mod disconnect |
 | POST | `/guilds/{id}/members/{userId}/voice/move` | `{ fromChannelId, toChannelId }` → `{ outcome: 'moved' \| 'left' \| 'returned' \| 'unknown' }`, after up to 10 s; 409 while another move of that person is running |
 | GET / POST | `/guilds/{id}/channels` | |

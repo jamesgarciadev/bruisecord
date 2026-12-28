@@ -1,3 +1,4 @@
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Guilds;
@@ -69,6 +70,11 @@ public interface IRealtimeGateway
     Task VoiceDisconnectedAsync(Guid userId, Guid channelId, string reason);
     /// <summary>To every connection of this user: the tab in <paramref name="fromChannelId"/> switches channel.</summary>
     Task VoiceMovedAsync(Guid userId, Guid fromChannelId, Guid toChannelId);
+
+    /// <summary>The channel's full list of Lock In groups, each time any of them changes.</summary>
+    Task LockInUpdatedAsync(Guid guildId, LockInChannelDto channel);
+    /// <summary>Someone picked this user for a Lock In. To every connection of theirs.</summary>
+    Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation);
 
     /// <summary>To every connection of these users: a group would keep someone who was demoted.</summary>
     Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry);

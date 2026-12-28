@@ -61,6 +61,7 @@ public static class DependencyInjection
         // Voice state (§5.8/ADR-006) — Redis with TTL heartbeat cleanup (§6.3)
         services.AddSingleton<IVoiceStateStore, RedisVoiceStateStore>();
         services.AddSingleton<IVoiceLiveStore, RedisVoiceLiveStore>();
+        services.AddSingleton<ILockInStore, RedisLockInStore>();
 
         // Health checks
         services.AddHealthChecks()

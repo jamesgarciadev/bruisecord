@@ -1,6 +1,6 @@
 # Shared Lock In
 
-Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. **Only "Boost to 150" is built.**
+Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. **"Boost to 150" and the server part are built; the web part isn't.**
 Extends part F of `docs/room-mute-and-lock-in-design.md`, which is live and changes only the starter's own hearing.
 
 ## What the owner asked for
@@ -48,9 +48,10 @@ the 10 as one named constant: the owner may have meant 10 besides the starter.
 
 ## Server
 
-- Redis, one record per voice channel, `voice:lockin:{channelId}`:
-  `[{ id, starterId, people: [{ userId, state, joinedAt?, droppedAt? }] }]`. Nothing in the database. The record is
-  deleted with its last group, and there is an index of channels that have one.
+- One Redis hash, `voice:lockin`, with a field per voice channel:
+  `{ channelId, guildId, groups: [{ id, starterId, people: [{ userId, state, joinedAt?, droppedAt? }] }] }`. Nothing in
+  the database. The field is deleted with its last group. One hash instead of a record per channel plus an index, so
+  that taking someone off lists in two channels is saved in one step, and the index can't disagree.
 - **One lock for every Lock In change**, in memory: one API instance. Joining can touch groups in several channels, so
   a lock per channel could deadlock. The changes are tiny. Never hold it during a LiveKit call.
 - "One Lock In at a time" covers all channels, because someone can be in two rooms with two tabs. Check it by reading
@@ -67,7 +68,12 @@ the 10 as one named constant: the owner may have meant 10 besides the starter.
 | DELETE | `/{groupId}/me` | leave the list |
 | DELETE | `/{groupId}/people/{userId}` | remove (starter) |
 
-- Someone picked who left or joined another group meanwhile is skipped and reported; the rest still go ahead.
+- Someone picked who left or joined another group meanwhile is skipped and reported; the rest still go ahead. Start and
+  invite answer `{ group, skipped: [{ userId, reason }] }` with `not_here`, `in_another` or `already_listed`. If nobody
+  is left, `group` is null and there is no group.
+- Leaving needs neither the call nor the server, so it also works after a move, a disconnect or a kick. Voice server
+  unreachable: 503. Over 20 invitations a minute: 429, and none are sent.
+- Events don't say *why* someone is gone. The app can tell: they now show as joined in another group, or not at all.
 - Too many people is a 400. Joining while in another group is a 409.
 - Events: `lockin.updated { channelId, groups }`, the full list each time, to the server's members, like voice states.
   `lockin.invited { channelId, groupId, fromUserId }` to the person. Both states are in `ready`, for a page reload.

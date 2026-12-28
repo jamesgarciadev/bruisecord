@@ -201,12 +201,19 @@ public class ModerationWorld : IAsyncLifetime
     public async Task Sweep()
     {
         using var scope = Api.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<VoiceEnforcer>().SweepAsync();
+        await VoiceMaintenance.SweepAsync(scope.ServiceProvider, default);
     }
 
     public async Task<Guid> NewChannel(TestGuild g, string type = "voice") =>
         (await Json(await Client(g.Owner).PostAsJsonAsync($"/api/guilds/{g.Id}/channels",
             new { name = "c" + Guid.NewGuid().ToString("N")[..6], type }))).GetProperty("id").GetGuid();
+
+    /// <summary>Leaves the fake voice server, and delivers its webhook unless it got lost.</summary>
+    public async Task Drop(User user, Guid channelId, bool webhook = true)
+    {
+        Voice.Calls.TryRemove((channelId, user.Id), out var was);
+        if (webhook) await Webhook("participant_left", channelId, user, was!.Sid);
+    }
 
     /// <summary>What the client itself reports over the gateway.</summary>
     public async Task ReportVoiceState(User user, Guid? channelId)
@@ -252,6 +259,7 @@ public sealed class TestGateway : IAsyncDisposable
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
         "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
+        "lockin.updated", "lockin.invited",
     ];
 
     private readonly HubConnection _hub;

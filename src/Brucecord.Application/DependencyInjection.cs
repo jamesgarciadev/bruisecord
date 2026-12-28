@@ -26,6 +26,8 @@ public static class DependencyInjection
         services.AddScoped<VoiceMover>();
         services.AddSingleton(new VoiceMoveTimings());
         services.AddSingleton<UserLocks>();
+        services.AddScoped<LockInService>();
+        services.AddSingleton<LockInGate>();
         services.AddScoped<InviteService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();
