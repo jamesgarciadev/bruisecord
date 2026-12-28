@@ -48,6 +48,7 @@ tests/voice-harness/creds.json
 tests/voice-harness/creds-*.json
 tests/voice-harness/profile-*/
 tests/voice-harness/results-*.json
+tests/voice-harness/pin-*.json
 tests/voice-harness/*.wav
 
 # --- Internal agent checkpoint (not for the repo) ---
