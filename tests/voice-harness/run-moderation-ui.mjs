@@ -1,10 +1,10 @@
-// Clicks through the moderation screens as two people: Alice owns a server, Bob is a member.
+// Clicks through the moderation screens: Alice owns a server, Bob is a member. Carol joins for Lock In.
 //
 //   node tests/voice-harness/run-moderation-ui.mjs https://localhost:5173 [screenshot-dir]
 //
 // Needs the web page, API and LiveKit running, and Edge (Windows). Opens no window: Edge runs headless
-// with a fake microphone. The first run signs up two accounts and keeps them in creds-ui.json (git-ignored);
-// each run makes a new server and deletes it. Uses 4 of the 5 logins a minute the API allows, so leave a minute
+// with a fake microphone. The first run signs up three accounts and keeps them in creds-ui.json (git-ignored);
+// each run makes a new server and deletes it. Uses all 5 logins a minute the API allows, so leave a minute
 // between runs. It checks what each person sees, NOT whether anyone can hear anything (that is M11/M12).
 // Exit 0 = all passed, 1 = something failed.
 import { spawn } from 'node:child_process'
@@ -39,9 +39,10 @@ async function api(method, url, body, as) {
   return text ? JSON.parse(text) : null
 }
 /** Signs up once and logs in after that: the API allows 3 sign-ups an hour, shared with the other harnesses. */
-async function account(name) {
+async function account(name, needsToken = true) {
   const saved = fs.existsSync(ACCOUNTS) ? JSON.parse(fs.readFileSync(ACCOUNTS, 'utf8')) : {}
   const known = saved[name]
+  if (known && !needsToken) return known
   const user = known ?? { username: `ui${name}_${run}`.toLowerCase(), pass: crypto.randomBytes(12).toString('base64url') + 'aA1!' }
   const body = known
     ? { identifier: user.username }
@@ -89,9 +90,18 @@ class Person {
   constructor(name, user) { this.name = name; this.user = user }
   async open() {
     const { browserContextId } = await send('Target.createBrowserContext')
-    const { targetId } = await send('Target.createTarget', { url: `${base}/login`, browserContextId, width: 1360, height: 850 })
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId, width: 1360, height: 850 })
     this.session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
     await send('Runtime.enable', {}, this.session)
+    await send('Page.enable', {}, this.session)
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.__played = []
+      const play = HTMLAudioElement.prototype.play
+      HTMLAudioElement.prototype.play = function () {
+        if (!window.__played.includes(this)) window.__played.push(this)
+        return play.call(this)
+      }` }, this.session)
+    await send('Page.navigate', { url: `${base}/login` }, this.session)
   }
   async js(expression) {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, this.session)
@@ -120,12 +130,18 @@ class Person {
     const { data } = await send('Page.captureScreenshot', {}, this.session)
     fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'))
   }
-  async login() {
+  async login(invite) {
     await this.open()
     await this.sees(`${this.name}: login page`, `document.querySelector('input[type=password]')`)
     await this.type('input:not([type=password])', this.user.username)
     await this.type('input[type=password]', this.user.pass)
     await this.click(`document.querySelector('button[type=submit]')`)
+    if (invite) { // joins through the screen, which saves an API login
+      await this.sees(`${this.name}: logged in`, `!document.querySelector('input[type=password]')`)
+      await send('Page.navigate', { url: `${base}/invite/${invite}` }, this.session)
+      await this.sees(`${this.name}: invited`, exact('button', 'Join server'))
+      await this.click(exact('button', 'Join server'))
+    }
     const server = `[...document.querySelectorAll('li button')].find((e) => e.textContent.includes(${JSON.stringify(SERVER)}))`
     await this.sees(`${this.name}: logged in and sees the server`, server)
     await this.click(server)
@@ -144,11 +160,13 @@ const item = (text) => exact('[role^=menuitem]', text)
 const button = (title) => `document.querySelector('button[title=${JSON.stringify(title)}]')`
 const voiceChannel = (name) =>
   `[...document.querySelectorAll('button')].find((e) => e.textContent.includes('🔊') && e.textContent.trim().endsWith(${JSON.stringify(name)}))`
+/** Every audio element the page has started, collected by the script added in Person.open(). */
+const sound = `(window.__played ?? []).filter((e) => e.srcObject?.active)`
 /** Bob's row under a voice channel in the sidebar. */
 const inChannel = (name) =>
   `[...(${voiceChannel(name)}?.parentElement.nextElementSibling?.children ?? [])].find((e) => e.textContent.includes('Bob'))`
 
-async function flow(alice, bob) {
+async function flow(alice, bob, carol) {
   const act = async (label, on = member('Bob')) => {
     await alice.click(on, 'right')
     await alice.click(item(label))
@@ -198,6 +216,38 @@ async function flow(alice, bob) {
 
   await bob.click(voiceChannel('General'))
   await bob.sees('he can rejoin', says('Voice Connected'), 25_000)
+
+  // Lock In, checked on Alice's real audio elements and not only on what the screen says.
+  await carol.click(voiceChannel('General'))
+  await carol.sees('Carol joins voice', says('Voice Connected'), 25_000)
+  await alice.click(voiceChannel('General'))
+  await alice.sees('Alice joins too', says('Voice Connected'), 25_000)
+  await alice.sees('and gets both voices', `${sound}.length === 2`)
+  check('Lock In: he is audible before', await alice.js(`${sound}.every((e) => !e.muted)`))
+  await alice.click(exact('button', 'Lock In'))
+  await alice.click(`document.querySelector('input[type=checkbox][aria-label="Lock in Bob"]')`)
+  await alice.click(exact('button', 'Start'))
+  await alice.sees('Lock In: both bars', `${says('Locked in (1)')} && ${says('Everyone else (1)')}`)
+  await alice.sees('Lock In: exactly one of the two is muted', `${sound}.filter((e) => e.muted).length === 1`)
+  await alice.js(`window.__others = ${sound}.find((e) => e.muted); window.__picked = ${sound}.find((e) => !e.muted); 0`)
+  await alice.js(`window.__others.muted = false`)
+  await alice.sees('Lock In: muted again when LiveKit unmutes them, the chosen untouched', `window.__others.muted && !window.__picked.muted`)
+  await alice.shot('lock-in')
+  await alice.click(`document.querySelector('button[aria-label="Mute locked in"]')`)
+  await alice.sees('Lock In: muting the bar mutes him', `${sound}.every((e) => e.muted)`)
+  await alice.js(`${sound}.forEach((e) => { e.muted = false })`) // what LiveKit's startAudio() does
+  await alice.sees('Lock In: muted again when LiveKit unmutes him', `${sound}.every((e) => e.muted)`)
+  await alice.click(exact('button', 'End Lock In'))
+  await alice.sees('Lock In: ending it brings him back', `${sound}.every((e) => !e.muted)`)
+
+  // The log is open during the kick, so its entry has to arrive live.
+  check('mod-log: Bob has none', !(await bob.js(`!!${exact('button', 'mod-log')}`)))
+  await alice.click(exact('button', 'mod-log'))
+  const log = `(document.querySelector('section[aria-label=mod-log]')?.innerText ?? '')`
+  await alice.sees('mod-log: the room mute', `${log}.includes('muted Bob in Lounge')`)
+  await alice.sees('mod-log: the move', `${log}.includes('moved Bob from General to Lounge')`)
+  await alice.sees('mod-log: the disconnect', `${log}.includes('disconnected Bob from Lounge')`)
+
   await act('Kick from Server')
   await alice.sees('kick asks first', `document.querySelector('[role=dialog][aria-label^=Kick]')`)
   await alice.type('[role=dialog] input', 'läuft 🎉')
@@ -205,31 +255,24 @@ async function flow(alice, bob) {
   await alice.click(exact('[role=dialog] button', 'Kick'))
   await bob.sees('kicked: he is told', says(`You're no longer a member of ${SERVER}.`))
   check('kicked: out of the call', !(await bob.js(says('Voice Connected'))))
+  await alice.sees('the voice still there is the one Lock In had muted, so Bob was the one kept', `${sound}.length === 1 && ${sound}[0] === window.__others`)
   await alice.sees('kicked: gone from the list', `!${member('Bob')}`)
-
-  await alice.click(`document.querySelector('button[aria-haspopup=menu][title=${JSON.stringify(SERVER)}]')`)
-  await alice.click(exact('button', 'Server Settings'))
-  await alice.click(exact('[role=tab]', 'Moderation Log'))
-  const log = `document.querySelector('[role=dialog]').innerText`
-  await alice.sees('log: the kick with its reason', `/kicked Bob[^]*läuft 🎉/.test(${log})`)
-  await alice.sees('log: the room mute', `${log}.includes('muted Bob in Lounge')`)
-  await alice.sees('log: the move', `${log}.includes('moved Bob from General to Lounge')`)
-  await alice.sees('log: the disconnect', `${log}.includes('disconnected Bob from Lounge')`)
-  await alice.shot('log')
+  await alice.sees('mod-log: the kick with its reason, live', `/kicked Bob[^]*läuft 🎉/.test(${log})`)
+  await alice.shot('mod-log')
 }
 
 const users = []
 let guild
 try {
-  users.push(await account('Alice'), await account('Bob'))
-  const [alice, bob] = users
+  users.push(await account('Alice'), await account('Bob'), await account('Carol', false))
+  const [alice, bob, carol] = users
   guild = await api('POST', '/api/guilds', { name: SERVER }, alice)
   await api('POST', `/api/guilds/${guild.id}/channels`, { name: 'Lounge', type: 'voice' }, alice)
   const invite = await api('POST', `/api/guilds/${guild.id}/invites`, {}, alice)
   await api('POST', `/api/invites/${invite.code}/accept`, {}, bob)
   await startBrowser()
-  const people = [new Person('Alice', alice), new Person('Bob', bob)]
-  for (const p of people) await p.login()
+  const people = [new Person('Alice', alice), new Person('Bob', bob), new Person('Carol', carol)]
+  for (const p of people) await p.login(p.name === 'Carol' && invite.code)
   await flow(...people)
 } catch (e) {
   check('finished', false, e.message)

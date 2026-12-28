@@ -26,6 +26,7 @@ import {
   PhoneOff,
   Plus,
   Puzzle,
+  ScrollText,
   Settings,
   Shield,
   Trash2,
@@ -38,6 +39,7 @@ import AppShell from '@/components/layout/AppShell.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
+import ModLog from '@/components/moderation/ModLog.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
 import LockInBars from '@/components/voice/LockInBars.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
@@ -71,8 +73,16 @@ const guildId = computed(() => route.params.guildId as string)
 // Locally selected channel (per-channel routes arrive in Phase 2); falls back
 // to the first text channel so the sidebar always shows an active highlight.
 const selectedChannelId = ref<string | null>(null)
+// The mod-log is a view of the audit log, not a stored channel, so it has no id of its own.
+const MOD_LOG = 'mod-log'
+const canSeeModLog = computed(() => isAtLeast(myMember.value, 'Moderator'))
+const showModLog = computed(() => canSeeModLog.value && selectedChannelId.value === MOD_LOG)
+function openModLog(): void {
+  selectedChannelId.value = MOD_LOG
+  navOpen.value = false
+}
 const activeChannel = computed(() => {
-  if (!guilds.workspace) return null
+  if (!guilds.workspace || showModLog.value) return null
   const chosen = guilds.workspace.channels.find((c) => c.id === selectedChannelId.value)
   if (chosen) return chosen
   const text = guilds.workspace.channels.filter((c) => c.type === 'text')
@@ -511,13 +521,13 @@ onUnmounted(() => {
             <UserPlus :size="16" class="shrink-0" /> Invite to Server
           </button>
           <button
-            v-if="isAtLeast(myMember, 'Moderator')"
+            v-if="isAtLeast(myMember, 'Admin')"
             :class="menuRowActive"
             @click="guildMenuOpen = false; serverSettingsOpen = true"
           >
             <Settings :size="16" class="shrink-0" /> Server Settings
           </button>
-          <button v-else disabled :class="menuRowDisabled" title="Requires Moderator or higher">
+          <button v-else disabled :class="menuRowDisabled" title="Requires Admin or higher">
             <Settings :size="16" class="shrink-0" /> Server Settings
           </button>
           <button
@@ -597,6 +607,16 @@ onUnmounted(() => {
         No servers yet — create one from the home screen.
       </p>
       <template v-else-if="guilds.workspace">
+        <button
+          v-if="canSeeModLog"
+          type="button"
+          class="mb-3 flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-hover hover:text-body"
+          :class="showModLog ? 'bg-active text-body' : ''"
+          title="Only Moderators and up can see this"
+          @click="openModLog()"
+        >
+          <ScrollText :size="15" class="shrink-0" /> mod-log
+        </button>
         <section v-for="group in guilds.channelTree(guilds.workspace.guild.id).groups" :key="group.category.id" class="mb-3">
           <h3 class="group flex items-center gap-1 px-1 pb-1 text-xs font-semibold uppercase tracking-wide">
             <span class="min-w-0 flex-1 truncate">{{ group.category.name }}</span>
@@ -855,7 +875,7 @@ onUnmounted(() => {
         <Menu :size="20" />
       </button>
       <span class="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-body">
-        {{ activeChannel?.name ?? guilds.workspace?.guild.name ?? 'Bruisecord' }}
+        {{ showModLog ? MOD_LOG : activeChannel?.name ?? guilds.workspace?.guild.name ?? 'Bruisecord' }}
       </span>
       <button
         type="button"
@@ -871,8 +891,9 @@ onUnmounted(() => {
     <!-- Main content: voice board when a voice channel is active (PR-1 step 5, ported
          from the legacy in-room view minus camera/video/audio-settings), otherwise the
          Phase 2 message placeholder. -->
+    <ModLog v-if="showModLog" :key="guildId" :guild-id="guildId" />
     <div
-      v-if="activeChannel?.type === 'voice'"
+      v-else-if="activeChannel?.type === 'voice'"
       class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-8 text-center"
     >
       <div class="w-full max-w-md">

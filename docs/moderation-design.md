@@ -81,7 +81,9 @@ every field.
 Called from:
 
 - **every flag change**, for every call the person is in in that server;
-- **the `participant_joined` webhook**, which catches old tokens and a mute that lands while someone is joining;
+- **the `participant_joined` webhook**, which catches old tokens and a mute that lands while someone is joining.
+  Measured at 3 to 5 ms after connecting. That speed depends on the webhook arriving: if it is lost, the sweep below
+  corrects the person instead, so up to 30 s later;
 - **a server-side sweep every 30 s** (hosted service): list LiveKit's active rooms and their participants, compare
   each person's permissions with the database, and reconcile only those that differ. It repairs failed calls and
   missed webhooks, and corrects the location record below. It doesn't depend on the person's app reporting in.

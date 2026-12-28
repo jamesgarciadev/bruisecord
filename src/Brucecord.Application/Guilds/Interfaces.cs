@@ -70,6 +70,9 @@ public interface IRealtimeGateway
     /// <summary>To every connection of this user: the tab in <paramref name="fromChannelId"/> switches channel.</summary>
     Task VoiceMovedAsync(Guid userId, Guid fromChannelId, Guid toChannelId);
 
+    /// <summary>To every connection of these users: a group would keep someone who was demoted.</summary>
+    Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry);
+
     /// <summary>Starts or stops this guild's events on the user's connections that are already open.</summary>
     Task JoinGuildAsync(Guid userId, Guid guildId);
     Task LeaveGuildAsync(Guid userId, Guid guildId);

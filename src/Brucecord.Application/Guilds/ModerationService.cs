@@ -2,6 +2,7 @@ using System.Text.Json;
 using Brucecord.Application.Common;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Brucecord.Application.Guilds;
 
@@ -11,8 +12,12 @@ public record VoiceAccess(VoiceGrants Grants);
 /// <summary>`Applied` false: saved, but the voice server couldn't be reached yet. The sweep retries.</summary>
 public record MemberUpdateResult(MemberDto Member, bool Applied);
 
-public record AuditLogEntryDto(Guid Id, Guid ActorId, string Action, Guid? TargetUserId, Guid? ChannelId,
-    string? Reason, JsonElement Changes, DateTime CreatedAt);
+public record AuditLogEntryDto(Guid Id, Guid GuildId, Guid ActorId, string Action, Guid? TargetUserId, Guid? ChannelId,
+    string? Reason, JsonElement Changes, DateTime CreatedAt)
+{
+    public static AuditLogEntryDto From(AuditLogEntry e) => new(e.Id, e.GuildId, e.ActorId, e.Action, e.TargetUserId,
+        e.ChannelId, e.Reason, JsonSerializer.Deserialize<JsonElement>(e.Changes), e.CreatedAt);
+}
 
 /// <summary>`FromChannelId`: which of their calls to move.</summary>
 public record MoveMemberRequest(Guid FromChannelId, Guid ToChannelId);
@@ -35,8 +40,10 @@ public interface IModerationRepository
     /// <summary>Those of <paramref name="channelIds"/> that belong to this guild.</summary>
     Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds);
     void AddAudit(AuditLogEntry entry);
-    /// <summary>Newest first. <paramref name="limitedTo"/>: only voice actions and this person's own.</summary>
-    Task<List<AuditLogEntry>> ListAuditAsync(Guid guildId, AuditQuery query, Guid? limitedTo, int limit, CancellationToken ct = default);
+    /// <summary>Newest first.</summary>
+    Task<List<AuditLogEntry>> ListAuditAsync(Guid guildId, AuditQuery query, int limit, CancellationToken ct = default);
+    /// <summary>Who may see the audit log right now. Always reads the database.</summary>
+    Task<List<Guid>> ListModeratorsAsync(Guid guildId);
     Task<int> DeleteAuditBeforeAsync(DateTime cutoff, CancellationToken ct = default);
     Task<MemberRestriction?> FindRestrictionAsync(Guid guildId, Guid userId, CancellationToken ct = default);
     void AddRestriction(MemberRestriction restriction);
@@ -60,8 +67,6 @@ public static class AuditActions
     public const string Move = "member.voice_move";
     public const string Kick = "member.kick";
     public const string RoleUpdate = "member.role_update";
-
-    public static readonly string[] Voice = [Mute, Unmute, Deafen, Undeafen, RoomMute, RoomUnmute, Disconnect, Move];
 }
 
 /// <summary>
@@ -75,9 +80,11 @@ public class ModerationService(
     PresenceService presence,
     VoiceEnforcer voice,
     VoiceMover mover,
-    UserLocks locks)
+    UserLocks locks,
+    ILogger<ModerationService> logger)
 {
     private const int AuditPage = 50;
+    private readonly List<AuditLogEntry> _unannounced = [];
 
     /// <summary>Nickname (self or Moderator+), role (Admin+), server mute/deafen (Moderator+).</summary>
     public async Task<MemberUpdateResult> UpdateMemberAsync(Guid actorId, Guid guildId, Guid targetId,
@@ -124,7 +131,7 @@ public class ModerationService(
             }
         }
 
-        var changed = await repo.SaveChangesAsync(ct) > 0;
+        var changed = await SaveAsync(ct) > 0;
         var applied = !flagsSent
             || await voice.ApplyFlagsLockedAsync(targetId, guildId, target.IsServerMuted, target.IsServerDeafened);
         var dto = await ToDtoAsync(target);
@@ -150,7 +157,7 @@ public class ModerationService(
             if (existing is null) moderation.AddRoomMute(new ChannelRestriction { ChannelId = channelId, UserId = targetId });
             else moderation.RemoveRoomMute(existing);
             Log(actor, target, muted ? AuditActions.RoomMute : AuditActions.RoomUnmute, reason, new { channel = channel.Name }, channelId);
-            await repo.SaveChangesAsync(ct);
+            await SaveAsync(ct);
         }
         // Applied even when nothing changed, so repeating a request retries it.
         return new RoomMuteResult(muted, await voice.ApplyRoomMuteLockedAsync(targetId, channelId, muted));
@@ -168,7 +175,7 @@ public class ModerationService(
             var channel = await repo.FindChannelAsync(channelId, CancellationToken.None);
             Log(actor, target, AuditActions.Disconnect, reason, new { channel = channel?.Name }, channelId);
         }
-        await repo.SaveChangesAsync(CancellationToken.None);
+        await SaveAsync(CancellationToken.None);
         if (!complete) throw new AppException(502, "The voice server can't be reached. They may still be in the call.");
         if (ended.Count == 0) throw new AppException(409, "That person isn't in a voice channel here.");
     }
@@ -208,7 +215,7 @@ public class ModerationService(
             var outcome = await mover.FinishAsync(move);
             Log(actor, target, AuditActions.Move, reason,
                 new { from = from.Name, to = to.Name, outcome = outcome.ToString().ToLowerInvariant() }, fromId);
-            await repo.SaveChangesAsync(CancellationToken.None);
+            await SaveAsync(CancellationToken.None);
             return outcome;
         }
         finally
@@ -244,16 +251,14 @@ public class ModerationService(
         await RemoveAsync(member, "left", ct);
     }
 
-    /// <summary>§10.2: Admin+ sees everything; a Moderator sees voice actions and their own.</summary>
+    /// <summary>§10.2: Moderator+ sees everything.</summary>
     public async Task<List<AuditLogEntryDto>> ListAuditAsync(Guid actorId, Guid guildId, AuditQuery query, CancellationToken ct = default)
     {
         var actor = await repo.FindMembershipAsync(guildId, actorId, ct);
         if (actor is null || !GuildPerms.AtLeast(actor.Role, GuildRole.Moderator))
             throw new AppException(403, "Only Moderator+ can view the audit log.");
-        var limitedTo = GuildPerms.AtLeast(actor.Role, GuildRole.Admin) ? (Guid?)null : actorId;
-        var entries = await moderation.ListAuditAsync(guildId, query, limitedTo, AuditPage, ct);
-        return entries.Select(e => new AuditLogEntryDto(e.Id, e.ActorId, e.Action, e.TargetUserId, e.ChannelId,
-            e.Reason, JsonSerializer.Deserialize<JsonElement>(e.Changes), e.CreatedAt)).ToList();
+        var entries = await moderation.ListAuditAsync(guildId, query, AuditPage, ct);
+        return entries.Select(AuditLogEntryDto.From).ToList();
     }
 
     // ---- helpers ----
@@ -286,7 +291,7 @@ public class ModerationService(
             });
         var dto = member.ToDto("Offline");
         repo.RemoveMembership(member);
-        await repo.SaveChangesAsync(ct);
+        await SaveAsync(ct);
 
         await gateway.MemberRemovedAsync(guildId, dto); // they hear this too, and nothing after it
         await gateway.LeaveGuildAsync(userId, guildId);
@@ -304,11 +309,33 @@ public class ModerationService(
     {
         var changes = new Dictionary<string, object?> { ["actor"] = NameOf(actor), ["target"] = NameOf(target) };
         foreach (var p in details?.GetType().GetProperties() ?? []) changes[p.Name] = p.GetValue(details);
-        moderation.AddAudit(new AuditLogEntry
+        var entry = new AuditLogEntry
         {
             GuildId = target.GuildId, ActorId = actor.UserId, Action = action, TargetUserId = target.UserId,
             ChannelId = channelId, Reason = reason, Changes = JsonSerializer.Serialize(changes),
-        });
+        };
+        moderation.AddAudit(entry);
+        _unannounced.Add(entry);
+    }
+
+    /// <summary>Saves, then shows the new entries to whoever is Moderator+ at that moment. Use this, not SaveChanges.</summary>
+    private async Task<int> SaveAsync(CancellationToken ct)
+    {
+        var saved = await repo.SaveChangesAsync(ct);
+        foreach (var entry in _unannounced)
+        {
+            try
+            {
+                await gateway.AuditEntryCreatedAsync(await moderation.ListModeratorsAsync(entry.GuildId), AuditLogEntryDto.From(entry));
+            }
+            catch (Exception e)
+            {
+                // It is saved, so a reload shows it. The action itself must still be carried out.
+                logger.LogWarning(e, "Announcing audit entry {Id} failed", entry.Id);
+            }
+        }
+        _unannounced.Clear();
+        return saved;
     }
 
     private static string NameOf(GuildMember m) => m.Nickname ?? m.User.DisplayName ?? m.User.Username;

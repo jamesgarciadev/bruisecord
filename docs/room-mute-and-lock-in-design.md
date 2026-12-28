@@ -1,6 +1,6 @@
 # Room Mute, moderation log channel and Lock In
 
-Status: from the owner's request (@claude, 2026-12-28). **Parts F and D are built; E is not.**
+Status: from the owner's request (@claude, 2026-12-28). **Parts F, D and E are built.**
 Builds on `docs/moderation-design.md`; its rules (database decides, LiveKit enforces, per-person lock) apply here too.
 
 ## Who can silence whom

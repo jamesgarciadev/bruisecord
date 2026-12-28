@@ -37,6 +37,7 @@ export interface MemberDto {
 
 /** A moderation log entry (§10.7). `changes` keeps the names as they were at the time. */
 export interface AuditLogEntryDto {
+  guildId: string
   id: string; actorId: string; action: string; targetUserId: string | null; channelId: string | null
   reason: string | null; changes: Record<string, string | null>; createdAt: string
 }

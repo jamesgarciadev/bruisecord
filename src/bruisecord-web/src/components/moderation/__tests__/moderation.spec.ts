@@ -7,7 +7,7 @@ import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
 import NoticeToast from '@/components/moderation/NoticeToast.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
-import type { AuditLogEntryDto, MemberDto } from '@/lib/api'
+import type { MemberDto } from '@/lib/api'
 import { useNoticesStore } from '@/stores/notices'
 
 interface Call {
@@ -207,25 +207,14 @@ describe('KickDialog', () => {
 })
 
 describe('ServerSettings', () => {
-  const entry = (n: number, over: Partial<AuditLogEntryDto> = {}): AuditLogEntryDto => ({
-    id: `e${n}`,
-    actorId: 'me',
-    action: 'member.server_mute',
-    targetUserId: 'ann',
-    channelId: null,
-    reason: null,
-    changes: { actor: 'Me', target: 'Ann' },
-    createdAt: '2026-01-01T00:00:00Z',
-    ...over,
-  })
-  const open = (actor: string, tab: 'members' | 'log', members: MemberDto[] = []) =>
+  const open = (actor: string, members: MemberDto[]) =>
     mount(ServerSettings, {
-      props: { guildId: 'g1', guildName: 'Test', me: me(actor), members, tab },
+      props: { guildId: 'g1', guildName: 'Test', me: me(actor), members },
       global: { stubs: { teleport: true } },
     })
 
   it('lets a role be changed only where it is allowed', async () => {
-    const w = open('Admin', 'members', [
+    const w = open('Admin', [
       me('Admin'),
       member(),
       member({ userId: 'bob', role: 'Admin' }),
@@ -241,53 +230,11 @@ describe('ServerSettings', () => {
 
   it('puts the old role back when the change is refused', async () => {
     reply = () => ({ status: 403, body: { detail: 'No.' } })
-    const w = open('Admin', 'members', [member()])
+    const w = open('Admin', [member()])
     await w.find('select').setValue('Moderator')
     await flushPromises()
     expect(w.find('select').element.value).toBe('Member')
     expect(notice()).toBe('No.')
-  })
-
-  it('tells the log as sentences, with reasons', async () => {
-    reply = () => ({
-      status: 200,
-      body: [
-        entry(1, { reason: 'too loud' }),
-        entry(2, { action: 'member.role_update', changes: { actor: 'Me', target: 'Ann', before: 'Member', after: 'Admin' } }),
-        entry(3, { action: 'member.voice_disconnect', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
-        entry(4, { action: 'member.something_new' }),
-        entry(5, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'moved' } }),
-        entry(6, { action: 'member.voice_move', changes: { actor: 'Me', target: 'Ann', from: 'A', to: 'B', outcome: 'left' } }),
-        entry(7, { action: 'member.room_mute', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
-        entry(8, { action: 'member.room_unmute', changes: { actor: 'Me', target: 'Ann', channel: 'General' } }),
-      ],
-    })
-    const w = open('Moderator', 'log')
-    await flushPromises()
-    const rows = w.findAll('li').map((l) => l.text())
-    expect(rows[0]).toContain('Me server-muted Ann')
-    expect(rows[0]).toContain('too loud')
-    expect(rows[1]).toContain("Me changed Ann's role from Member to Admin")
-    expect(rows[2]).toContain('Me disconnected Ann from General')
-    expect(rows[3]).toContain('Me: member.something_new (Ann)')
-    expect(rows[4]).toContain('Me moved Ann from A to B')
-    expect(rows[5]).toContain("Me tried to move Ann from A to B (they left but didn't arrive)")
-    expect(rows[6]).toContain('Me muted Ann in General')
-    expect(rows[7]).toContain('Me lifted the room mute of Ann in General')
-  })
-
-  it('loads older entries from where it left off', async () => {
-    reply = (c) => ({
-      status: 200,
-      body: c.path.includes('before=') ? [entry(50)] : Array.from({ length: 50 }, (_, i) => entry(i)),
-    })
-    const w = open('Moderator', 'log')
-    await flushPromises()
-    await w.find('[data-test="older"]').trigger('click')
-    await flushPromises()
-    expect(calls[1]?.path).toBe('/api/guilds/g1/audit-log?before=e49')
-    expect(w.findAll('li')).toHaveLength(51)
-    expect(w.find('[data-test="older"]').exists()).toBe(false)
   })
 })
 

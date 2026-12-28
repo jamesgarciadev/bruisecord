@@ -27,6 +27,8 @@ export type GatewayEvents = {
   'channel.deleted': { id: string; guildId: string }
   'presence.updated': { userId: string; presence: string; customStatusText: string | null }
   'voice.state.updated': import('@/lib/api').VoiceStateDto
+  /** Only sent to those who are Moderator or higher at that moment. */
+  'audit.entry.created': import('@/lib/api').AuditLogEntryDto
   /** The tab in `fromChannelId` switches to `toChannelId`; others ignore it. */
   'voice.moved': { fromChannelId: string; toChannelId: string }
   /** 'disconnected' (by a moderator) | 'kicked' | 'left' | 'channel_deleted' */

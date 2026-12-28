@@ -383,7 +383,7 @@ public class ModerationTests
     // ---- M9 ----
 
     [Fact]
-    public async Task M9_a_moderator_sees_voice_actions_and_their_own_only()
+    public async Task L2_a_moderator_sees_every_entry_and_a_member_none()
     {
         var g = await _w.NewGuild(GuildRole.Moderator, GuildRole.Member, GuildRole.Admin);
         var (mod, member, admin) = (g.Members[0], g.Members[1], g.Members[2]);
@@ -391,9 +391,8 @@ public class ModerationTests
         await _w.Patch(admin, g, member, new { role = "Moderator" });
         await _w.Kick(admin, g, member);
 
-        Assert.Equal(["member.server_mute"], (await _w.Audit(mod, g)).Select(e => e.GetProperty("action").GetString()));
-        Assert.Equal(3, (await _w.Audit(admin, g)).Count);
-        Assert.Empty(await _w.Audit(mod, g, "?action=member.kick"));
+        foreach (var reader in new[] { mod, admin, g.Owner })
+            Assert.Equal(["member.kick", "member.role_update", "member.server_mute"], (await _w.Audit(reader, g)).Select(e => e.GetProperty("action").GetString()));
         Assert.Equal(403, (int)(await _w.Client(await _w.Join(g.Id)).GetAsync($"/api/guilds/{g.Id}/audit-log")).StatusCode);
     }
 

@@ -27,10 +27,9 @@ public class EfModerationRepository(BrucecordDbContext db) : IModerationReposito
 
     public void AddAudit(AuditLogEntry entry) => db.AuditLogEntries.Add(entry);
 
-    public async Task<List<AuditLogEntry>> ListAuditAsync(Guid guildId, AuditQuery query, Guid? limitedTo, int limit, CancellationToken ct = default)
+    public async Task<List<AuditLogEntry>> ListAuditAsync(Guid guildId, AuditQuery query, int limit, CancellationToken ct = default)
     {
         var q = db.AuditLogEntries.AsNoTracking().Where(e => e.GuildId == guildId);
-        if (limitedTo is { } me) q = q.Where(e => e.ActorId == me || AuditActions.Voice.Contains(e.Action));
         if (query.Actor is { } actor) q = q.Where(e => e.ActorId == actor);
         if (query.Action is { } action) q = q.Where(e => e.Action == action);
         if (query.ChannelId is { } channel) q = q.Where(e => e.ChannelId == channel);
@@ -43,6 +42,10 @@ public class EfModerationRepository(BrucecordDbContext db) : IModerationReposito
         }
         return await q.OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id).Take(limit).ToListAsync(ct);
     }
+
+    public Task<List<Guid>> ListModeratorsAsync(Guid guildId) =>
+        db.GuildMembers.Where(m => m.GuildId == guildId && m.Role >= GuildRole.Moderator && m.User.DisabledAt == null)
+            .Select(m => m.UserId).ToListAsync();
 
     public Task<int> DeleteAuditBeforeAsync(DateTime cutoff, CancellationToken ct = default) =>
         db.AuditLogEntries.Where(e => e.CreatedAt < cutoff).ExecuteDeleteAsync(ct);

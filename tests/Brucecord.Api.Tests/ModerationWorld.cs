@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Brucecord.Api.Realtime;
+using System.Reflection;
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
 using Brucecord.Application.Voice;
@@ -55,6 +57,8 @@ public class ModerationWorld : IAsyncLifetime
                 s.AddSingleton<IVoiceRoomAdmin>(Voice);
                 s.RemoveAll<VoiceMoveTimings>();
                 s.AddSingleton(Timings);
+                s.RemoveAll<IRealtimeGateway>();
+                s.AddSingleton(sp => FlakyGateway.Around(ActivatorUtilities.CreateInstance<SignalRRealtimeGateway>(sp)));
                 s.RemoveAll<IVoiceLiveStore>();
                 s.AddSingleton<IVoiceLiveStore>(sp => Live = new FlakyLiveStore(ActivatorUtilities.CreateInstance<RedisVoiceLiveStore>(sp)));
                 // The periodic sweep is called by the tests that need it.
@@ -247,7 +251,7 @@ public sealed class TestGateway : IAsyncDisposable
     [
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
-        "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved",
+        "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
     ];
 
     private readonly HubConnection _hub;
@@ -270,6 +274,25 @@ public sealed class TestGateway : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _hub.DisposeAsync();
+}
+
+/// <summary>The real gateway, whose announcements of audit entries can be made to fail.</summary>
+public class FlakyGateway : DispatchProxy
+{
+    public static bool FailAudit { get; set; }
+    private IRealtimeGateway _real = null!;
+
+    public static IRealtimeGateway Around(IRealtimeGateway real)
+    {
+        var proxy = Create<IRealtimeGateway, FlakyGateway>();
+        ((FlakyGateway)(object)proxy)._real = real;
+        return proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+        FailAudit && method!.Name == nameof(IRealtimeGateway.AuditEntryCreatedAsync)
+            ? Task.FromException(new InvalidOperationException("test"))
+            : method!.Invoke(_real, args);
 }
 
 /// <summary>The real Redis store, whose removals can be made to fail.</summary>

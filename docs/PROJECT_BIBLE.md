@@ -428,6 +428,7 @@ getUserMedia → MediaStreamSource → GainNode(input volume) → AnalyserNode(l
 | `UserPanel` | Bottom-left: avatar + status dot, display name + username, mute, deafen, settings buttons |
 | `ChannelHeader` | Channel icon + name + topic; for voice: layout toggle, member list toggle |
 | `VoiceView` | Video grid, focus mode, stream tiles, bottom control bar (camera, share, activities-free, soundboard, mute, disconnect) |
+| `ModLog` | The mod-log: the audit log, newest first and live |
 | `VoiceRoster` | Everyone in the voice channel, each with a `VolumeBar`, why they are silent, and the Lock In picker |
 | `VolumeBar` | Mute icon, number, slider: one person's volume or one Lock In group's |
 | `LockInBars` | The two Lock In volumes, in view in every channel while it is on |
@@ -509,6 +510,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member, with `guildId`, `serverMuted`, `serverDeafened` | Guild |
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
 | `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
+| `audit.entry.created` | AuditLogEntry, with `guildId` | Whoever is Moderator+ at that moment, looked up in the database for each entry |
 | `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
 | `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
 | `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
@@ -615,7 +617,7 @@ Owner (3)  >  Admin (2)  >  Moderator (1)  >  Member (0)
 | Promote/demote Moderator | | | ✅ | ✅ |
 | Promote/demote Admin | | | | ✅ |
 | Edit guild name/icon, manage invites | | | ✅ | ✅ |
-| View audit log | | ✅ (own actions + voice) | ✅ | ✅ |
+| View audit log | | ✅ | ✅ | ✅ |
 | Delete guild, transfer ownership | | | | ✅ |
 
 ### 10.3 Channel controls (the toolkit)
@@ -706,7 +708,7 @@ The computed set is used both by the API (every action) and when minting the Liv
 
 `Action` values: `member.server_mute`, `member.server_unmute`, `member.server_deafen`, `member.server_undeafen`, `member.room_mute`, `member.room_unmute`, `member.voice_disconnect`, `member.voice_move`, `member.kick`, `member.role_update`, `channel.create`, `channel.update`, `channel.delete`, `channel.lock`, `channel.unlock`, `channel.override_update`, `channel.moderator_add`, `channel.moderator_remove`, `channel.mute_all`, `channel.move_all`, `channel.clear`, `message.delete`, `soundboard.sound_create`, `soundboard.sound_delete`.
 
-Viewable in **Server Settings → Audit Log** with filters by actor, action, channel. Retention 90 days.
+Viewable in the read-only **mod-log** entry at the top of the channel list, Moderator+ only, updated live. It is a view of the log, not a stored channel: nobody can write in, edit or delete it. The API can filter by actor, action and channel. Retention 90 days.
 
 ### 10.8 Moderation UI
 - **UserContextMenu** (right-click a user in voice): Server Mute · Server Deafen · Stop Camera · Stop Stream · Move To ▸ (channel list) · Disconnect · Kick (Admin+) · Roles ▸ (Admin+). Items the actor can't use are hidden, not disabled.
