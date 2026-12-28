@@ -2438,6 +2438,9 @@ describe('push-to-talk in the Windows app', () => {
       expect(room('A').micLive).toBe(false)
     }
     expect(toApp.at(-1)).toBe('muted')
+    toPage({ type: 'mute' }) // says nothing: rather silent
+    await tick()
+    expect(voice.micMuted).toBe(true)
     mute(false)
     mute(false)
     await tick()

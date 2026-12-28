@@ -54,6 +54,27 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet test tests/Brucecord.Desktop.Tests -c Release --blame-hang --blame-hang-timeout 3m --blame-hang-dump-type none
 
+  # Installs, updates and removes the Windows app for real, which must not happen on anyone's own PC.
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build two versions
+        shell: pwsh
+        run: |
+          foreach ($v in '0.1.0', '0.2.0') { ./src/Brucecord.Desktop/installer/build.ps1 -Version $v -Output "$env:RUNNER_TEMP/setup" }
+      - name: Install, update, remove
+        shell: pwsh
+        run: |
+          $env:MIST_SETUP_OLD = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
+          $env:MIST_SETUP_NEW = "$env:RUNNER_TEMP/setup/Mist-Setup-0.2.0.exe"
+          dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
+
   rust:
     runs-on: ubuntu-latest
     defaults:

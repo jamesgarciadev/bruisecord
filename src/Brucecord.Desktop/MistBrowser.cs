@@ -9,8 +9,11 @@ namespace Brucecord.Desktop;
 /// <summary>Shows the page of one server and keeps it there. Everything it may do is decided here.</summary>
 public sealed class MistBrowser : IDisposable
 {
-    /// <summary>In the user agent, so that the page knows it is in the app. Not a proof of anything.</summary>
-    public const string Mark = "MistWindows/1";
+    /// <summary>
+    /// In the user agent, so that the page knows it is in the app, and in which version: a page that needs a newer one can
+    /// say so. Not a proof of anything.
+    /// </summary>
+    public static readonly string Mark = "MistWindows/" + typeof(MistBrowser).Assembly.GetName().Version!.ToString(3);
     private const string Blank = "about:blank";
     private const string Restart = "The page stopped working. Close Mist and start it again.";
 

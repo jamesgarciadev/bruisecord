@@ -134,7 +134,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
     {
         b.Open(_mist);
         Assert.Equal("", await seen.Result());
-        Assert.EndsWith(MistBrowser.Mark, await Js(b, "navigator.userAgent"));
+        Assert.Matches(@" MistWindows/\d+\.\d+\.\d+$", await Js(b, "navigator.userAgent"));
     });
 
     [Fact]

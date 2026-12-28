@@ -52,7 +52,15 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - Leave call doesn't depend on the page: if the call isn't over 3 seconds later, the app reloads the page. A page that is frozen and still there 5 seconds after it had to go has its process ended; the same goes for changing server.
   - If a call ends by itself while the window is closed, a Windows notification says "Your call ended".
   - The page can open the key window only while Mist is showing, not from behind a closed or minimised window.
-- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk (both passed on the real pages in the test copy, `RealPagesTests`) and the icon near the clock (not on the real pages yet).** Not yet: installer, updates.
+- **The installer** (@claude, 2026-12-29): one file, built with `src/Brucecord.Desktop/installer/build.ps1` (Inno Setup).
+  - No administrator rights: for one user, in `%LOCALAPPDATA%\Programs\Mist`. .NET is inside; WebView2 is installed if it is missing.
+  - Over a running Mist, also one that is only near the clock: `Mist.exe --quit` asks it to quit, and it asks the user first if there is a call. If they stay, nothing is changed.
+  - Uninstalling asks whether to delete the saved login too; the default is to keep it.
+  - Starting with Windows is off, and turned on in the app's menu. Uninstalling removes it.
+  - The app's version goes up with every release and is in its user agent (`MistWindows/0.1.0`), so that a page can say that the app is too old.
+  - Tested by installing, updating and removing it on GitHub's throwaway machines (`InstallTests`, CI job `installer`), never on anyone's own PC. Not covered there: a PC without WebView2.
+  - Not signed yet, so Windows warns. No automatic updates yet; they come before friends get the app.
+- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen, push-to-talk, the icon near the clock (all passed on the real pages in the test copy) and the installer.** Not yet: updates, signing.
 
 ### Android (ADR-014 amendment, approved by @claude and the owner)
 

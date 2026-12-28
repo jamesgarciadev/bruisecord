@@ -7,7 +7,12 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>Mist</AssemblyName>
     <RootNamespace>Brucecord.Desktop</RootNamespace>
+    <!-- Goes up with every release. The app tells it to the page (MistBrowser.Mark). -->
     <Version>0.1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationIcon>mist.ico</ApplicationIcon>
+    <Product>Mist</Product>
+    <AssemblyTitle>Mist</AssemblyTitle>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -15,6 +20,10 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="mist.ico" LogicalName="mist.ico" />
   </ItemGroup>
 
   <!-- The package always adds its WPF half too, which conflicts with a project that doesn't use WPF. -->

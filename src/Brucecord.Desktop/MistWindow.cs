@@ -19,7 +19,7 @@ public class MistWindow : Form
     private readonly Panel _ask = new() { Dock = DockStyle.Fill, BackColor = Back };
     private readonly Label _message = new() { Dock = DockStyle.Top, AutoSize = false, Height = 44, Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, BackColor = Field, ForeColor = Text1, Font = new Font("Segoe UI", 9), Visible = false };
     private readonly System.Windows.Forms.Timer _hide = new() { Interval = 10_000 };
-    private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…"), _key = new("Push-to-talk key…");
+    private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…"), _key = new("Push-to-talk key…"), _start = new("Start with Windows");
     private readonly PushToTalk _pushToTalk;
     private KeyWindow? _keyWindow;
     private readonly System.Windows.Forms.Timer _settle = new() { Interval = 10_000 }; // moving to another channel is not the end of a call
@@ -29,8 +29,10 @@ public class MistWindow : Form
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
     /// <param name="options">For tests.</param>
     /// <param name="isDown">For tests.</param>
-    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null, Func<Keys, bool>? isDown = null)
+    /// <param name="startWithWindows">For tests.</param>
+    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null, Func<Keys, bool>? isDown = null, StartWithWindows? startWithWindows = null)
     {
+        startWithWindows ??= new StartWithWindows();
         _options = options;
         _folder = folder;
         _store = new ServerStore(folder);
@@ -39,6 +41,7 @@ public class MistWindow : Form
         Inform = message => MessageBox.Show(this, message, "Mist", MessageBoxButtons.OK, MessageBoxIcon.Information);
         Text = "Mist";
         BackColor = Back;
+        using (var icon = typeof(MistWindow).Assembly.GetManifestResourceStream("mist.ico")!) Icon = new Icon(icon);
         ClientSize = new Size(1280, 800);
         MinimumSize = new Size(400, 500);
         StartPosition = FormStartPosition.CenterScreen;
@@ -50,7 +53,10 @@ public class MistWindow : Form
         _ask.Controls.Add(middle);
 
         var menu = new MenuStrip();
-        menu.Items.Add(new ToolStripMenuItem("Mist", null, _key, _reload, _change));
+        var items = new ToolStripMenuItem("Mist", null, _key, _start, _reload, _change);
+        items.DropDownOpening += (_, _) => _start.Checked = startWithWindows.On;
+        _start.Click += (_, _) => startWithWindows.On = !startWithWindows.On;
+        menu.Items.Add(items);
         MainMenuStrip = menu;
         Controls.AddRange([_browser.View, _ask, _message, menu]);
 
@@ -145,11 +151,13 @@ public class MistWindow : Form
         Activate();
     }
 
-    public void Quit()
+    /// <summary>False if the user wants to stay in the call.</summary>
+    public bool Quit()
     {
-        if (InCall && !Confirm("Quit Mist?\n\nYour call ends.")) return;
+        if (InCall && !Confirm("Quit Mist?\n\nYour call ends.")) return false;
         _quitting = true;
         Close();
+        return true;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
