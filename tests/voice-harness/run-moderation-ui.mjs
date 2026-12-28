@@ -2,7 +2,7 @@
 //
 //   node tests/voice-harness/run-moderation-ui.mjs https://localhost:5173 [screenshot-dir]
 //
-// Needs the web page, API and LiveKit running, and Edge (Windows). Opens no window: Edge runs headless
+// Needs the web page, API and LiveKit running, and Edge (Windows). Opens no window and makes no sound: Edge runs headless, muted,
 // with a fake microphone. The first run signs up four accounts and keeps them in creds-ui.json (git-ignored);
 // each run makes a new server and deletes it. Uses all 5 logins a minute the API allows, so leave a minute
 // between runs. It checks what each person sees, NOT whether anyone can hear anything (that is M11/M12).
@@ -67,7 +67,7 @@ function send(method, params = {}, sessionId) {
 }
 async function startBrowser() {
   edge = spawn(EDGE, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--ignore-certificate-errors', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', 'about:blank',
   ], { stdio: 'ignore' })
   let port

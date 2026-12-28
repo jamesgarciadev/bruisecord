@@ -223,6 +223,7 @@ async function startClient(u, token, channelId) {
   const proc = spawn(EDGE, [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
+    '--mute-audio', // silent on the owner's speakers
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-session-crashed-bubble',
