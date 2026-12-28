@@ -1,6 +1,6 @@
 # Shared Lock In
 
-Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. Nothing here is built yet.
+Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. **Only "Boost to 150" is built.**
 Extends part F of `docs/room-mute-and-lock-in-design.md`, which is live and changes only the starter's own hearing.
 
 ## What the owner asked for
@@ -123,7 +123,10 @@ server part, because it also improves today's Lock In.
   can't go louder than 1.
 - **Up to 100%: exactly today's path.** Above it: play that person through a Web Audio gain with a limiter after it, so
   loud moments don't crackle, and mute their audio element. Switch back when the result is 100% or less.
-- Never both at once (doubled sound), and never neither. If the audio context isn't running, or can't use the chosen
+- Measured in Edge: up to about 65% of full scale a voice comes out exactly 1.5 times as loud. Above that the limiter
+  holds it just under full scale, so someone already at the maximum stays practically as loud as at 100.
+- Boosted sound has its own audio context, so choosing its output device doesn't move the chimes. One source per track.
+- Never both at once (doubled sound), and never neither: the new path starts before the old one stops. If the audio context isn't running, or can't use the chosen
   output device, stay on the element at 100%.
 - The `volumechange` guard (F8, F9) must also expect `muted` while someone is boosted. Deafen and every mute silence the
   boosted path too.
@@ -137,6 +140,8 @@ Tests, failing first:
 - **B4** Context suspended, or output device not supported: still heard, at 100%.
 - **B5** Leaving, ending Lock In or the person leaving removes their gain and leaves nothing playing.
 - **B6** A saved level above 100 survives a reload. The bar shows it.
+- **B7** Crossing 100 in either direction, with a `volumechange` in the middle of the switch: never a moment without
+  sound, and the guard doesn't undo it. One saved state per person drives both.
 
 ## Order
 

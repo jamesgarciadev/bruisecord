@@ -4,7 +4,7 @@ import { computed } from 'vue'
 
 import VolumeBar from '@/components/voice/VolumeBar.vue'
 import type { ParticipantView } from '@/lib/participants'
-import { useLockInStore, type LockInGroup } from '@/stores/lockIn'
+import { MAX_GROUP_VOLUME, useLockInStore, type LockInGroup } from '@/stores/lockIn'
 
 const props = defineProps<{ participants: ParticipantView[] }>()
 const lockIn = useLockInStore()
@@ -26,6 +26,7 @@ const groups = computed(() => [
           class="min-w-0 flex-1"
           :label="g.label.toLowerCase()"
           :level="lockIn.bars[g.id].volume"
+          :max="MAX_GROUP_VOLUME"
           :muted="lockIn.bars[g.id].muted"
           @level="lockIn.setVolume(g.id, $event)"
           @toggle-mute="lockIn.toggleMute(g.id)"

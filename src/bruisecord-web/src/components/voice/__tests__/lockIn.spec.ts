@@ -122,6 +122,8 @@ describe('VoiceRoster', () => {
     const audio = useAudioStore()
     const w = roster()
     expect(w.findAllComponents(VolumeBar)).toHaveLength(3)
+    expect(w.findAll('input[type=range]').map((x) => x.attributes('max'))).toEqual(['100', '100', '100'])
+    expect(w.find('[data-mark]').exists()).toBe(false)
     await row(w, 'Ann').find('input[type=range]').setValue('40')
     expect(audio.participantVolume('ann')).toBe(0.4)
     await button(w, 'Mute Ann for you').trigger('click')
@@ -153,6 +155,19 @@ describe('LockInBars', () => {
     expect(lockIn.bars.others).toEqual({ volume: 0.45, muted: false })
     await chosen!.find('button').trigger('click')
     expect(lockIn.bars.chosen).toEqual({ volume: 1, muted: true })
+  })
+
+  it('B6: both go to 150 with a mark at 100, and show a saved level above it', async () => {
+    const lockIn = useLockInStore()
+    lockIn.start(['ann'])
+    lockIn.setVolume('chosen', 1.35)
+    const w = bars()
+    const sliders = w.findAll<HTMLInputElement>('input[type=range]')
+    expect(sliders.map((x) => x.attributes('max'))).toEqual(['150', '150'])
+    expect(w.findAll('[data-mark]')).toHaveLength(2)
+    expect([w.find('output').text(), sliders[0]!.element.value]).toEqual(['135', '135'])
+    await sliders[1]!.setValue('150')
+    expect(lockIn.bars.others).toEqual({ volume: 1.5, muted: false })
   })
 
   it('says when none of the chosen are here, and stays on', async () => {

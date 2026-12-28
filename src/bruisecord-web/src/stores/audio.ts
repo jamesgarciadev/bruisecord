@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-import { useLockInStore } from '@/stores/lockIn'
+import { MAX_GROUP_VOLUME, useLockInStore } from '@/stores/lockIn'
 
 // Central audio settings store (Phase 2 voice). Ported from
 // reference/legacy-voice/web/lib/audioSettings.ts — same localStorage key, same
@@ -138,10 +138,13 @@ export const useAudioStore = defineStore('audio', () => {
     delete participantVolumes.value[identity]
   }
 
-  /** Effective playback volume for one remote participant (master x per-participant x Lock In group). */
+  /**
+   * Effective playback volume for one remote participant (master x per-participant x Lock In group).
+   * Above 1 it needs a boost (lib/boost.ts), because an audio element stops at 1.
+   */
   function effectiveVolume(identity: string): number {
     if (participantMuted(identity)) return 0
-    return clamp(masterVolume.value * participantVolume(identity) * lockIn.gainFor(identity), 0, 1)
+    return clamp(masterVolume.value * participantVolume(identity) * lockIn.gainFor(identity), 0, MAX_GROUP_VOLUME)
   }
 
   function setInputDevice(deviceId: string): void {

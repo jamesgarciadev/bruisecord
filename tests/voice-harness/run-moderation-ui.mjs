@@ -100,6 +100,17 @@ class Person {
       HTMLAudioElement.prototype.play = function () {
         if (!window.__played.includes(this)) window.__played.push(this)
         return play.call(this)
+      }
+      // Boosted people play through Web Audio instead: listen in on whatever reaches the speakers there.
+      window.__taps = []
+      const connect = AudioNode.prototype.connect
+      AudioNode.prototype.connect = function (to, ...rest) {
+        if (to instanceof AudioDestinationNode) {
+          const tap = this.context.createAnalyser()
+          connect.call(this, tap)
+          window.__taps.push(tap)
+        }
+        return connect.call(this, to, ...rest)
       }` }, this.session)
     await send('Page.navigate', { url: `${base}/login` }, this.session)
   }
@@ -163,6 +174,21 @@ const voiceChannel = (name) =>
   `[...document.querySelectorAll('button')].find((e) => e.textContent.includes('🔊') && e.textContent.trim().endsWith(${JSON.stringify(name)}))`
 /** Every audio element the page has started, collected by the script added in Person.open(). */
 const sound = `(window.__played ?? []).filter((e) => e.srcObject?.active)`
+/** The loudest moment in 2.5 s of what Web Audio plays, i.e. of boosted people. */
+const boostPeak = `(async () => {
+  let peak = 0
+  for (let i = 0; i < 50; i++) {
+    for (const tap of window.__taps) {
+      const wave = new Float32Array(tap.fftSize)
+      tap.getFloatTimeDomainData(wave)
+      for (const x of wave) peak = Math.max(peak, Math.abs(x))
+    }
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  return peak
+})()`
+const slide = (label, to) => `(() => { const e = document.querySelector('input[aria-label="Volume for ${label}"]')
+  e.value = ${to}; e.dispatchEvent(new Event('input')); return e.value })()`
 /** Bob's row under a voice channel in the sidebar. */
 const inChannel = (name) =>
   `[...(${voiceChannel(name)}?.parentElement.nextElementSibling?.children ?? [])].find((e) => e.textContent.includes('Bob'))`
@@ -234,6 +260,18 @@ async function flow(alice, bob, carol) {
   await alice.js(`window.__others.muted = false`)
   await alice.sees('Lock In: muted again when LiveKit unmutes them, the chosen untouched', `window.__others.muted && !window.__picked.muted`)
   await alice.shot('lock-in')
+  check('boost: nothing goes through Web Audio at 100', (await alice.js(boostPeak)) < 0.001)
+  check('boost: the bar goes to 150', (await alice.js(slide('locked in', 150))) === '150')
+  await alice.sees('boost: his element is muted', 'window.__picked.muted')
+  const loud = await alice.js(boostPeak)
+  check('boost: and he is heard through Web Audio', loud > 0.01, `peak ${loud}`)
+  await alice.js(`window.__picked.muted = false`)
+  await alice.sees('boost: not doubled when LiveKit unmutes him', 'window.__picked.muted')
+  await alice.shot('boost')
+  await alice.js(slide('locked in', 100))
+  await alice.sees('boost: back on his element at 100', '!window.__picked.muted && window.__picked.volume === 1')
+  const after = await alice.js(boostPeak)
+  check('boost: and gone from Web Audio', after < 0.001, `peak ${after}`)
   await alice.click(`document.querySelector('button[aria-label="Mute locked in"]')`)
   await alice.sees('Lock In: muting the bar mutes him', `${sound}.every((e) => e.muted)`)
   await alice.js(`${sound}.forEach((e) => { e.muted = false })`) // what LiveKit's startAudio() does

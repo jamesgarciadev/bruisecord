@@ -6,6 +6,9 @@ import { ref, watch } from 'vue'
  * (docs/room-mute-and-lock-in-design.md, part F). It only changes what this user hears, so nothing here
  * may reach the API or LiveKit. The volumes are applied through effectiveVolume() in stores/audio.ts.
  */
+/** The two bars can make a quiet group louder than normal; nothing else can. */
+export const MAX_GROUP_VOLUME = 1.5
+
 export type LockInGroup = 'chosen' | 'others'
 
 interface Bar {
@@ -17,7 +20,7 @@ const KEY = 'bruisecord.lockIn.v1'
 const DEFAULTS = { chosen: 1, others: 0.3 }
 
 function level(v: unknown, fallback: number): number {
-  return typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_GROUP_VOLUME, Math.max(0, v)) : fallback
 }
 
 function load(): { picks: string[]; chosen: number; others: number } {

@@ -11,7 +11,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
-/** What you hear from each person, 0..1. */
+/** What you hear from each person: 1 is normal, up to 1.5 with a boost. */
 const heard = (...ids: string[]): number[] => ids.map((id) => useAudioStore().effectiveVolume(id))
 
 describe('Lock In', () => {
@@ -72,6 +72,26 @@ describe('Lock In', () => {
     expect(heard('ann')).toEqual([0])
   })
 
+  it('B2: the boost multiplies with the other volumes, stops at 150, and ends with Lock In', () => {
+    const audio = useAudioStore()
+    const lockIn = useLockInStore()
+    lockIn.start(['ann', 'bob'])
+    lockIn.setVolume('chosen', 9)
+    lockIn.setVolume('others', 1.2)
+    audio.setParticipantVolume('ann', 0.5)
+    audio.setParticipantVolume('bob', 9) // a person's own bar still stops at 100
+    expect(heard('ann', 'bob', 'cy')).toEqual([0.75, 1.5, 1.2])
+    lockIn.stop()
+    expect(heard('ann', 'bob', 'cy')).toEqual([0.5, 1, 1])
+  })
+
+  it('B6: a level above 100 survives a reload', async () => {
+    useLockInStore().setVolume('chosen', 1.35)
+    await nextTick()
+    setActivePinia(createPinia())
+    expect(useLockInStore().bars.chosen.volume).toBe(1.35)
+  })
+
   it('needs someone to focus on, at the start and throughout', () => {
     const lockIn = useLockInStore()
     lockIn.start([])
@@ -101,7 +121,7 @@ describe('Lock In', () => {
     localStorage.setItem('bruisecord.lockIn.v1', '{"picks":[1,"ann",null],"chosen":"loud","others":7}')
     const lockIn = useLockInStore()
     expect(lockIn.picks).toEqual(['ann'])
-    expect([lockIn.bars.chosen.volume, lockIn.bars.others.volume]).toEqual([1, 1])
+    expect([lockIn.bars.chosen.volume, lockIn.bars.others.volume]).toEqual([1, 1.5])
   })
 })
 

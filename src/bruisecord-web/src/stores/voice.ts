@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { DisconnectReason, RoomEvent, Track } from 'livekit-client'
 import type { RemoteParticipant, RemoteTrack, RemoteTrackPublication, Room } from 'livekit-client'
+import { createBooster, type Boost } from '@/lib/boost'
 import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
 import { startMic } from '@/lib/mic'
@@ -173,10 +174,15 @@ export const useVoiceStore = defineStore('voice', () => {
   let unlockCtx: AudioContext | null = null
   // trackSid -> attached <audio> element (+ owner identity), so we can retry play() after an
   // unlock tap and re-apply output routing / per-participant volumes live.
-  const audioEls = new Map<
-    string,
-    { el: HTMLAudioElement; identity: string; track: RemoteTrack }
-  >()
+  interface Playback {
+    el: HTMLAudioElement
+    identity: string
+    track: RemoteTrack
+    /** Whether the element should be muted: they are silenced, or `boost` plays them instead. */
+    elMuted: boolean
+    boost: Boost | null
+  }
+  const audioEls = new Map<string, Playback>()
 
   // connecting | connected | reconnecting — the user is still in the room in all three.
   const inRoom = computed(() => status.value !== 'idle' && status.value !== 'error')
@@ -226,10 +232,22 @@ export const useVoiceStore = defineStore('voice', () => {
   const volumeOf = (identity: string): number =>
     deafened.value ? 0 : audio.effectiveVolume(identity) // deafened == silent
 
-  function applyOutputTo(el: HTMLAudioElement, identity: string): void {
-    const volume = volumeOf(identity)
-    el.volume = volume
-    el.muted = volume === 0 // iPhone browsers are known to ignore `volume`, but not this
+  // Above 100 % the booster plays someone and their element is muted; otherwise the element plays them.
+  // Never neither: the new path starts before the old one stops.
+  const booster = createBooster(applyOutputToAll)
+
+  function applyOutputTo(v: Playback): void {
+    const { el } = v
+    const volume = volumeOf(v.identity)
+    const old = v.boost
+    if (volume <= 1 || !booster.canPlayOn(audio.outputDeviceId)) v.boost = null
+    else if (old) old.setGain(volume)
+    else v.boost = booster.play(v.track.mediaStreamTrack, volume)
+
+    el.volume = Math.min(1, volume)
+    v.elMuted = volume === 0 || v.boost !== null
+    el.muted = v.elMuted // iPhone browsers are known to ignore `volume`, but not this
+    if (old && !v.boost) old.stop()
     if (audio.outputDeviceId && 'setSinkId' in el) {
       const sinkEl = el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }
       void sinkEl.setSinkId(audio.outputDeviceId).catch(() => undefined)
@@ -237,7 +255,7 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   function applyOutputToAll(): void {
-    for (const v of audioEls.values()) applyOutputTo(v.el, v.identity)
+    for (const v of audioEls.values()) applyOutputTo(v)
   }
 
   function updateAudioState(): void {
@@ -322,7 +340,10 @@ export const useVoiceStore = defineStore('voice', () => {
     serverDeafened.value = false
     micBusy.value = false
     soundLocked.value = false
-    for (const v of audioEls.values()) v.el.pause() // silent even if the old room is slow to close
+    for (const v of audioEls.values()) {
+      v.el.pause() // silent even if the old room is slow to close
+      v.boost?.stop()
+    }
     audioEls.clear()
     activeSpeakers.value = new Set()
     updateAudioState()
@@ -539,8 +560,10 @@ export const useVoiceStore = defineStore('voice', () => {
       if (current !== s || track.kind !== Track.Kind.Audio) return // voice-only; video is Phase 3
       if (audioEls.get(publication.trackSid)?.track === track) return // already attached
       const el = track.attach() as HTMLAudioElement
-      audioEls.set(publication.trackSid, { el, identity: p.identity, track })
-      applyOutputTo(el, p.identity)
+      const v: Playback = { el, identity: p.identity, track, elMuted: false, boost: null }
+      audioEls.get(publication.trackSid)?.boost?.stop()
+      audioEls.set(publication.trackSid, v)
+      applyOutputTo(v)
       // B4: playback actually started — clear the tap-to-enable banner (legacy behaviour).
       el.addEventListener(
         'playing',
@@ -555,8 +578,7 @@ export const useVoiceStore = defineStore('voice', () => {
       el.addEventListener(
         'volumechange',
         ifCurrent(() => {
-          const silent = volumeOf(p.identity) === 0
-          if (el.muted !== silent) el.muted = silent
+          if (el.muted !== v.elMuted) el.muted = v.elMuted
         }),
       )
       el.play().catch((e: unknown) => {
@@ -575,6 +597,7 @@ export const useVoiceStore = defineStore('voice', () => {
     r.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
       track.detach()
       if (current !== s) return
+      audioEls.get(publication.trackSid)?.boost?.stop()
       audioEls.delete(publication.trackSid)
       updateAudioState()
     })

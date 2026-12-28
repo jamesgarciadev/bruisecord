@@ -289,12 +289,48 @@ interface Prompt {
 }
 let prompts: Prompt[] = []
 let gainNodes: Array<{ gain: { value: number } }> = []
+/** People being played through Web Audio right now. */
+let boosted: Array<{ who: unknown; gain: { value: number } }> = []
+const ctxFlags = { state: 'running', sink: 'ok' as 'ok' | 'fails' | 'missing' }
+let contexts: FakeAudioContext[] = []
 
 class FakeAudioContext {
-  state = 'running'
+  state = ctxFlags.state
+  destination = {}
+  sinkId = ''
+  setSinkId? = async (id: string): Promise<void> => {
+    if (ctxFlags.sink === 'fails') throw new Error('no such device')
+    this.sinkId = id
+  }
+  private onState: Array<() => void> = []
+  constructor() {
+    contexts.push(this)
+    if (ctxFlags.sink === 'missing') delete this.setSinkId
+  }
+  addEventListener = (_: string, fn: () => void): void => void this.onState.push(fn)
+  become(state: string): void {
+    this.state = state
+    for (const fn of this.onState) fn()
+  }
+  createDynamicsCompressor = () => {
+    const p = () => ({ value: 0 })
+    return { threshold: p(), knee: p(), ratio: p(), attack: p(), release: p(), connect: () => undefined, disconnect: () => undefined }
+  }
   resume = async (): Promise<void> => undefined
   close = async (): Promise<void> => undefined
-  createMediaStreamSource = () => ({ connect: () => undefined, disconnect: () => undefined })
+  createMediaStreamSource = (stream: { tracks?: unknown[] }) => {
+    const entry = { who: stream.tracks?.[0], gain: { value: 0 } }
+    return {
+      connect: (node: { gain: { value: number } }) => {
+        if (entry.who === undefined) return // our own mic
+        entry.gain = node.gain
+        boosted.push(entry)
+      },
+      disconnect: () => {
+        boosted = boosted.filter((b) => b !== entry)
+      },
+    }
+  }
   createGain = () => {
     const node = { gain: { value: 1 }, connect: () => undefined, disconnect: () => undefined }
     gainNodes.push(node)
@@ -342,6 +378,10 @@ beforeEach(() => {
   h.lastReport = null
   prompts = []
   gainNodes = []
+  boosted = []
+  contexts = []
+  ctxFlags.state = 'running'
+  ctxFlags.sink = 'ok'
   h.gum.mockImplementation(
     () =>
       new Promise((resolve, reject) => {
@@ -354,6 +394,7 @@ beforeEach(() => {
       }),
   )
   vi.stubGlobal('AudioContext', FakeAudioContext)
+  vi.stubGlobal('MediaStream', class { constructor(public tracks: unknown[]) {} })
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: { getUserMedia: h.gum },
@@ -1771,7 +1812,7 @@ describe('Lock In during a call', () => {
       playedAt.push([identity, el.muted ? 0 : el.volume])
     })
     el.pause = vi.fn<() => void>()
-    const track = { kind: 'audio', attach: () => el, detach: () => undefined }
+    const track = { kind: 'audio', mediaStreamTrack: identity, attach: () => el, detach: () => undefined }
     const p = { sid, identity, trackPublications: new Map(), getTrackPublication: () => undefined }
     room(channel).remoteParticipants.set(identity, p)
     room(channel).emit('participantConnected', p)
@@ -1861,6 +1902,137 @@ describe('Lock In during a call', () => {
     expect([ann.muted, bob.muted]).toEqual([true, true])
     await voice.toggleDeafen()
     expect([ann.muted, bob.muted]).toEqual([false, false])
+  })
+
+  describe('boost above 100', () => {
+    /** Each person's Web Audio gain, and whether their element is heard too. */
+    const gains = () => Object.fromEntries(boosted.map((b) => [b.who, b.gain.value]))
+    async function boostedCall() {
+      const c = await call()
+      c.lockIn.start(['ann'])
+      c.lockIn.setVolume('chosen', 1.5)
+      await tick()
+      return c
+    }
+
+    it('B1: above 100 only the gain plays; at 100 or less only the element', async () => {
+      const { lockIn, ann, bob } = await call()
+      lockIn.start(['ann'])
+      await tick()
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+      lockIn.setVolume('chosen', 1.5)
+      await tick()
+      expect([gains(), sound(ann), sound(bob)]).toEqual([{ ann: 1.5 }, 0, 0])
+      lockIn.setVolume('chosen', 1.2)
+      await tick()
+      expect([gains(), sound(ann), boosted.length]).toEqual([{ ann: 1.2 }, 0, 1]) // still one source
+      lockIn.setVolume('chosen', 1)
+      await tick()
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+    })
+
+    it('B1: everyone else can be boosted too', async () => {
+      const { lockIn, bob } = await call()
+      lockIn.start(['ann'])
+      lockIn.setVolume('others', 1.3)
+      await tick()
+      expect([gains(), sound(bob)]).toEqual([{ bob: 1.3 }, 0])
+    })
+
+    it('B2: 150 with a person at 50 is 75, which needs no boost', async () => {
+      const { ann } = await boostedCall()
+      useAudioStore().setParticipantVolume('ann', 0.5)
+      await tick()
+      expect([gains(), sound(ann)]).toEqual([{}, 0.75])
+    })
+
+    it('B3: every mute silences a boosted person, and lifting it brings the boost back', async () => {
+      const { voice, lockIn, ann } = await boostedCall()
+      const audio = useAudioStore()
+      for (const toggle of [() => voice.toggleDeafen(), () => lockIn.toggleMute('chosen'), () => audio.toggleParticipantMute('ann')]) {
+        await toggle()
+        await tick()
+        expect([gains(), sound(ann)]).toEqual([{}, 0])
+        await toggle()
+        await tick()
+        expect([gains(), sound(ann)]).toEqual([{ ann: 1.5 }, 0])
+      }
+    })
+
+    it('B3: LiveKit unmuting everyone does not play a boosted person twice', async () => {
+      const { ann } = await boostedCall()
+      await unmutedByLiveKit(ann)
+      expect([gains(), sound(ann)]).toEqual([{ ann: 1.5 }, 0])
+    })
+
+    it('B4: heard at 100 while the browser holds Web Audio back, and boosted once it runs', async () => {
+      ctxFlags.state = 'suspended'
+      const { ann } = await boostedCall()
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+      contexts.at(-1)!.become('running')
+      expect([gains(), sound(ann)]).toEqual([{ ann: 1.5 }, 0])
+      contexts.at(-1)!.become('interrupted') // a phone call on an iPhone
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+    })
+
+    it.each(['fails', 'missing'] as const)('B4: heard at 100 if the chosen speaker %s for Web Audio', async (sink) => {
+      ctxFlags.sink = sink
+      useAudioStore().setOutputDevice('headset')
+      const { ann } = await boostedCall()
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+    })
+
+    it('B4: boosted sound goes to the chosen speaker, also when that changes', async () => {
+      useAudioStore().setOutputDevice('headset')
+      await boostedCall()
+      expect([gains(), contexts.at(-1)!.sinkId]).toEqual([{ ann: 1.5 }, 'headset'])
+      useAudioStore().setOutputDevice('')
+      await tick()
+      expect([gains(), contexts.at(-1)!.sinkId]).toEqual([{ ann: 1.5 }, ''])
+      expect(contexts[0]!.sinkId).toBe('') // the one for chimes and the mic is left alone
+    })
+
+    it('B5: nothing keeps playing after the person, Lock In or the call ends', async () => {
+      const { voice, lockIn, ann } = await boostedCall()
+      lockIn.stop()
+      await tick()
+      expect([gains(), sound(ann)]).toEqual([{}, 1])
+      lockIn.start(['ann'])
+      await tick()
+      expect(gains()).toEqual({ ann: 1.5 })
+      room('A').emit('trackUnsubscribed', { detach: () => undefined }, { trackSid: 'TR_ann' })
+      expect(gains()).toEqual({})
+      arrives('A', 'ann')
+      expect(gains()).toEqual({ ann: 1.5 })
+      voice.leave()
+      expect(gains()).toEqual({})
+    })
+
+    it('B7: crossing 100 never has a moment without sound, nor lets an event undo it halfway', async () => {
+      const { lockIn, ann } = await call()
+      lockIn.start(['ann'])
+      await tick()
+      const paths: number[] = []
+      const heard = (): number => (ann.muted ? 0 : 1) + boosted.length
+      const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted')!
+      Object.defineProperty(ann, 'muted', {
+        configurable: true,
+        get: () => real.get!.call(ann) as boolean,
+        set: (v: boolean) => {
+          paths.push(heard())
+          real.set!.call(ann, v)
+          paths.push(heard())
+          ann.dispatchEvent(new Event('volumechange')) // as early as a browser could send it
+        },
+      })
+      for (const [level, after] of [[1.5, [{ ann: 1.5 }, 0]], [0.9, [{}, 0.9]], [1.01, [{ ann: 1.01 }, 0]], [1, [{}, 1]]] as const) {
+        lockIn.setVolume('chosen', level)
+        await tick()
+        expect([gains(), sound(ann)]).toEqual(after)
+      }
+      expect(paths.length).toBeGreaterThanOrEqual(8)
+      expect(Math.min(...paths)).toBe(1)
+    })
   })
 
   it('F5: someone chosen who drops out and returns is still chosen', async () => {
