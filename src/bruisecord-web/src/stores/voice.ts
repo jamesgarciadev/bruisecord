@@ -23,6 +23,7 @@ import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
+import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useNoticesStore } from '@/stores/notices'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
@@ -115,6 +116,7 @@ export const useVoiceStore = defineStore('voice', () => {
   const guilds = useGuildsStore()
   const notices = useNoticesStore()
   const lockIn = useLockInStore()
+  const lockInGroup = useLockInGroupStore()
 
   // ---- connection state ----
   const status = ref<'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'>('idle')
@@ -349,11 +351,14 @@ export const useVoiceStore = defineStore('voice', () => {
     updateAudioState()
   }
 
-  /** End the current session: back to idle, or to the error state when `error` is given. */
-  function endSession(error?: string): void {
+  /**
+   * End the current session: back to idle, or to the error state when `error` is given. `onPurpose`: the user
+   * or a moderator ended it, so a shared Lock In doesn't keep our place.
+   */
+  function endSession(error?: string, onPurpose = false): void {
     const s = current
     if (!s) return
-    lockIn.stop()
+    lockInGroup.exit(onPurpose)
     const wasInRoom = room.value !== null
     if (wasInRoom) {
       // Remember where we were so the UI can show a brief "left X" confirmation.
@@ -380,7 +385,7 @@ export const useVoiceStore = defineStore('voice', () => {
   async function join(id: string): Promise<void> {
     // No-op only when already in — or actively connecting to — this exact channel.
     if (current?.channelId === id) return
-    lockIn.stop() // it belongs to one call
+    lockInGroup.exit(true) // Lock In belongs to one call
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     if (room.value) chimeLeave() // channel switch
     await startSession(id, false)
@@ -429,6 +434,7 @@ export const useVoiceStore = defineStore('voice', () => {
     if (current !== s || !r) return
 
     room.value = r
+    lockInGroup.enter(id) // before any audio plays: we may still be in a group here
     attachRoomHandlers(s, r)
     refreshParticipants()
     status.value = 'connected'
@@ -623,7 +629,7 @@ export const useVoiceStore = defineStore('voice', () => {
     r.on(RoomEvent.Disconnected, (reason) => {
       if (current !== s) return
       if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
-        endSession()
+        endSession(undefined, true)
         explainRemoval(removalReason)
       } else if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
       else if (s.mayRejoin) void startSession(s.channelId, true)
@@ -733,7 +739,7 @@ export const useVoiceStore = defineStore('voice', () => {
   }
 
   function leave(): void {
-    endSession()
+    endSession(undefined, true)
   }
 
   // ---- §6.3 step 6: gateway voice-state reporting ----

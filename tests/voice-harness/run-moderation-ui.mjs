@@ -1,9 +1,9 @@
-// Clicks through the moderation screens: Alice owns a server, Bob is a member. Carol joins for Lock In.
+// Clicks through the moderation screens: Alice owns a server, Bob is a member. Carol and Dave join for Lock In.
 //
 //   node tests/voice-harness/run-moderation-ui.mjs https://localhost:5173 [screenshot-dir]
 //
 // Needs the web page, API and LiveKit running, and Edge (Windows). Opens no window: Edge runs headless
-// with a fake microphone. The first run signs up three accounts and keeps them in creds-ui.json (git-ignored);
+// with a fake microphone. The first run signs up four accounts and keeps them in creds-ui.json (git-ignored);
 // each run makes a new server and deletes it. Uses all 5 logins a minute the API allows, so leave a minute
 // between runs. It checks what each person sees, NOT whether anyone can hear anything (that is M11/M12).
 // Exit 0 = all passed, 1 = something failed.
@@ -157,7 +157,7 @@ class Person {
       await this.sees(`${this.name}: logged in and sees the server`, server)
       await this.click(server)
     }
-    await this.sees(`${this.name}: member list`, member('Bob'))
+    await this.sees(`${this.name}: member list`, member(this.name))
   }
 }
 
@@ -201,7 +201,80 @@ const slide = (label, to) => `(() => { const e = document.querySelector('input[a
 const inChannel = (name) =>
   `[...(${voiceChannel(name)}?.parentElement.nextElementSibling?.children ?? [])].find((e) => e.textContent.includes('Bob'))`
 
-async function flow(alice, bob, carol) {
+/**
+ * Two groups of two in one call, checked on every page's real audio elements. Each person sets the others to a volume
+ * of their own first, so that an element tells whose voice it is.
+ */
+async function sharedLockIn(alice, bob, carol, dave) {
+  const everyone = [alice, bob, carol, dave]
+  const LEVEL = { Alice: 90, Bob: 80, Carol: 70, Dave: 60 }
+  const hears = `${sound}.filter((e) => !e.muted).map((e) => Math.round(e.volume * 100)).sort().join()`
+  const onlyHears = (who, others, what) => {
+    const want = others.map((p) => LEVEL[p.name]).sort().join()
+    return who.sees(`shared: ${what}: ${who.name} hears ${others.map((p) => p.name).join(', ')}`, `${sound}.length === ${everyone.length - 1} && ${hears} === '${want}'`)
+  }
+  const rest = (who) => everyone.filter((p) => p !== who)
+  const numbered = (n) => `document.querySelectorAll('main [aria-label="Lock In ${n}"], ul [aria-label="Lock In ${n}"]').length`
+
+  await dave.click(voiceChannel('General'))
+  await dave.sees('Dave joins voice', says('Voice Connected'), 25_000)
+  for (const who of everyone) {
+    await who.sees(`${who.name} gets all three voices`, `${sound}.length === 3`)
+    for (const p of rest(who)) await who.js(slide(`${p.name} for you`, LEVEL[p.name]))
+    await onlyHears(who, rest(who), 'before')
+  }
+
+  await alice.click(exact('button', 'Lock In'))
+  await alice.sees('shared: Bob is ticked from last time', `document.querySelector('input[type=checkbox][aria-label="Lock in Bob"]')?.checked`)
+  await alice.click(exact('button', 'Start'))
+  await onlyHears(alice, [bob], 'started')
+  await bob.sees('shared: Bob is asked', says('Alice wants to lock in with you.'))
+  await onlyHears(bob, rest(bob), 'asked, not answered')
+  await bob.shot('lock-in-invited')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 2, mobile: true }, bob.session)
+  await sleep(300)
+  await bob.shot('lock-in-invited-phone')
+  await send('Emulation.clearDeviceMetricsOverride', {}, bob.session)
+  await sleep(300)
+  await alice.sees('shared: no answer yet', says('No answer yet'))
+  await bob.click(exact('button', 'Not now'))
+  await alice.sees('shared: not now', says('Not joined'))
+  await onlyHears(bob, rest(bob), 'not now')
+  await bob.click(exact('button', 'Join Alice’s Lock In'))
+  await onlyHears(bob, [alice], 'joined later after all')
+
+  await carol.click(exact('button', 'Lock In'))
+  await carol.sees('shared: Alice and Bob can not be picked', `['Alice', 'Bob'].every((n) => document.querySelector(\`input[type=checkbox][aria-label="Lock in \${n}"]\`)?.disabled)`)
+  await carol.shot('lock-in-choosing')
+  await carol.click(`document.querySelector('input[type=checkbox][aria-label="Lock in Dave"]')`)
+  await carol.click(exact('button', 'Start'))
+  await dave.sees('shared: Dave is asked', says('Carol wants to lock in with you.'))
+  await dave.click(exact('button', 'Join'))
+  await onlyHears(dave, [carol], 'two groups')
+  await onlyHears(carol, [dave], 'two groups')
+  await onlyHears(alice, [bob], 'two groups')
+  await onlyHears(bob, [alice], 'two groups')
+  for (const who of everyone) await who.sees(`shared: ${who.name} sees both group numbers`, `${numbered(1)} >= 2 && ${numbered(2)} >= 2`)
+  await alice.shot('lock-in-shared')
+
+  await bob.js('window.__old = true')
+  await send('Page.reload', {}, bob.session)
+  await bob.sees('shared: Bob reloads the page', `!window.__old && ${voiceChannel('General')}`)
+  await bob.click(voiceChannel('General'))
+  await bob.sees('shared: and is back in the call', says('Voice Connected'), 25_000)
+  await onlyHears(bob, [alice], 'back in the same group')
+  await onlyHears(alice, [bob], 'after his reload')
+
+  await dave.click(button('Disconnect from voice'))
+  everyone.pop()
+  await carol.sees('shared: Carol is told it ended', says('Your Lock In has ended. You can hear everyone again.'))
+  await onlyHears(carol, [alice, bob], 'her group ended')
+  await alice.click(exact('button', 'End Lock In'))
+  await onlyHears(alice, [bob, carol], 'she ended it')
+  await onlyHears(bob, [alice, carol], 'she ended it')
+}
+
+async function flow(alice, bob, carol, dave) {
   const act = async (label, on = member('Bob')) => {
     await alice.click(on, 'right')
     await alice.click(item(label))
@@ -295,6 +368,7 @@ async function flow(alice, bob, carol) {
   await alice.sees('Lock In: muted again when LiveKit unmutes him', `${sound}.every((e) => e.muted)`)
   await alice.click(exact('button', 'End Lock In'))
   await alice.sees('Lock In: ending it brings him back', `${sound}.every((e) => !e.muted)`)
+  await sharedLockIn(alice, bob, carol, dave)
 
   // The log is open during the kick, so its entry has to arrive live.
   check('mod-log: Bob has none', !(await bob.js(`!!${exact('button', 'mod-log')}`)))
@@ -311,7 +385,7 @@ async function flow(alice, bob, carol) {
   await alice.click(exact('[role=dialog] button', 'Kick'))
   await bob.sees('kicked: he is told', says(`You're no longer a member of ${SERVER}.`))
   check('kicked: out of the call', !(await bob.js(says('Voice Connected'))))
-  await alice.sees('the voice still there is the one Lock In had muted, so Bob was the one kept', `${sound}.length === 1 && ${sound}[0] === window.__others`)
+  await alice.sees('the voice still there is Carol\'s', `${sound}.length === 1 && Math.round(${sound}[0].volume * 100) === 70`)
   await alice.sees('kicked: gone from the list', `!${member('Bob')}`)
   await alice.sees('mod-log: the kick with its reason, live', `/kicked Bob[^]*läuft 🎉/.test(${log})`)
   await alice.shot('mod-log')
@@ -320,15 +394,14 @@ async function flow(alice, bob, carol) {
 const users = []
 let guild
 try {
-  users.push(await account('Alice'), await account('Bob'), await account('Carol', false))
-  const [alice, bob, carol] = users
+  users.push(await account('Alice'), await account('Bob', false), await account('Carol', false), await account('Dave', false))
+  const [alice, bob, carol, dave] = users
   guild = await api('POST', '/api/guilds', { name: SERVER }, alice)
   await api('POST', `/api/guilds/${guild.id}/channels`, { name: 'Lounge', type: 'voice' }, alice)
   const invite = await api('POST', `/api/guilds/${guild.id}/invites`, {}, alice)
-  await api('POST', `/api/invites/${invite.code}/accept`, {}, bob)
   await startBrowser()
-  const people = [new Person('Alice', alice), new Person('Bob', bob), new Person('Carol', carol)]
-  for (const p of people) await p.login(p.name === 'Carol' && invite.code)
+  const people = [new Person('Alice', alice), new Person('Bob', bob), new Person('Carol', carol), new Person('Dave', dave)]
+  for (const p of people) await p.login(p.name !== 'Alice' && invite.code)
   await flow(...people)
 } catch (e) {
   check('finished', false, e.message)

@@ -64,6 +64,15 @@ export function playJoinTone(): void {
   ])
 }
 
+/** Two short knocks and a rise (G4, G4 → C5): someone wants to lock in with you. */
+export function playInviteTone(): void {
+  play([
+    { freq: 392.0, at: 0, dur: 0.09 }, // G4
+    { freq: 392.0, at: 0.13, dur: 0.09 }, // G4
+    { freq: 523.25, at: 0.26, dur: 0.22, peak: 0.16 }, // C5
+  ])
+}
+
 /** Soft falling third (E5 → C5): left or were disconnected from a voice channel. */
 export function playLeaveTone(): void {
   play([

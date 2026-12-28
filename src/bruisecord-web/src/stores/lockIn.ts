@@ -4,7 +4,7 @@ import { ref, watch } from 'vue'
 /**
  * Lock In: hear the people you picked, and turn everyone else down or off
  * (docs/room-mute-and-lock-in-design.md, part F). It only changes what this user hears, so nothing here
- * may reach the API or LiveKit. The volumes are applied through effectiveVolume() in stores/audio.ts.
+ * may reach the API or LiveKit. Who is in a shared group comes from stores/lockInGroup.ts. The volumes are applied through effectiveVolume() in stores/audio.ts.
  */
 /** The two bars can make a quiet group louder than normal; nothing else can. */
 export const MAX_GROUP_VOLUME = 1.5
@@ -81,6 +81,11 @@ export const useLockInStore = defineStore('lockIn', () => {
     on.value = true
   }
 
+  /** The shared group's people changed; the bars stay as they are. */
+  function follow(userIds: string[]): void {
+    picks.value = [...userIds]
+  }
+
   function stop(): void {
     on.value = false
   }
@@ -99,5 +104,5 @@ export const useLockInStore = defineStore('lockIn', () => {
     bars.value[group].muted = !bars.value[group].muted
   }
 
-  return { on, picks, bars, groupOf, gainFor, start, stop, togglePick, setVolume, toggleMute }
+  return { on, picks, bars, groupOf, gainFor, start, follow, stop, togglePick, setVolume, toggleMute }
 })

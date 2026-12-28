@@ -5,9 +5,11 @@ import { computed } from 'vue'
 import VolumeBar from '@/components/voice/VolumeBar.vue'
 import type { ParticipantView } from '@/lib/participants'
 import { MAX_GROUP_VOLUME, useLockInStore, type LockInGroup } from '@/stores/lockIn'
+import { useLockInGroupStore } from '@/stores/lockInGroup'
 
 const props = defineProps<{ participants: ParticipantView[] }>()
 const lockIn = useLockInStore()
+const shared = useLockInGroupStore()
 
 const here = (group: LockInGroup): number =>
   props.participants.filter((p) => !p.isYou && lockIn.groupOf(p.identity) === group).length
@@ -15,6 +17,10 @@ const groups = computed(() => [
   { id: 'chosen' as const, label: 'Locked in', count: here('chosen') },
   { id: 'others' as const, label: 'Everyone else', count: here('others') },
 ])
+const note = computed(() => {
+  if (!groups.value[0]?.count) return 'None of your people are here.'
+  return shared.mine ? 'Shared with your group. The rest of the room can still hear you.' : 'Only changes what you hear.'
+})
 </script>
 
 <template>
@@ -33,8 +39,8 @@ const groups = computed(() => [
         />
       </div>
       <div class="mt-1 flex items-center justify-between gap-2 text-xs text-muted">
-        <span role="status">{{ groups[0]?.count ? 'Only changes what you hear.' : 'None of your people are here.' }}</span>
-        <button type="button" class="shrink-0 rounded px-2 py-1 hover:bg-hover hover:text-body" @click="lockIn.stop()">
+        <span role="status">{{ note }}</span>
+        <button type="button" class="shrink-0 rounded px-2 py-1 hover:bg-hover hover:text-body" @click="shared.end()">
           End Lock In
         </button>
       </div>

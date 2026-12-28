@@ -10,6 +10,7 @@ import type { AuditLogEntryDto, ChannelDto, MemberDto } from '@/lib/api'
 import type { ParticipantView } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useLockInGroupStore } from '@/stores/lockInGroup'
 import GuildView from '@/views/GuildView.vue'
 
 const h = vi.hoisted(() => ({ handlers: new Map<string, Set<(p: unknown) => void>>(), voice: null as unknown }))
@@ -207,6 +208,53 @@ describe('the server page', () => {
     expect(link(w)).toBeUndefined()
     expect(w.findAll('[data-entry]')).toHaveLength(0)
     expect(h.handlers.get('audit.entry.created')?.size).toBe(0)
+  })
+
+  it('Shared Lock In: numbers in the channel list, and the invitation on every channel', async () => {
+    const w = await open('Member', {
+      channelId: 'v1', status: 'connected', inRoom: true, participants: [person('me', { isYou: true }), person('ann')], remoteViews: [person('ann')],
+    })
+    useLockInGroupStore().enter('v1')
+    useGuildsStore().setLockIns('v1', [{ id: 'g', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'me', state: 'invited' }] }])
+    await flushPromises()
+    expect(w.findAll('aside [aria-label="Lock In 1"], nav [aria-label="Lock In 1"]').length || w.findAll('[aria-label="Lock In 1"]').length).toBe(1)
+    expect(w.text()).toContain('Ann wants to lock in with you.') // while looking at a text channel
+    useGuildsStore().setLockIns('v1', [{ id: 'g', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'me', state: 'joined' }] }])
+    await flushPromises()
+    asked = []
+    const ends = w.findAll('button').filter((b) => /End Lock In/.test(`${b.text()} ${b.attributes('title')} ${b.attributes('aria-label')}`))
+    expect(ends).toHaveLength(3) // sidebar, main pane, phone bar
+    for (const end of ends) {
+      useGuildsStore().setLockIns('v1', [])
+      useGuildsStore().setLockIns('v1', [{ id: 'g', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'me', state: 'joined' }] }])
+      asked = []
+      await end.trigger('click')
+      await flushPromises()
+      expect(asked).toEqual(['/api/channels/v1/lock-in/g/me'])
+    }
+  })
+
+  it('Shared Lock In follows the gateway: ready, updates and invitations', async () => {
+    const w = await open('Member')
+    const guilds = useGuildsStore()
+    await guilds.start()
+    const shared = useLockInGroupStore()
+    shared.enter('v1')
+    const groups = (state: string) => [{ id: 'g', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'bob', state: 'joined' }, { userId: 'me', state }] }]
+    emitEvent('ready', {
+      guilds: guilds.guilds, presences: [], voiceStates: [], lockIns: [{ channelId: 'v1', groups: groups('invited') }],
+      channels: [channel('c1', 'category', 'Voice'), { ...channel('v1', 'voice', 'Lounge'), parentId: 'c1' }],
+    })
+    expect(shared.invitations.map((i) => i.from)).toEqual(['ann'])
+    emitEvent('lockin.invited', { channelId: 'v1', groupId: 'g', fromUserId: 'bob' })
+    expect(shared.invitations.map((i) => i.from)).toEqual(['bob'])
+    emitEvent('lockin.updated', { channelId: 'v1', groups: groups('joined') })
+    expect(shared.mine?.id).toBe('g')
+    Object.assign(h.voice as object, { channelId: 'v1', participants: [person('ann')] })
+    await flushPromises()
+    expect(w.findAll('[aria-label="Lock In 1"]')).toHaveLength(1) // a channel inside a category
+    emitEvent('lockin.updated', { channelId: 'v1', groups: [] })
+    expect(shared.mine).toBeNull()
   })
 
   it('the mic buttons show when the mic is still starting', async () => {

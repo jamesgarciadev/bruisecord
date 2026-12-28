@@ -69,7 +69,22 @@ export interface InviteDto {
   uses: number; expiresAt: string | null; createdAt: string
 }
 
+/** Shared Lock In (docs/shared-lock-in-design.md). `invited`: no answer yet. `declined`: "Not now". */
+export interface LockInGroupDto {
+  id: string
+  starterId: string
+  /** `away`: dropped out of the call. Their place is held for a minute, but they may join another group. */
+  people: Array<{ userId: string; state: 'joined' | 'invited' | 'declined'; away?: boolean }>
+}
+export interface LockInChannelDto { channelId: string; groups: LockInGroupDto[] }
+/** `group` null: nobody picked could be added, so there is no group. */
+export interface LockInResult {
+  group: LockInGroupDto | null
+  skipped: Array<{ userId: string; reason: 'not_here' | 'in_another' | 'already_listed' }>
+}
+
 export interface ReadyDto {
+  lockIns: LockInChannelDto[]
   user: PublicUser
   guilds: GuildDto[]
   channels: ChannelDto[]
@@ -191,6 +206,18 @@ export const api = {
   moveMember: (guildId: string, userId: string, fromChannelId: string, toChannelId: string) =>
     request<{ outcome: 'moved' | 'left' | 'returned' | 'unknown' }>(
       'POST', `/api/guilds/${guildId}/members/${userId}/voice/move`, { fromChannelId, toChannelId }),
+  startLockIn: (channelId: string, userIds: string[]) =>
+    request<LockInResult>('POST', `/api/channels/${channelId}/lock-in`, { userIds }),
+  inviteToLockIn: (channelId: string, groupId: string, userIds: string[]) =>
+    request<LockInResult>('POST', `/api/channels/${channelId}/lock-in/${groupId}/invites`, { userIds }),
+  joinLockIn: (channelId: string, groupId: string) =>
+    request<void>('POST', `/api/channels/${channelId}/lock-in/${groupId}/join`),
+  declineLockIn: (channelId: string, groupId: string) =>
+    request<void>('POST', `/api/channels/${channelId}/lock-in/${groupId}/decline`),
+  leaveLockIn: (channelId: string, groupId: string) =>
+    request<void>('DELETE', `/api/channels/${channelId}/lock-in/${groupId}/me`),
+  removeFromLockIn: (channelId: string, groupId: string, userId: string) =>
+    request<void>('DELETE', `/api/channels/${channelId}/lock-in/${groupId}/people/${userId}`),
   // Percent-encoded: headers can't carry accents or emoji.
   kickMember: (guildId: string, userId: string, reason: string) =>
     request<void>('DELETE', `/api/guilds/${guildId}/members/${userId}`, undefined, true,

@@ -9,6 +9,7 @@ import {
   api,
   type ChannelDto,
   type GuildDto,
+  type LockInGroupDto,
   type MemberDto,
   type PresenceDto,
   type ReadyDto,
@@ -36,6 +37,10 @@ export const useGuildsStore = defineStore('guilds', () => {
   const voiceDisconnected = ref<GatewayEvents['voice.disconnected'] | null>(null)
   /** A moderator is moving us (§8.2 voice.moved); the voice store follows it. */
   const voiceMoved = ref<GatewayEvents['voice.moved'] | null>(null)
+  /** Shared Lock In groups by channel; stores/lockInGroup.ts follows them. */
+  const lockIns = ref<Record<string, LockInGroupDto[]>>({})
+  /** Someone just picked us for a Lock In (§8.2 lockin.invited). */
+  const lockInInvited = ref<GatewayEvents['lockin.invited'] | null>(null)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
 
@@ -105,7 +110,13 @@ export const useGuildsStore = defineStore('guilds', () => {
     channels.value = ready.channels
     presence.value = Object.fromEntries(ready.presences.map((p) => [p.userId, p]))
     voiceStates.value = Object.fromEntries(ready.voiceStates.map((v) => [v.userId, v]))
+    lockIns.value = Object.fromEntries((ready.lockIns ?? []).map((l) => [l.channelId, l.groups]))
     // members are lazy-loaded per guild via REST (ready only carries their presence)
+  }
+
+  function setLockIns(channelId: string, groups: LockInGroupDto[]): void {
+    if (groups.length) lockIns.value[channelId] = groups
+    else delete lockIns.value[channelId]
   }
 
   function upsertChannel(channel: ChannelDto): void {
@@ -182,6 +193,10 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('voice.disconnected', (e) => {
       voiceDisconnected.value = e
     })
+    on('lockin.updated', (e) => setLockIns(e.channelId, e.groups))
+    on('lockin.invited', (e) => {
+      lockInInvited.value = e
+    })
     on('presence.updated', (p) => {
       presence.value[p.userId] = { userId: p.userId, presence: p.presence, customStatusText: p.customStatusText }
     })
@@ -237,6 +252,9 @@ export const useGuildsStore = defineStore('guilds', () => {
     voiceStates,
     voiceDisconnected,
     voiceMoved,
+    lockIns,
+    lockInInvited,
+    setLockIns,
     activeGuildId,
     connected,
     workspace,

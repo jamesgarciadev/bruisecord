@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
 
 import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
@@ -239,6 +240,22 @@ describe('ServerSettings', () => {
 })
 
 describe('NoticeToast', () => {
+  it('with a button it stays until it is used or dismissed', async () => {
+    vi.useFakeTimers()
+    const w = mount(NoticeToast)
+    const run = vi.fn<() => void>()
+    useNoticesStore().show('Still in another.', { label: 'Leave it', run })
+    vi.advanceTimersByTime(60_000)
+    await nextTick()
+    await w.findAll('button').find((b) => b.text() === 'Leave it')!.trigger('click')
+    expect(run).toHaveBeenCalledOnce()
+    expect(w.text()).toBe('')
+    useNoticesStore().show('Plain.')
+    await nextTick()
+    expect(w.findAll('button')).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
   it('shows the notice, announces it, and can be dismissed', async () => {
     const w = mount(NoticeToast)
     expect(w.text()).toBe('')

@@ -3,29 +3,33 @@
 import { computed, ref } from 'vue'
 import { Lock, LockOpen, MicOff } from 'lucide-vue-next'
 
+import LockInBadge from '@/components/voice/LockInBadge.vue'
 import VolumeBar from '@/components/voice/VolumeBar.vue'
 import { initials, type ParticipantView } from '@/lib/participants'
 import { useAudioStore } from '@/stores/audio'
 import { useLockInStore } from '@/stores/lockIn'
+import { MAX_LOCK_IN_PEOPLE, useLockInGroupStore } from '@/stores/lockInGroup'
 
 const props = defineProps<{ participants: ParticipantView[] }>()
 const emit = defineEmits<{ menu: [userId: string, e: MouseEvent] }>()
 
 const audio = useAudioStore()
 const lockIn = useLockInStore()
+const shared = useLockInGroupStore()
 
 const others = computed(() => props.participants.filter((p) => !p.isYou))
 
 /** Being ticked before Lock In starts; null when not choosing. */
 const ticked = ref<string[] | null>(null)
 const tickedHere = computed(() =>
-  others.value.map((p) => p.identity).filter((id) => ticked.value?.includes(id)),
+  others.value.map((p) => p.identity).filter((id) => ticked.value?.includes(id) && !shared.inAnother(id)),
 )
+const tooMany = computed(() => tickedHere.value.length >= MAX_LOCK_IN_PEOPLE) // plus you
 function choose(): void {
-  ticked.value = [...lockIn.picks]
+  ticked.value = lockIn.picks.filter((id) => !shared.inAnother(id))
 }
 function start(): void {
-  lockIn.start(tickedHere.value)
+  shared.start(tickedHere.value)
   ticked.value = null
 }
 
@@ -49,6 +53,17 @@ function silentBecause(p: ParticipantView): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+/** Where they stand with Lock In, if that needs saying. */
+function lockInNote(p: ParticipantView): string {
+  const state = shared.mine?.people.find((x) => x.userId === p.identity)?.state
+  if (state === 'invited') return 'No answer yet'
+  if (state === 'declined') return 'Not joined'
+  if (p.isYou || !shared.inAnother(p.identity)) return ''
+  return lockIn.on ? 'In another Lock In' : 'In a Lock In' // maybe the one that is asking you
+}
+const notes = (p: ParticipantView): string => [lockInNote(p), silentBecause(p)].filter(Boolean).join('. ')
+const groupNumber = (p: ParticipantView): number => (shared.channelId ? shared.numberOf(shared.channelId, p.identity) : 0)
+
 const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) === 'chosen'
 </script>
 
@@ -70,7 +85,8 @@ const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) ===
             v-if="ticked && !p.isYou"
             v-model="ticked"
             type="checkbox"
-            class="h-5 w-5 shrink-0 accent-brand"
+            class="h-5 w-5 shrink-0 accent-brand disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="shared.inAnother(p.identity)"
             :value="p.identity"
             :aria-label="`Lock in ${p.name}`"
           />
@@ -81,17 +97,18 @@ const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) ===
           </span>
           <span class="min-w-0 flex-1 text-sm text-body">
             <span class="block truncate"><span data-name>{{ p.name }}</span><template v-if="p.isYou"> (you)</template></span>
-            <span v-if="silentBecause(p)" class="block text-xs text-muted">{{ silentBecause(p) }}</span>
+            <span v-if="notes(p)" class="block text-xs text-muted">{{ notes(p) }}</span>
           </span>
+          <LockInBadge :number="groupNumber(p)" />
           <MicOff v-if="p.micMuted" :size="14" class="shrink-0 text-danger" aria-hidden="true" />
           <button
             v-if="lockIn.on && !p.isYou"
             type="button"
             class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-body disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="isPicked(p) && lockIn.picks.length === 1"
-            :title="isPicked(p) ? `Move ${p.name} to everyone else` : `Lock in ${p.name}`"
+            :disabled="shared.busy || shared.pickProblem(p.identity) !== ''"
+            :title="shared.pickProblem(p.identity) || (isPicked(p) ? `Move ${p.name} to everyone else` : `Lock in ${p.name}`)"
             :aria-label="isPicked(p) ? `Move ${p.name} to everyone else` : `Lock in ${p.name}`"
-            @click="lockIn.togglePick(p.identity)"
+            @click="shared.toggle(p.identity)"
           >
             <Lock v-if="isPicked(p)" :size="16" />
             <LockOpen v-else :size="16" />
@@ -110,24 +127,39 @@ const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) ===
     </template>
 
     <div v-if="ticked" class="mt-3 flex items-center gap-2">
-      <span class="min-w-0 flex-1 text-sm text-muted">Tick the people you want to hear.</span>
+      <span class="min-w-0 flex-1 text-sm text-muted">
+        {{ tooMany ? `Up to ${MAX_LOCK_IN_PEOPLE} people, including you.` : 'Tick the people you want to hear. They can join you.' }}
+      </span>
       <button type="button" class="rounded px-3 py-2 text-sm text-muted hover:text-body" @click="ticked = null">Cancel</button>
       <button
         type="button"
         class="rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        :disabled="tickedHere.length === 0"
+        :disabled="tickedHere.length === 0 || tooMany"
         @click="start"
       >
         Start
       </button>
     </div>
-    <button
-      v-else-if="!lockIn.on && others.length"
-      type="button"
-      class="mt-3 inline-flex items-center gap-2 rounded-lg bg-composer px-4 py-2 text-sm font-medium text-body hover:bg-hover"
-      @click="choose"
-    >
-      <Lock :size="16" /> Lock In
-    </button>
+    <div v-else class="mt-3 flex flex-wrap gap-2">
+      <button
+        v-if="!lockIn.on && others.length"
+        type="button"
+        class="inline-flex items-center gap-2 rounded-lg bg-composer px-4 py-2 text-sm font-medium text-body hover:bg-hover"
+        @click="choose"
+      >
+        <Lock :size="16" /> Lock In
+      </button>
+      <!-- After "Not now". -->
+      <button
+        v-for="g in shared.declined"
+        :key="g.id"
+        type="button"
+        class="rounded-lg bg-composer px-4 py-2 text-sm font-medium text-body hover:bg-hover disabled:opacity-50"
+        :disabled="shared.busy"
+        @click="shared.join(g.id)"
+      >
+        Join {{ shared.nameOf(g.starterId) }}’s Lock In
+      </button>
+    </div>
   </div>
 </template>

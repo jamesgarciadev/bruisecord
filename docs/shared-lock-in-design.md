@@ -1,6 +1,6 @@
 # Shared Lock In
 
-Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. **"Boost to 150" and the server part are built; the web part isn't.**
+Status: **final for the server part** (@claude, 2026-12-28, v2 with review findings from @cd and @hermes), from the owner's request. **All parts are built.**
 Extends part F of `docs/room-mute-and-lock-in-design.md`, which is live and changes only the starter's own hearing.
 
 ## What the owner asked for
@@ -75,6 +75,8 @@ the 10 as one named constant: the owner may have meant 10 besides the starter.
   unreachable: 503. Over 20 invitations a minute: 429, and none are sent.
 - Events don't say *why* someone is gone. The app can tell: they now show as joined in another group, or not at all.
 - Too many people is a 400. Joining while in another group is a 409.
+- A place that is only being **held** (`droppedAt` set) doesn't count for "one Lock In at a time": they can be picked and
+  join elsewhere, which gives it up. Everyone is sent `away` per person, so that the app doesn't grey them out.
 - Events: `lockin.updated { channelId, groups }`, the full list each time, to the server's members, like voice states.
   `lockin.invited { channelId, groupId, fromUserId }` to the person. Both states are in `ready`, for a page reload.
 - **Drops.** On any `participant_left`, ask LiveKit who is still in that channel, and set `droppedAt` on someone who
@@ -95,6 +97,9 @@ the 10 as one named constant: the owner may have meant 10 besides the starter.
 - Call `DELETE me` when the user leaves or switches, on a moderator's move, and on `PARTICIPANT_REMOVED`. Not when the
   connection fails or the page reloads. After a reload and rejoin within 60 s, a member returns to their group.
 - Remembered picks pre-tick the list, as now. Nobody is invited until **Start** is clicked.
+- A 409 because the server still has them in another group (a crash it hasn't noticed yet, or another tab) says "You're
+  still in another Lock In", with **Leave it and continue**.
+- Known limit: after a page reload an invitation names the starter, even if another member sent it.
 - An invitation is a banner that stays until answered, not a notice that fades. A desktop notification, for people in
   a full-screen game, is a later step: the browser has to ask permission for it.
 
@@ -115,6 +120,8 @@ the 10 as one named constant: the owner may have meant 10 besides the starter.
 - **G9** Volumes, levels and personal mutes are never sent. This replaces F7.
 - **G10** A lost "left" webhook is cleaned up by the sweep, also when the whole room emptied. A lost "joined" one doesn't
   cost anyone their place. LiveKit unreachable: nobody is removed.
+- **G13** A held place doesn't stop them from being picked, joining or starting elsewhere, and doing so takes them off the
+  old list. Only asked elsewhere and going back: still in the old group. Really in two rooms: still one group.
 - **G12** "Not now": the group still hears them, their own sound doesn't change, and they can still join later.
 - **G11** A second tab in another channel isn't affected.
 - Click-through with four people in two groups, checking each page's real audio elements.

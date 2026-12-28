@@ -11,6 +11,7 @@ import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
+import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 
@@ -1866,6 +1867,72 @@ describe('Lock In during a call', () => {
     Object.defineProperty(bob, 'muted', { configurable: true, get: () => false, set: (v: boolean) => writes.push(v) })
     bob.dispatchEvent(new Event('volumechange')) // every write fires it again, in a browser: any write here never ends
     expect(writes).toEqual([])
+  })
+
+  describe('in a shared group', () => {
+    const shareWith = (channel: string, ...ids: string[]) =>
+      useGuildsStore().setLockIns(channel, [
+        { id: 'g1', starterId: ids[0]!, people: [...ids, 'user-1'].map((userId) => ({ userId, state: 'joined' as const })) },
+      ])
+    async function sharedCall() {
+      const left: string[] = []
+      vi.stubGlobal('fetch', async (path: string, init: { method: string }) => {
+        left.push(`${init.method} ${path}`)
+        return { ok: true, status: 204, statusText: '', text: async () => '' }
+      })
+      useAuthStore().user = { id: 'user-1' } as never
+      const c = await call()
+      shareWith('A', 'ann')
+      await tick()
+      expect([sound(c.ann), sound(c.bob)]).toEqual([1, 0])
+      return { ...c, left }
+    }
+    const DELETE = 'DELETE /api/channels/A/lock-in/g1/me'
+
+    it.each([
+      ['leaving', (): void => useVoiceStore().leave(), [DELETE]],
+      ['switching channel', (): void => void useVoiceStore().join('B'), [DELETE]],
+      ['being moved', (): void => void (useGuildsStore().voiceMoved = { fromChannelId: 'A', toChannelId: 'B' }), [DELETE]],
+      ['being removed', (): void => room('A').serverClose(DisconnectReason.PARTICIPANT_REMOVED), [DELETE]],
+      ['a lost connection', (): void => room('A').serverClose(DisconnectReason.SERVER_SHUTDOWN), []],
+      ['opening it in another tab', (): void => room('A').serverClose(DisconnectReason.DUPLICATE_IDENTITY), []],
+    ])('G6: %s', async (_, how, requests) => {
+      const { lockIn, left } = await sharedCall()
+      how()
+      await tick()
+      expect([left, lockIn.on]).toEqual([requests, false])
+    })
+
+    it('G6: coming back within the minute, nobody outside the group is heard even for a moment', async () => {
+      await sharedCall()
+      room('A').serverClose(DisconnectReason.SERVER_SHUTDOWN)
+      await tick()
+      const play = vi.fn<() => Promise<void>>(async () => undefined)
+      const el = document.createElement('audio')
+      const heardAt: number[] = []
+      el.play = play.mockImplementation(async () => void heardAt.push(sound(el)))
+      el.pause = vi.fn<() => void>()
+      const track = { kind: 'audio', mediaStreamTrack: 'bob', attach: () => el, detach: () => undefined }
+      const pub = { trackSid: 'TR_early', track }
+      h.early.push({ track, pub, participant: { sid: 'bob', identity: 'bob', trackPublications: new Map([['x', pub]]), getTrackPublication: () => undefined } })
+      void useVoiceStore().join('A')
+      await tick()
+      expect(useLockInGroupStore().mine?.id).toBe('g1')
+      expect(heardAt).toEqual([0])
+    })
+
+    it('invitations need a connected call', async () => {
+      useAuthStore().user = { id: 'user-1' } as never
+      useGuildsStore().setLockIns('A', [{ id: 'g1', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'user-1', state: 'invited' }] }])
+      const g = h.gate()
+      h.connectGates.set('A', g)
+      void useVoiceStore().join('A')
+      await tick()
+      expect(useLockInGroupStore().invitations).toHaveLength(0)
+      g.resolve()
+      await tick()
+      expect(useLockInGroupStore().invitations).toHaveLength(1)
+    })
   })
 
   it('muting one person for yourself applies at once, and only to them', async () => {

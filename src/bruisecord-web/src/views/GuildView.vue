@@ -41,12 +41,15 @@ import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
 import ModLog from '@/components/moderation/ModLog.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
+import LockInBadge from '@/components/voice/LockInBadge.vue'
 import LockInBars from '@/components/voice/LockInBars.vue'
+import LockInInvite from '@/components/voice/LockInInvite.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
 import VoiceRoster from '@/components/voice/VoiceRoster.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
+import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
 import { initials } from '@/lib/participants'
@@ -58,9 +61,7 @@ const auth = useAuthStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
 const lockIn = useLockInStore()
-const lockedInHere = computed(
-  () => voice.remoteViews.filter((p) => lockIn.groupOf(p.identity) === 'chosen').length,
-)
+const shared = useLockInGroupStore()
 
 // Mobile drawer state (bible §7.4): below 768px the rail + sidebar slide out from the
 // left; below 1024px the member list slides in from the right. Owned here, passed to
@@ -680,6 +681,7 @@ onUnmounted(() => {
                 >
                   {{ p.name }}
                 </span>
+                <LockInBadge :number="shared.numberOf(c.id, p.userId)" />
                 <MicOff v-if="p.micMuted" :size="11" class="shrink-0 text-danger" title="Microphone muted" />
               </div>
             </div>
@@ -728,6 +730,7 @@ onUnmounted(() => {
                 >
                   {{ p.name }}
                 </span>
+                <LockInBadge :number="shared.numberOf(c.id, p.userId)" />
                 <MicOff v-if="p.micMuted" :size="11" class="shrink-0 text-danger" title="Microphone muted" />
               </div>
             </div>
@@ -835,9 +838,9 @@ onUnmounted(() => {
             type="button"
             class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-1.5 py-1 font-semibold text-white hover:opacity-90"
             title="End Lock In"
-            @click="lockIn.stop()"
+            @click="shared.end()"
           >
-            Lock In: {{ lockedInHere }} <X :size="12" />
+            Lock In <X :size="12" />
           </button>
           <button
             class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-danger"
@@ -942,6 +945,7 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <LockInInvite />
     <LockInBars :participants="voice.participants" />
 
     <!-- Mobile voice bar (bible §7.4): the sidebar voice panel lives inside the nav
@@ -970,9 +974,9 @@ onUnmounted(() => {
         type="button"
         class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-2 py-1.5 text-xs font-semibold text-white"
         title="End Lock In"
-        @click="lockIn.stop()"
+        @click="shared.end()"
       >
-        Lock In: {{ lockedInHere }} <X :size="12" />
+        Lock In <X :size="12" />
       </button>
       <button
         type="button"
