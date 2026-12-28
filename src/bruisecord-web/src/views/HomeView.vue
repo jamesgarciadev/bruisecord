@@ -58,7 +58,7 @@ const initials = (name: string): string =>
     <div class="flex flex-1 items-center justify-center p-6">
       <div class="w-full max-w-lg">
         <div class="flex items-center justify-between">
-          <h1 class="text-2xl font-bold text-header">Burn'c</h1>
+          <h1 class="text-2xl font-bold text-header">Mist</h1>
           <button
             v-if="auth.user"
             class="text-sm text-muted hover:text-body"

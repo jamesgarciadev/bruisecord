@@ -281,7 +281,7 @@ function instrument() {
       rows,
       audioState: text.match(/\d+\/\d+ remote audio track\(s\) playing|no remote audio yet/)?.[0],
       micWarning: /couldn't start your microphone|needs a secure connection|microphone was turned off/.test(text),
-      soundBlocked: /browser blocked Burn'c/.test(text),
+      soundBlocked: /browser blocked Mist/.test(text),
     }
   }
 }
