@@ -52,26 +52,27 @@ export function gatewayState(): HubConnectionState | 'none' {
 
 export async function connectGateway(): Promise<HubConnection> {
   if (connection && connection.state !== HubConnectionState.Disconnected) return connection
-  connection = new HubConnectionBuilder()
+  const opened = new HubConnectionBuilder()
     .withUrl('/hubs/gateway', {
       accessTokenFactory: () => getAccessToken() ?? '',
     })
     .withAutomaticReconnect()
     .configureLogging(LogLevel.Warning)
     .build()
-  connection.onreconnecting(() => droppedHandler())
-  connection.onclose((error) => {
-    if (error) droppedHandler()
+  connection = opened
+  opened.onreconnecting(() => droppedHandler())
+  opened.onclose(() => {
+    // No error doesn't mean it was us: that is also how the server cuts off a removed device.
+    if (connection === opened) droppedHandler()
   })
-  await connection.start()
-  return connection
+  await opened.start()
+  return opened
 }
 
 export async function disconnectGateway(): Promise<void> {
-  if (connection) {
-    await connection.stop()
-    connection = null
-  }
+  const ours = connection
+  connection = null
+  await ours?.stop()
 }
 
 /** Subscribe to a §8.2 event. Returns an unsubscribe function. */
