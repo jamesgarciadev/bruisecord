@@ -1,5 +1,5 @@
 // Builds the production stack (deploy/compose.yml), migrates an empty database and checks that
-// the parts work together: web page, API, login, voice token, voice server and its webhook.
+// the parts work together: web page, API, codes and first-time setup, sign-up, voice token, voice server and its webhook.
 //
 //   node tests/e2e/prod-stack-smoke.mjs
 //
@@ -43,7 +43,6 @@ const set = {
   LiveKit__ApiKey: 'smokekey',
   LiveKit__ApiSecret: rnd(),
   Storage__SecretKey: rnd(),
-  App__RegistrationMode: 'Open',
   APP_DOMAIN: APP,
   RTC_DOMAIN: RTC,
 }
@@ -63,8 +62,10 @@ const output = (...a) => {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+let cookie = '' // the device cookie, once we have one
 function request(host, method, url, { body, jwt } = {}) {
   const headers = { Host: host, 'Content-Type': 'application/json' }
+  if (cookie) headers.Cookie = cookie
   if (jwt) headers[['Author', 'ization'].join('')] = `Bearer ${jwt}`
   return new Promise((resolve, reject) => {
     const req = https.request(
@@ -72,7 +73,7 @@ function request(host, method, url, { body, jwt } = {}) {
       (res) => {
         let text = ''
         res.on('data', (c) => (text += c))
-        res.on('end', () => resolve({ status: res.statusCode, text }))
+        res.on('end', () => resolve({ status: res.statusCode, text, cookies: res.headers['set-cookie'] ?? [] }))
       },
     )
     req.setTimeout(15_000, () => req.destroy(new Error('timed out')))
@@ -115,16 +116,39 @@ try {
     const r = await request(APP, 'GET', '/')
     return (r.status === 200 && r.text.includes('<div id="app">')) || r.status
   })
-  await until('api reaches the migrated database', async () => {
-    const r = await request(APP, 'POST', '/api/auth/login', { body: { identifier: 'nobody', password: 'Wrong-pass-1!' } })
-    return r.status === 401 || `${r.status} ${r.text.slice(0, 200)}`
+  await until('a new server asks for codes and for its owner', async () => {
+    const r = await request(APP, 'GET', '/api/pairing')
+    const s = r.status === 200 && JSON.parse(r.text)
+    return (s.required === true && s.needsSetup === true && s.paired === false) || `${r.status} ${r.text.slice(0, 200)}`
   })
+  const refused = async (what, method, url, body) => {
+    const r = await request(APP, method, url, { body })
+    if (r.status !== 403 || JSON.parse(r.text).code !== 'device_required') throw new Error(`${what}: ${r.status} ${r.text.slice(0, 200)}`)
+    console.log(`ok  refused without a code: ${what}`)
+  }
+  await refused('reading', 'GET', '/api/guilds')
+  await refused('logging in', 'POST', '/api/auth/login', { identifier: 'nobody', password: 'Wrong-pass-1!' })
   const health = output(...base, 'exec', '-T', 'web', 'wget', '-qO-', 'http://api:8080/health')
   if (health.trim() !== 'Healthy') throw new Error(`/health: ${health}`)
   console.log('ok  /health')
 
+  // First-time setup, as whoever installs the server does it. The code is never printed here.
+  const printed = output(...base, 'exec', '-T', 'api', 'dotnet', 'Brucecord.Api.dll', 'setup-code')
+  const code = printed.match(/\b[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}\b/)?.[0]
+  if (!code) throw new Error('setup-code printed no code')
+  const pair = (type) => request(APP, 'POST', '/api/pairing', { body: { code, name: 'Smoke', type } })
+  const inBrowser = await pair('browser')
+  if (inBrowser.status !== 403) throw new Error(`a browser could set up a production server: ${inBrowser.status}`)
+  console.log('ok  a browser is told to use the app for setup')
+  const paired = await pair('windows')
+  json(paired, 'connect with the setup code')
+  cookie = paired.cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('__Host-')) ?? ''
+  if (!cookie) throw new Error('no device cookie')
+
   const user = { username: 'smoke', email: 'smoke@example.com', password: `Aa1!${rnd()}`.slice(0, 40), dateOfBirth: '1990-01-01', agreeTerms: true }
-  const { accessToken: jwt } = json(await request(APP, 'POST', '/api/auth/register', { body: user }), 'register')
+  const { accessToken: jwt, user: owner } = json(await request(APP, 'POST', '/api/auth/register', { body: user }), 'register')
+  if (owner.instanceRole !== 'Owner') throw new Error(`the first account became ${owner.instanceRole}`)
+  console.log('ok  the first account owns the server')
   const guild = json(await request(APP, 'POST', '/api/guilds', { jwt, body: { name: 'Smoke' } }), 'create a server')
   const channels = json(await request(APP, 'GET', `/api/guilds/${guild.id}/channels`, { jwt }), 'load its channels')
   const channel = channels.find((c) => /voice/i.test(c.type) || c.type === 2)

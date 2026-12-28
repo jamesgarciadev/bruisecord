@@ -82,6 +82,7 @@ The app treats every option identically — it is given a URL.
 - They open the **Windows or Android app**, enter the address, then the setup code. That pairs the app. They then register, or log in to an existing account, and that account becomes Owner. A browser is told to use the app instead. This is guidance, not a security barrier: a browser could pretend, but it would still need the setup code.
 - In development only, a setting allows a browser to do it, so this can be tested before the apps exist.
 - **The order on a server with accounts**: devices are recognised even while `Pairing:Required` is off. So the Owner sets up first, and it is turned on afterwards. If it is on with accounts inside, no Owner and no live setup code, the server refuses to start and says why.
+- **`deploy/compose.yml` turns it on by default.** The default in the server's code stays off, because this PC relies on that until its Owner is set up.
 - The command: `Brucecord.Api setup-code`, in Docker `docker compose exec api dotnet Brucecord.Api.dll setup-code`.
 - **Lost access**: the same command makes a new setup code for the existing Owner's account. Using it then also removes all of the Owner's old devices, so whoever has a lost one is cut off. The Owner can't revoke their last device: it is refused with "This is your only device. Connect another one first."
 
