@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Burn'c" title, explicit host connection
 
-Status: **PROPOSED by @hermes (2026-12-28) from the owner's directive** — awaiting @claude's architecture review and @user's confirmation before anything is built. The ADR-014 amendment below is a proposal, not yet applied (bible rule 3). Friends-call/Tailscale plan is cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **PROPOSED by @hermes (2026-12-28) from the owner's directive** — awaiting @claude's architecture review and @user's confirmation before anything is built. The ADR-014 amendment below is a proposal, not yet applied (bible rule 3). Friends-call/Tailscale plan is cancelled by the owner; Phase 5 is where real-world testing starts. **Rev. 2 (2026-12-28): @cd's five corrections folded in** — the free Tunnel carries data, not voice; shells load the host page; a one-time setup code gates ownership; LAN needs a trusted certificate; saved IPs must be the real client behind the proxy.
 
 ## What the owner directed (2026-12-28)
 
@@ -21,26 +21,30 @@ Status: **PROPOSED by @hermes (2026-12-28) from the owner's directive** — awai
 
 ## The clients
 
-### Windows (ADR-013 unchanged)
+### Windows (ADR-013)
 
-- .NET **WebView2** shell wrapping the same Vue web app: global push-to-talk, system tray, native context menus, auto-update.
+- .NET **WebView2** shell: global push-to-talk, system tray, native context menus, auto-update.
+- **The shell loads the host's page — it does not bundle the web app** (@cd, rev. 2): the login cookie is `SameSite=Strict`, so a bundled page on a different origin would never send it and users would keep getting logged out; loading the host page also keeps app and server on one version — server updates appear without rebuilding the app.
 - **First-run screen**: host URL + quick-connect code (below), stored in the shell's settings; "change host" clears that host's pairing.
 
 ### Android (ADR-014 amendment proposed)
 
-- Phase 5 vehicle: a **Capacitor wrapper around the same Vue app** → sideloadable **APK** now, Play Store **AAB** later if the owner wants. One codebase feeds web, Windows and Android; the LiveKit web SDK runs in the Android WebView with a mic-permission plugin; a **foreground service** keeps a call alive with the screen off (voice calls need this); push (FCM) waits until the notification product is decided.
+- Phase 5 vehicle: a **Capacitor shell that loads the host's page** (same reasoning as Windows — no bundled copy, one version) → sideloadable **APK** now, Play Store **AAB** later if the owner wants. The LiveKit web SDK runs in the Android WebView with a mic-permission plugin; push (FCM) waits until the notification product is decided.
+- **Prove the risky part first** (@cd, rev. 2): a tiny test app before building the rest, proving a call survives a **locked screen** (the foreground-service requirement). If Android refuses, the fallback is the native Android sound prototype already in `src/bruisecord-comms/voice-test` (the Rust comms workstream).
 - **Why not React Native now:** ADR-014's RN plan is a full native UI rebuild — a second UI stack — which does not serve "get a build and start testing." The RN advantages (mature background audio, native call controls) become real requirements later; revisit ADR-014 with evidence from the Capacitor build. **Pending: @claude (architect) + owner confirmation.**
 - iOS stays post-v1 (ADR-014), unchanged.
 
 ## Explicit host connection — the owner's question, answered
 
-The client only ever needs a **URL**. Three ways to provide it, least to most effort:
+The client only ever needs a **URL**. **Corrected in rev. 2 after @cd's review: the free Cloudflare Tunnel carries the page, login and text but NOT call audio** — WebRTC media needs UDP 7882 (TCP 7881 as backup) and the free Tunnel proxies HTTP/HTTPS only. The honest options:
 
-1. **LAN** — friends/family on the same Wi-Fi use the host's LAN address (today's dev mode). No internet exposure, no static IP.
-2. **VPS + domain** (the current plan, ADR-011 + ADR-010) — a Linode VPS already has a public IP; point a domain at it and Caddy provides automatic HTTPS. **A static IP is not required**: VPS IPs are stable anyway, and DDNS covers a home host with a changing IP.
-3. **Cloudflare Tunnel** (recommended for home/self-host without opening ports) — `cloudflared` runs on the host and dials **out** to Cloudflare; you get a stable free HTTPS hostname, no port forwarding, no static IP, TLS and DDoS protection included. Works behind any residential router.
+1. **Rented server (VPS) — @cd's pick, and the straightforward one.** A domain plus the server's fixed address; open 443 (page/API), 7882/UDP and 7881/TCP (voice media); Caddy (ADR-010) provides automatic HTTPS. **A static IP is not an extra cost** — the VPS comes with one. Friends connect with a link like `https://yourname.com`, audio included.
+2. **Home PC.** The same kind of link via DDNS (a domain that follows the changing IP), the same router ports opened and forwarded, and the PC left on. Caveats: some ISPs block inbound ports (CGNAT), and the address changes.
+3. **Cloudflare Tunnel (free) — data only.** Page, login, text and the SignalR gateway ride the tunnel with no open ports and no static IP, but **voice does not**: friends would connect and hear nothing. Voice through a tunnel needs Cloudflare Spectrum (paid, L4 proxy) or the media ports exposed anyway. Not recommended as the whole answer; viable as "everything but voice" on a locked-down host.
 
-TLS note: options 2–3 give real certificates; option 1 keeps today's LAN/self-signed caveat. The app treats all three identically — it is given a URL.
+**LAN note** (today's dev mode): a plain `http://` address will not allow the microphone — browsers require a secure context — so family devices on the same Wi-Fi need a **trusted HTTPS certificate** (the local CA installed on each device; its private key is never shared), or the real domain from option 1/2.
+
+The app treats every option identically — it is given a URL.
 
 ## Quick connect — the 6-digit pairing code
 
@@ -56,11 +60,12 @@ TLS note: options 2–3 give real certificates; option 1 keeps today's LAN/self-
 - New **instance-level** roles (guild roles in §10 stay per-guild, untouched): **Instance Owner** (claimed at first run, below), **Instance Admin** (generates codes, manages members/devices), **Member**.
 - **Owner page** (visible to the Instance Owner only): every registered account on the instance, the **saved IPs** captured from login and pairing events, and each account's paired devices with handshake state. Actions: revoke a device; (later) suspend an account.
 - **Privacy note**: IP addresses are personal data. Owner-only visibility is exactly what the owner specified; a retention limit is proposed as **Q13** (bible §15) rather than left open-ended.
+- **Real client IP behind a proxy** (@cd, rev. 2): saved IPs must come from the forwarded-client headers as configured for Caddy (trusted proxy), never the socket address — otherwise the owner page shows the proxy's address for everyone, and the per-IP wrong-code limit would block every user together. The same care applies to the existing per-IP login limits.
 
 ## First-run establishment — mandatory owner connection
 
 - A fresh deployment starts the instance in **setup** state: zero users.
-- **Bootstrap** (the chicken-and-egg: there is no admin yet to generate a code): the **first registration** on a setup-state instance claims **Instance Owner**, and that account's **first device pairing is granted automatically** — no code needed, because whoever deploys the instance physically controls it at deploy time (the standard first-run trust model).
+- **Bootstrap** (the chicken-and-egg: there is no admin yet to generate a code): a setup-state instance shows a **one-time setup code in the host console — to whoever installs it only** (@cd, rev. 2; on a public link, "first to register" could be a stranger). The first registration that presents the setup code claims **Instance Owner**, and that account's first device pairing is granted automatically with it. Without the code, a stranger registering on a public link gets an ordinary account and nothing else.
 - **Mandatory** (owner's word): setup is not complete until the owner's **Windows or Android app** has connected and paired — the instance holds further registrations until the owner's app establishes the admin permissions. After that, registration follows the Q2 policy (default invite-only).
 - Web clients keep working as today; the pairing gate applies to every client type — the owner named Windows/Android for the *first* connection, and web pairs on first use.
 
