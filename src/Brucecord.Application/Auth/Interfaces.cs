@@ -20,6 +20,7 @@ public interface IAuthRepository
     Task<User?> FindByIdAsync(Guid id, CancellationToken ct = default);
     Task<bool> ExistsUsernameAsync(string username, CancellationToken ct = default);
     Task<bool> ExistsEmailAsync(string email, CancellationToken ct = default);
+    /// <summary>Saves at once. Throws a 409 if the name or email was taken in the meantime.</summary>
     Task AddUserAsync(User user, CancellationToken ct = default);
     Task<Invite?> FindInviteByCodeAsync(string code, CancellationToken ct = default);
     Task AddRefreshTokenAsync(RefreshToken token, CancellationToken ct = default);

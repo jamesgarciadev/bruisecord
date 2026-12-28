@@ -89,7 +89,6 @@ public partial class AuthService(
         {
             await pairing.UseRegistrationAsync(current.Device, ct);
             await repo.AddUserAsync(user, ct);
-            await repo.SaveChangesAsync(ct);
             await pairing.ClaimOwnerAsync(current.Device, user, ct);
             return await IssueTokensAsync(user, ct);
         }, ct);

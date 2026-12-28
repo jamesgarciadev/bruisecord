@@ -2,9 +2,11 @@ using System.Security.Claims;
 using Brucecord.Api.Realtime;
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 
 namespace Brucecord.Api.Hubs;
 
@@ -19,6 +21,8 @@ public class GatewayHub(
     PresenceService presence,
     VoiceStateService voiceStates,
     UserConnections connections,
+    IDeviceRepository devices,
+    IOptions<PairingOptions> pairing,
     ILogger<GatewayHub> logger) : Hub
 {
     private Guid UserId => Guid.Parse(Context.User!.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -31,7 +35,10 @@ public class GatewayHub(
 
         // Registered before reading the guilds, so a join or kick from here on reaches this connection.
         // Checked again afterwards, for a kick that landed while we were adding it.
-        connections.Add(uid, Context.ConnectionId);
+        // The same for its device. A hub doesn't get the request's CurrentDevice, so it looks at the cookie itself.
+        var cookie = Context.GetHttpContext()?.Request.Cookies[DeviceGate.CookieName];
+        var device = cookie is null ? null : await devices.FindActiveAsync(PairingService.Hash(cookie));
+        connections.Add(Context.ConnectionId, uid, device?.Id, Context.Abort);
         var guildIds = await guilds.GetGuildIdsAsync(uid);
         foreach (var gid in guildIds)
             await Groups.AddToGroupAsync(Context.ConnectionId, $"guild:{gid}");
@@ -39,6 +46,12 @@ public class GatewayHub(
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"guild:{gid}");
 
         await presence.ConnectAsync(uid);
+        // After ConnectAsync, because closing always runs its counterpart.
+        if (device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id))
+        {
+            Context.Abort();
+            return;
+        }
 
         // §8.2 ready payload
         var snapshot = await ready.BuildAsync(uid);

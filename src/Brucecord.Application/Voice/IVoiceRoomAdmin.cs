@@ -9,7 +9,8 @@ public record VoiceGrants(bool CanPublish, bool CanSubscribe)
 }
 
 /// <summary>Someone in a call, as the voice server sees them. <c>Sid</c> is unique per connection.</summary>
-public record LiveParticipant(Guid UserId, string Sid, VoiceGrants Grants);
+/// <param name="DeviceId">Where they joined from; null if that device wasn't let in with a code.</param>
+public record LiveParticipant(Guid UserId, string Sid, VoiceGrants Grants, Guid? DeviceId = null);
 
 /// <summary>
 /// Admin access to the voice server. "Not in that room" counts as success. Every method throws

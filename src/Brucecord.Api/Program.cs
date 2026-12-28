@@ -57,6 +57,7 @@ builder.Services.AddAuthorization();
 // SignalR gateway (§8) + realtime broadcast implementation
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<UserConnections>();
+builder.Services.AddSingleton<IOpenConnections>(sp => sp.GetRequiredService<UserConnections>());
 builder.Services.AddSingleton<IRealtimeGateway, SignalRRealtimeGateway>();
 builder.Services.AddHostedService<VoiceMaintenance>();
 

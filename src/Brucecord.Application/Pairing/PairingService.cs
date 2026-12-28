@@ -1,13 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using Brucecord.Application.Common;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 using Microsoft.Extensions.Options;
 
 namespace Brucecord.Application.Pairing;
 
 /// <summary>Who may reach this server at all (docs/phase5-clients-design.md). Logging in comes after that.</summary>
-public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, PairingGuard guard, IOptions<PairingOptions> options)
+public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, PairingGuard guard, IOptions<PairingOptions> options,
+    IOpenConnections connections, VoiceEnforcer voice)
 {
     public static readonly TimeSpan CodeLife = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan SetupCodeLife = TimeSpan.FromMinutes(15);
@@ -88,12 +90,13 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
         }
 
         var cookie = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        return await devices.TogetherAsync(async () =>
+        (List<Guid> Devices, Guid User)? removed = null;
+        await devices.TogetherAsync(async () =>
         {
             var owner = await devices.FindOwnerAsync(ct);
             if (setup && owner is { } lost)
             {
-                await devices.RevokeAllOfAsync(lost, now, ct); // before adding the new one, which has to keep working
+                removed = (await devices.RevokeAllOfAsync(lost, now, ct), lost); // before adding the new one, which has to keep working
                 await codes.RemoveAsync(lost);
             }
             var name = req.Name?.Trim();
@@ -107,11 +110,38 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
                 SetupUntil = setup && owner is null ? now + AfterPairing : null,
                 LastUsedAt = now,
             }, ct);
-            return cookie;
+            return true;
         }, ct);
+        if (removed is { } r) await CutAsync(r.Devices, r.User);
+        return cookie;
     }
 
     private static AppException Wrong() => new(403, "That code is wrong, or it was used or has expired.");
+
+    // ---- removing a device ----
+
+    public async Task RemoveDeviceAsync(Guid ownerId, Guid deviceId, CancellationToken ct = default)
+    {
+        await devices.TogetherAsync(async () =>
+        {
+            await devices.LockOwnerAsync(ct); // two devices removing each other must not leave none
+            if (await devices.FindRoleAsync(ownerId, ct) is not InstanceRole.Owner)
+                throw new AppException(403, "Only the owner of this server can do that.");
+            var now = DateTime.UtcNow;
+            if (await devices.ListLoggedInAsync(ownerId, now, ct) is [var only] && only == deviceId)
+                throw new AppException(409, "This is your only device. Connect another one first.");
+            if (!await devices.RevokeAsync(deviceId, now, ct)) throw new AppException(404, "Device not found.");
+            return true;
+        }, ct);
+        await CutAsync([deviceId], null);
+    }
+
+    /// <summary>After saving: new requests are refused by now. Whoever slips in meanwhile is checked when they arrive.</summary>
+    private Task CutAsync(List<Guid> removed, Guid? userId)
+    {
+        connections.Close(removed, userId);
+        return voice.EndOnDevicesAsync(removed, userId);
+    }
 
     // ---- logging in and registering ----
 

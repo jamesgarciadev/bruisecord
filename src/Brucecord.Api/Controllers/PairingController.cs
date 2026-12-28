@@ -35,6 +35,15 @@ public class PairingController(PairingService pairing, CurrentDevice current, IO
     [Authorize]
     public Task<IActionResult> NewCode(CancellationToken ct) => AttemptAsync(async () => Private(await pairing.CreateCodeAsync(CurrentUserId, ct)));
 
+    /// <summary>Owner only. Takes effect at once, also in a call.</summary>
+    [HttpDelete("api/instance/devices/{deviceId:guid}")]
+    [Authorize]
+    public Task<IActionResult> RemoveDevice(Guid deviceId, CancellationToken ct) => AttemptAsync(async () =>
+    {
+        await pairing.RemoveDeviceAsync(CurrentUserId, deviceId, ct);
+        return NoContent();
+    });
+
     private IActionResult Private(PairingCode? code)
     {
         Response.Headers.CacheControl = "no-store";

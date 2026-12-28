@@ -6,7 +6,7 @@ namespace Brucecord.Api;
 /// <summary>In front of all of /api and /hubs: finds the device, and refuses unknown ones if Pairing:Required is on.</summary>
 public class DeviceGate(RequestDelegate next, IOptions<PairingOptions> options)
 {
-    private const string CookieName = "bruisecord.device";
+    public const string CookieName = "bruisecord.device";
     private static readonly TimeSpan NoteUseEvery = TimeSpan.FromHours(1);
 
     /// <summary>Exact paths. The webhook has its own signature.</summary>

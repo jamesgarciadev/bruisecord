@@ -37,9 +37,9 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
 
     /// <summary>Joins as a client would, as far as signalling.</summary>
-    private async Task<ClientWebSocket> Join(Guid room, Guid user, VoiceGrants grants)
+    private async Task<ClientWebSocket> Join(Guid room, Guid user, VoiceGrants grants, Guid? device = null)
     {
-        var pass = new LiveKitTokenProvider(Options.Create(_options)).Mint(room.ToString(), user.ToString(), grants).Token;
+        var pass = new LiveKitTokenProvider(Options.Create(_options)).Mint(room.ToString(), user.ToString(), grants, device).Token;
         var ws = new ClientWebSocket();
         await ws.ConnectAsync(new Uri($"{_options.Url}/rtc?protocol=15&auto_subscribe=1&access_token={pass}"), default);
         for (var i = 0; i < 50 && (await _admin.ListAsync(room)).All(p => p.UserId != user); i++) await Task.Delay(100);
@@ -86,6 +86,18 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
         var (room, user) = (Guid.NewGuid(), Guid.NewGuid());
         using var ws = await Join(room, user, new VoiceGrants(false, false));
         Assert.Equal(new VoiceGrants(false, false), Assert.Single(await _admin.ListAsync(room)).Grants);
+    }
+
+    [Fact]
+    public async Task The_device_travels_with_them_and_stays_known()
+    {
+        var (room, user, device) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        using var ws = await Join(room, user, new VoiceGrants(true, true), device);
+        Assert.Equal(device, Assert.Single(await _admin.ListAsync(room)).DeviceId);
+        await _admin.SetPermissionsAsync(room, user, new VoiceGrants(false, true));
+        Assert.Equal(device, Assert.Single(await _admin.ListAsync(room)).DeviceId);
+        using var other = await Join(room, Guid.NewGuid(), new VoiceGrants(true, true));
+        Assert.Contains(await _admin.ListAsync(room), p => p.DeviceId is null);
     }
 
     [Fact]

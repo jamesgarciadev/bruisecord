@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
+using Microsoft.Extensions.Options;
 
 namespace Brucecord.Application.Voice;
 
@@ -59,6 +61,8 @@ public class VoiceEnforcer(
     IVoiceLiveStore live,
     IVoiceStateStore states,
     IRealtimeGateway gateway,
+    IDeviceRepository devices,
+    IOptions<PairingOptions> pairing,
     UserLocks locks) : IVoiceCalls
 {
     // ---- webhooks ----
@@ -68,7 +72,13 @@ public class VoiceEnforcer(
     {
         using var _ = await locks.AcquireAsync(userId);
         await live.SetAsync(userId, new LiveLocation(channelId, sid));
-        await TryAsync(() => ReconcileLockedAsync(userId, channelId));
+        await TryAsync(async () =>
+        {
+            // A pass outlives its device by up to two minutes.
+            var person = (await server.ListAsync(channelId)).FirstOrDefault(p => p.UserId == userId);
+            if (person is not null && !await MayStayAsync(person)) await RemoveLockedAsync(userId, channelId, DeviceRemoved);
+            else await ReconcileLockedAsync(userId, channelId);
+        });
     }
 
     /// <summary>
@@ -155,6 +165,20 @@ public class VoiceEnforcer(
             await RemoveLockedAsync(userId, channelId, reason);
     }
 
+    /// <summary>Ends calls made from these devices, and all of <paramref name="userId"/>'s. The sweep retries failures.</summary>
+    public Task EndOnDevicesAsync(IReadOnlyCollection<Guid> removed, Guid? userId) => TryAsync(async () =>
+    {
+        bool Affected(LiveParticipant p) => p.UserId == userId || (p.DeviceId is { } d && removed.Contains(d));
+        foreach (var channelId in await server.ListRoomsAsync())
+            foreach (var person in (await server.ListAsync(channelId)).Where(Affected))
+            {
+                using var _ = await locks.AcquireAsync(person.UserId);
+                // Again inside the lock: they may be back from another device by now.
+                if ((await server.ListAsync(channelId)).Any(p => p.UserId == person.UserId && Affected(p)))
+                    await TryAsync(() => RemoveLockedAsync(person.UserId, channelId, DeviceRemoved));
+            }
+    });
+
     /// <summary>Tries every call even if one fails. True if all worked.</summary>
     private async Task<bool> ForEachCallAsync(Guid userId, Guid? guildId, Func<Guid, Task> action)
     {
@@ -209,6 +233,11 @@ public class VoiceEnforcer(
     private async Task CheckAsync(Guid channelId, LiveParticipant person)
     {
         using var _ = await locks.AcquireAsync(person.UserId);
+        if (!await MayStayAsync(person))
+        {
+            await TryAsync(() => RemoveLockedAsync(person.UserId, channelId, DeviceRemoved));
+            return;
+        }
         var access = await repo.FindVoiceAccessAsync(channelId, person.UserId);
         if (access?.Grants != person.Grants) await TryAsync(() => ReconcileLockedAsync(person.UserId, channelId));
         if (access is null) return;
@@ -222,6 +251,11 @@ public class VoiceEnforcer(
     }
 
     // ---- helpers ----
+
+    private const string DeviceRemoved = "device_removed";
+
+    private async Task<bool> MayStayAsync(LiveParticipant person) =>
+        person.DeviceId is { } id ? await devices.IsActiveAsync(id) : !pairing.Value.Required;
 
     private async Task ReconcileLockedAsync(Guid userId, Guid channelId)
     {

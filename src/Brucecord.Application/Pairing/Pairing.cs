@@ -49,9 +49,23 @@ public interface IDeviceRepository
     /// <summary>Makes them Owner if there is none, also when two ask at once. Only inside <see cref="TogetherAsync{T}"/>.</summary>
     Task<bool> TryClaimOwnerAsync(User user, CancellationToken ct = default);
     Task<Guid?> FindOwnerAsync(CancellationToken ct = default);
+    Task<bool> IsActiveAsync(Guid deviceId, CancellationToken ct = default);
+    /// <summary>One change to the Owner or their devices at a time, until the end of <see cref="TogetherAsync{T}"/>.</summary>
+    Task LockOwnerAsync(CancellationToken ct = default);
+    /// <summary>The active devices this account is logged in on.</summary>
+    Task<List<Guid>> ListLoggedInAsync(Guid userId, DateTime now, CancellationToken ct = default);
+    /// <summary>It stops working and every login on it ends. False if there is no such active device.</summary>
+    Task<bool> RevokeAsync(Guid deviceId, DateTime now, CancellationToken ct = default);
     Task<bool> HasAccountsAsync(CancellationToken ct = default);
     /// <summary>Null if the account is gone or disabled.</summary>
     Task<InstanceRole?> FindRoleAsync(Guid userId, CancellationToken ct = default);
-    /// <summary>Every device this account has used stops working, and all its logins end.</summary>
-    Task RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default);
+    /// <summary>Every device this account has used stops working, and all its logins end. Returns those devices.</summary>
+    Task<List<Guid>> RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default);
+}
+
+/// <summary>Open gateway connections.</summary>
+public interface IOpenConnections
+{
+    /// <summary>Closes those from these devices, and all of <paramref name="userId"/>'s.</summary>
+    void Close(IReadOnlyCollection<Guid> devices, Guid? userId);
 }

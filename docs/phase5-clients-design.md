@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Mist" title, explicit host connection
 
-Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`).** Not yet: revoking a device, its page and the Owner page. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`), and removing a device.** Not yet: the Owner page and the web screens. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
@@ -64,7 +64,7 @@ The app treats every option identically — it is given a URL.
 - **A pairing code also allows one registration** from that device, within 24 hours. The code is the invitation, so a friend doesn't need a second one. Joining a guild still takes a guild invite.
 - **Pairing isn't login.** A device belongs to nobody: several accounts can use one app, and one account several devices. The server records which accounts used which device.
 - **Guessing**: a wrong code doesn't say which code it was aimed at, so "5 wrong entries kill the code" would let any stranger cancel everyone's codes. Instead: 5 wrong per address per 10 minutes, and 50 wrong from all addresses in 3 minutes pauses pairing for 3 minutes. That is at most a 1 in 20,000 chance per live code, and the prize is only the login page. Paired devices never notice.
-- **Revoke** (Owner): the cookie stops working at once, not when the 15-minute access token ends. Its login sessions end, its gateway connections close, and it is taken out of any call. This needs the device ID on login sessions, gateway connections and the live-call record.
+- **Revoke** (Owner): the cookie stops working at once, not when the 15-minute access token ends. Its login sessions end, its gateway connections close, and it is taken out of any call. The device ID is on login sessions, gateway connections and the voice token, whose metadata LiveKit keeps for the whole call. If LiveKit can't be reached, the 30-second sweep ends the call.
 
 ## Instance roles and the owner page
 

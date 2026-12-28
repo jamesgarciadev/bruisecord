@@ -1,5 +1,6 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
@@ -50,7 +51,7 @@ public class VoiceServiceTests
         var gateway = new RecordingRealtimeGateway();
         var tokens = new FakeVoiceTokenProvider();
         var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
-        var svc = new VoiceService(repo, guilds, tokens);
+        var svc = new VoiceService(repo, guilds, tokens, new CurrentDevice());
         return (svc, tokens);
     }
 
@@ -115,7 +116,7 @@ public class FakeVoiceTokenProvider : IVoiceTokenProvider
     public string? LastIdentity;
     public VoiceTokenResult Result = new("fake-jwt-token", "https://livekit.example");
 
-    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants)
+    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null)
     {
         LastRoomId = roomId;
         LastIdentity = identity;

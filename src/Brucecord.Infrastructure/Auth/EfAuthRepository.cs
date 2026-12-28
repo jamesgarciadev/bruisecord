@@ -1,6 +1,7 @@
 using Brucecord.Application.Auth;
 using Brucecord.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Brucecord.Infrastructure.Auth;
 
@@ -18,8 +19,18 @@ public class EfAuthRepository(BrucecordDbContext db) : IAuthRepository
     public Task<bool> ExistsEmailAsync(string email, CancellationToken ct = default) =>
         db.Users.AnyAsync(u => u.Email == email, ct);
 
-    public async Task AddUserAsync(User user, CancellationToken ct = default) =>
-        await db.Users.AddAsync(user, ct);
+    public async Task AddUserAsync(User user, CancellationToken ct = default)
+    {
+        db.Users.Add(user);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            throw new AuthException(409, "That username or email is taken."); // by someone registering at the same moment
+        }
+    }
 
     public Task<Invite?> FindInviteByCodeAsync(string code, CancellationToken ct = default) =>
         db.Invites.FirstOrDefaultAsync(i => i.Code == code, ct);

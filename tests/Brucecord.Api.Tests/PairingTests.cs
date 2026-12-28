@@ -1,17 +1,22 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Brucecord.Application.Auth;
 using Brucecord.Application.Pairing;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
+using Brucecord.Infrastructure.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using StackExchange.Redis;
@@ -31,6 +36,8 @@ public class PairingWorld : ModerationWorld
             // Not as a setting: starting with that checks the database, which has no tables yet here.
             s.Configure<PairingOptions>(o => o.Required = true);
             s.AddSingleton<IStartupFilter, Addresses>();
+            s.RemoveAll<IDeviceRepository>();
+            s.AddScoped(sp => HookedDevices.Around(ActivatorUtilities.CreateInstance<EfDeviceRepository>(sp)));
         });
     }
 
@@ -48,6 +55,33 @@ public class PairingWorld : ModerationWorld
     }
 }
 
+/// <summary>The real repository, where something can happen right after a device was looked up.</summary>
+public class HookedDevices : DispatchProxy
+{
+    public static Func<Device?, Task>? AfterFind { get; set; }
+    private IDeviceRepository _real = null!;
+
+    public static IDeviceRepository Around(IDeviceRepository real)
+    {
+        var proxy = Create<IDeviceRepository, HookedDevices>();
+        ((HookedDevices)(object)proxy)._real = real;
+        return proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        var result = method!.Invoke(_real, args);
+        return method.Name == nameof(IDeviceRepository.FindActiveAsync) && AfterFind is { } then ? Then((Task<Device?>)result!, then) : result;
+    }
+
+    private static async Task<Device?> Then(Task<Device?> found, Func<Device?, Task> then)
+    {
+        var device = await found;
+        await then(device);
+        return device;
+    }
+}
+
 /// <summary>docs/phase5-clients-design.md, P1 to P3b, over the real API, Postgres and Redis.</summary>
 [Collection("pairing")]
 public class PairingTests(PairingWorld w) : IAsyncLifetime
@@ -61,6 +95,7 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
     {
         await w.Db(db => db.Database.ExecuteSqlRawAsync("TRUNCATE \"Users\", \"Devices\" CASCADE"));
         var redis = w.Api.Services.GetRequiredService<IConnectionMultiplexer>();
+        w.Voice.Reset();
         foreach (var key in redis.GetServers()[0].Keys(pattern: "pair:*")) await redis.GetDatabase().KeyDeleteAsync(key);
         _guard.Now = () => DateTime.UtcNow.AddDays(1); // forgets the wrong codes of the test before
         _guard.TryBegin("x", false)!.Right();
@@ -84,8 +119,21 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         return await scope.ServiceProvider.GetRequiredService<PairingService>().CreateSetupCodeAsync();
     }
 
-    private static Task<HttpResponseMessage> Pair(HttpClient c, string code, string type = "windows") =>
-        c.PostAsJsonAsync("/api/pairing", new { code, name = "Test device", type });
+    /// <summary>The device cookie each visitor got.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<HttpClient, string> _cookies = new();
+
+    private async Task<HttpResponseMessage> Pair(HttpClient c, string code, string type = "windows")
+    {
+        var res = await c.PostAsJsonAsync("/api/pairing", new { code, name = "Test device", type });
+        if (res.IsSuccessStatusCode && res.Headers.TryGetValues("Set-Cookie", out var set)) _cookies[c] = set.Single().Split(';')[0];
+        return res;
+    }
+
+    private Guid DeviceOf(HttpClient c)
+    {
+        var hash = PairingService.Hash(_cookies[c].Split('=')[1]);
+        return w.Read(db => db.Devices.Where(d => d.TokenHash == hash).Select(d => d.Id).SingleAsync()).Result;
+    }
 
     private static async Task<HttpResponseMessage> Register(HttpClient c, string name)
     {
@@ -443,7 +491,218 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         await Is(200, fred.PostAsync("/api/auth/refresh", null)); // and the real one isn't logged out by it
     }
 
+    // ---- removing a device ----
+
+    private static Task<HttpResponseMessage> Remove(HttpClient admin, Guid device) => admin.DeleteAsync($"/api/instance/devices/{device}");
+
+    private async Task<HubConnection> Gateway(HttpClient c)
+    {
+        var jwt = c.DefaultRequestHeaders.GetValues(HeaderNames.Authorization).Single()["Bearer ".Length..];
+        var hub = new HubConnectionBuilder().WithUrl("http://localhost/hubs/gateway", o =>
+        {
+            // As the apps do. Long polling would prove nothing: every poll passes the gate again.
+            o.SkipNegotiation = true;
+            o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets;
+            o.WebSocketFactory = async (ctx, ct) =>
+            {
+                var ws = w.Api.Server.CreateWebSocketClient();
+                ws.ConfigureRequest = r =>
+                {
+                    r.Headers.Cookie = _cookies[c];
+                    r.Headers[HeaderNames.Authorization] = "Bearer " + jwt;
+                };
+                return await ws.ConnectAsync(ctx.Uri, ct);
+            };
+        }).Build();
+        var ready = new TaskCompletionSource();
+        hub.On<JsonElement>("ready", _ => ready.TrySetResult());
+        hub.Closed += _ => { ready.TrySetException(new InvalidOperationException("closed")); return Task.CompletedTask; };
+        await hub.StartAsync();
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        return hub;
+    }
+
+    private static async Task Closes(HubConnection hub)
+    {
+        for (var i = 0; i < 100 && hub.State != HubConnectionState.Disconnected; i++) await Task.Delay(50);
+        Assert.Equal(HubConnectionState.Disconnected, hub.State);
+    }
+
+    /// <summary>A guild with two voice channels, made by this account.</summary>
+    private static async Task<(Guid One, Guid Two)> Rooms(HttpClient c)
+    {
+        var guild = (await ModerationWorld.Json(await c.PostAsJsonAsync("/api/guilds", new { name = "Rooms" }))).GetProperty("id").GetGuid();
+        async Task<Guid> Room(string name) => (await ModerationWorld.Json(
+            await c.PostAsJsonAsync($"/api/guilds/{guild}/channels", new { name, type = "voice" }))).GetProperty("id").GetGuid();
+        return (await Room("one"), await Room("two"));
+    }
+
+    /// <summary>What the voice server would know about someone who joins with a pass made right now.</summary>
+    private async Task<LiveParticipant> VoicePass(HttpClient c, Guid channel)
+    {
+        var pass = (await ModerationWorld.Json(await c.PostAsync($"/api/voice/{channel}/token", null))).GetProperty("token").GetString()!;
+        var part = pass.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        var claims = JsonDocument.Parse(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '='))).RootElement;
+        return new LiveParticipant(claims.GetProperty("sub").GetGuid(), "PA_" + Guid.NewGuid().ToString("N")[..8], new VoiceGrants(true, true),
+            claims.TryGetProperty("metadata", out var device) ? device.GetGuid() : null);
+    }
+
+    private async Task<(Guid, Guid)> Enter(LiveParticipant pass, Guid channel)
+    {
+        w.Voice.Calls[(channel, pass.UserId)] = pass;
+        await w.Webhook("participant_joined", channel, await w.Read(db => db.Users.SingleAsync(u => u.Id == pass.UserId)), pass.Sid);
+        return (channel, pass.UserId);
+    }
+
+    [Fact]
+    public async Task P3_removing_a_device_cuts_everything_on_it_and_nothing_else()
+    {
+        var owner = await Owner();
+        var phone = await Friend(owner, "fred");
+        var laptop = await Friend(owner);
+        await Is(200, Login(laptop, "fred"));
+        var (one, two) = await Rooms(phone);
+        await using var phoneLive = await Gateway(phone);
+        await using var laptopLive = await Gateway(laptop);
+        var phoneCall = await Enter(await VoicePass(phone, one), one);
+        var laptopCall = await Enter(await VoicePass(laptop, two), two);
+        Assert.True(w.Voice.Calls.ContainsKey(phoneCall) && w.Voice.Calls.ContainsKey(laptopCall));
+
+        await Is(204, Remove(owner, DeviceOf(phone)));
+
+        Assert.False(w.Voice.Calls.ContainsKey(phoneCall));
+        await Closes(phoneLive);
+        Assert.Equal("device_required", await Problem(await phone.GetAsync("/api/guilds")));
+        Assert.Equal("device_required", await Problem(await phone.PostAsync("/api/auth/refresh", null)));
+        Assert.True(w.Voice.Calls.ContainsKey(laptopCall));
+        await Task.Delay(300);
+        Assert.Equal(HubConnectionState.Connected, laptopLive.State);
+        await Is(200, laptop.GetAsync("/api/guilds"));
+        await Is(200, laptop.PostAsync("/api/auth/refresh", null));
+        await Is(404, Remove(owner, DeviceOf(phone))); // already gone
+        await Is(404, Remove(owner, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task P3_a_device_removed_while_it_connects_does_not_stay_connected()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        var device = DeviceOf(fred);
+        var seen = 0;
+        HookedDevices.AfterFind = async found =>
+        {
+            // First the gate lets it in, then the gateway looks it up; remove it before that is registered.
+            if (found?.Id == device && Interlocked.Increment(ref seen) == 2) await Is(204, Remove(owner, device));
+        };
+        try
+        {
+            HubConnection hub;
+            try { hub = await Gateway(fred); }
+            catch (InvalidOperationException) { return; } // closed before it was ready
+            await using (hub) await Closes(hub);
+        }
+        finally
+        {
+            HookedDevices.AfterFind = null;
+            Assert.Equal(2, seen);
+        }
+    }
+
+    [Fact]
+    public async Task P3_a_pass_from_a_removed_device_does_not_get_into_a_call()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        var (one, _) = await Rooms(fred);
+        var pass = await VoicePass(fred, one); // good for two minutes at the voice server
+        await Is(204, Remove(owner, DeviceOf(fred)));
+        Assert.False(w.Voice.Calls.ContainsKey(await Enter(pass, one)));
+        w.Voice.Calls[(one, pass.UserId)] = pass; // "joined" got lost
+        await w.Sweep();
+        Assert.False(w.Voice.Calls.ContainsKey((one, pass.UserId)));
+        w.Voice.Calls[(one, pass.UserId)] = pass with { DeviceId = null }; // from before the requirement was on
+        await w.Sweep();
+        Assert.False(w.Voice.Calls.ContainsKey((one, pass.UserId)));
+    }
+
+    [Fact]
+    public async Task P3_a_call_ends_later_if_the_voice_server_was_unreachable()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        var (one, _) = await Rooms(fred);
+        var call = await Enter(await VoicePass(fred, one), one);
+        w.Voice.Down = true;
+        try { await Is(204, Remove(owner, DeviceOf(fred))); }
+        finally { w.Voice.Down = false; }
+        Assert.Equal("device_required", await Problem(await fred.GetAsync("/api/guilds")));
+        await w.Sweep();
+        Assert.False(w.Voice.Calls.ContainsKey(call));
+    }
+
+    [Fact]
+    public async Task P3_only_the_owner_removes_devices_and_never_their_last_one()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await SetRole("fred", InstanceRole.Admin);
+        await Is(403, Remove(fred, DeviceOf(owner)));
+        await Is(409, Remove(owner, DeviceOf(owner)));
+        await Is(200, owner.GetAsync("/api/guilds"));
+
+        var second = await Friend(owner);
+        await Is(409, Remove(owner, DeviceOf(owner))); // paired, but the owner isn't logged in on it
+        await Is(200, Login(second, "olga"));
+        await Is(204, Remove(owner, DeviceOf(owner)));
+        await Is(409, Remove(second, DeviceOf(second)));
+        await Is(200, second.GetAsync("/api/guilds"));
+    }
+
+    [Fact]
+    public async Task P3_two_owner_devices_removing_each_other_at_once_leave_one()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            await InitializeAsync();
+            var one = await Owner();
+            var two = await Friend(one);
+            await Is(200, Login(two, "olga"));
+            var (a, b) = (DeviceOf(one), DeviceOf(two));
+            await Task.WhenAll(Remove(one, b), Remove(two, a));
+            Assert.Equal(1, await w.Read(db => db.Devices.CountAsync(d => d.RevokedAt == null)));
+        }
+    }
+
+    [Fact]
+    public async Task Recovery_also_cuts_open_connections_and_calls()
+    {
+        var lost = await Owner();
+        var (one, _) = await Rooms(lost);
+        var friend = await Friend(lost, "fred");
+        await using var live = await Gateway(lost);
+        await using var friendLive = await Gateway(friend);
+        var call = await Enter(await VoicePass(lost, one), one);
+        await Is(204, Pair(Visitor(), await SetupCode()));
+        Assert.False(w.Voice.Calls.ContainsKey(call));
+        await Closes(live);
+        Assert.Equal(HubConnectionState.Connected, friendLive.State);
+    }
+
     // ---- P3b registration ----
+
+    [Fact]
+    public async Task P3b_two_people_taking_one_name_at_once_the_loser_keeps_the_registration()
+    {
+        var owner = await Owner();
+        for (var i = 0; i < 5; i++)
+        {
+            var (a, b) = (await Friend(owner), await Friend(owner));
+            var results = await Task.WhenAll(Register(a, $"same{i}"), Register(b, $"same{i}"));
+            Assert.Equal([200, 409], results.Select(r => (int)r.StatusCode).Order());
+            await Is(200, Register(results[0].IsSuccessStatusCode ? b : a, $"other{i}"));
+        }
+    }
 
     [Fact]
     public async Task P3b_one_new_account_per_code_within_a_day()

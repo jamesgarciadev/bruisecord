@@ -11,7 +11,7 @@ namespace Brucecord.Infrastructure.Voice;
 /// </summary>
 internal static class LiveKitJwt
 {
-    public static string Sign(LiveKitOptions options, string? identity, TimeSpan lifetime, object grants)
+    public static string Sign(LiveKitOptions options, string? identity, TimeSpan lifetime, object grants, string? metadata = null)
     {
         if (string.IsNullOrWhiteSpace(options.ApiKey) || string.IsNullOrWhiteSpace(options.ApiSecret))
             throw new AppException(500, "LiveKit is not configured (set LiveKit:ApiKey and LiveKit:ApiSecret).");
@@ -25,6 +25,7 @@ internal static class LiveKitJwt
             ["video"] = grants,
         };
         if (identity is not null) (claims["sub"], claims["name"]) = (identity, identity);
+        if (metadata is not null) claims["metadata"] = metadata; // clients can't change it: that takes canUpdateOwnMetadata
 
         var unsigned = B64Url(JsonSerializer.SerializeToUtf8Bytes(new { alg = "HS256" })) + "."
                        + B64Url(JsonSerializer.SerializeToUtf8Bytes(claims));

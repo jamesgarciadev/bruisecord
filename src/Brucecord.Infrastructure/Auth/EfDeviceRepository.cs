@@ -31,9 +31,28 @@ public class EfDeviceRepository(BrucecordDbContext db) : IDeviceRepository
         await db.Devices.Where(d => d.Id == deviceId && d.RevokedAt == null && d.RegisterUntil > now)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.RegisterUntil, (DateTime?)null), ct) == 1;
 
+    public Task LockOwnerAsync(CancellationToken ct = default) =>
+        db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({OwnerLock})", ct);
+
+    public Task<bool> IsActiveAsync(Guid deviceId, CancellationToken ct = default) =>
+        db.Devices.AnyAsync(d => d.Id == deviceId && d.RevokedAt == null, ct);
+
+    public Task<List<Guid>> ListLoggedInAsync(Guid userId, DateTime now, CancellationToken ct = default) =>
+        db.Devices.Where(d => d.RevokedAt == null
+                && db.RefreshTokens.Any(t => t.DeviceId == d.Id && t.UserId == userId && t.RevokedAt == null && t.ExpiresAt > now))
+            .Select(d => d.Id).ToListAsync(ct);
+
+    public async Task<bool> RevokeAsync(Guid deviceId, DateTime now, CancellationToken ct = default)
+    {
+        await db.RefreshTokens.Where(t => t.DeviceId == deviceId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
+        return await db.Devices.Where(d => d.Id == deviceId && d.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.RevokedAt, now), ct) == 1;
+    }
+
     public async Task<bool> TryClaimOwnerAsync(User user, CancellationToken ct = default)
     {
-        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({OwnerLock})", ct); // one at a time
+        await LockOwnerAsync(ct);
         if (await FindOwnerAsync(ct) is not null) return false;
         user.InstanceRole = InstanceRole.Owner;
         await db.SaveChangesAsync(ct);
@@ -48,12 +67,13 @@ public class EfDeviceRepository(BrucecordDbContext db) : IDeviceRepository
     public Task<InstanceRole?> FindRoleAsync(Guid userId, CancellationToken ct = default) =>
         db.Users.Where(u => u.Id == userId && u.DisabledAt == null).Select(u => (InstanceRole?)u.InstanceRole).SingleOrDefaultAsync(ct);
 
-    public async Task RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default)
+    public async Task<List<Guid>> RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default)
     {
-        var used = db.RefreshTokens.Where(t => t.UserId == userId && t.DeviceId != null).Select(t => t.DeviceId);
-        await db.RefreshTokens.Where(t => t.RevokedAt == null && (t.UserId == userId || used.Contains(t.DeviceId)))
+        var used = await db.Devices.Where(d => d.RevokedAt == null && db.RefreshTokens.Any(t => t.UserId == userId && t.DeviceId == d.Id))
+            .Select(d => d.Id).ToListAsync(ct);
+        await db.RefreshTokens.Where(t => t.RevokedAt == null && (t.UserId == userId || used.Contains(t.DeviceId!.Value)))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
-        await db.Devices.Where(d => d.RevokedAt == null && used.Contains(d.Id))
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.RevokedAt, now), ct);
+        await db.Devices.Where(d => used.Contains(d.Id)).ExecuteUpdateAsync(s => s.SetProperty(d => d.RevokedAt, now), ct);
+        return used;
     }
 }
