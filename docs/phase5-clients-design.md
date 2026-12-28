@@ -35,8 +35,13 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - **A running page is never hidden** (@claude): it could be in a call with the microphone on. If something is refused, the page stays with a short message above it. If the app goes to the address screen, it closes the page first.
   - Changing server or reloading asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
   - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
-- **Push-to-talk** (not built): react only to the chosen key, never record or send others. If the app loses track of the key, the microphone goes off.
-- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above.** Not yet: push-to-talk, tray, installer, updates.
+- **Push-to-talk** (not built): react only to the chosen key, never record or send others. If the app loses track of the key, the microphone goes off. Proposed by @cd, not reviewed yet:
+  - **Ask Windows about the one chosen key** (`GetAsyncKeyState`, about 60 times a second, only during a call) instead of a keyboard hook. A hook receives every key someone types; this never sees the others. The key still reaches the game.
+  - The page sends the app only the chosen key and whether a call is on. The app sends "held", repeated several times a second. The page closes the microphone on "released", or when "held" stops coming for a second. A crash of the app closes the page anyway.
+  - Off by default. The choice is per device, in Voice & Video. In a normal browser it works only while the tab is focused.
+  - It never overrides a mute: your own, by a moderator, or deafen.
+  - Known limit, to test: while a program running as administrator is in front, Windows may not tell the app about the key. The microphone then stays off.
+- Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above; passed on the real pages in the test copy (`RealPagesTests`, `0b32af2`).** Not yet: push-to-talk, tray, installer, updates.
 
 ### Android (ADR-014 amendment, approved by @claude and the owner)
 
