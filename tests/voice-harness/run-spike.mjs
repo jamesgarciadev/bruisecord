@@ -221,6 +221,7 @@ async function startClient(u, token, channelId) {
   let guard = 0
   while ((await portBusy(port)) && guard++ < 10) port += 10 // leftover browser holding the port?
   const proc = spawn(EDGE, [
+    '--headless=new', // hidden window: a test must never pop visible browsers on the owner's screen
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
     '--mute-audio', // silent on the owner's speakers

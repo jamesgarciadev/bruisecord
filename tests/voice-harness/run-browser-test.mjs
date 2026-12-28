@@ -34,8 +34,8 @@ const MIN_RMS = 0.01 // of full scale
 
 const WAV_SECONDS = 1200 // longer than any run, so nothing depends on Edge looping the file
 const USERS = {
-  alice: { username: 'spikealice', port: 9333, band: 'lo', hz: [350, 750], x: 0 },
-  bob: { username: 'spikebob', port: 9343, band: 'hi', hz: [1200, 2200], x: 620 },
+  alice: { username: 'spikealice', port: 9333, band: 'lo', hz: [350, 750] },
+  bob: { username: 'spikebob', port: 9343, band: 'hi', hz: [1200, 2200] },
 }
 const other = { alice: 'bob', bob: 'alice' }
 
@@ -299,6 +299,7 @@ class Client {
     spawn(
       EDGE,
       [
+        '--headless=new', // hidden window: a test must never pop visible browsers on the owner's screen
         `--remote-debugging-port=${port}`,
         `--user-data-dir=${this.profile}`,
         '--no-first-run',
@@ -312,7 +313,6 @@ class Client {
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
         '--disable-background-timer-throttling',
-        `--window-position=${this.x},40`,
         '--window-size=1150,800',
         'about:blank',
       ],
