@@ -121,7 +121,7 @@ public class MistWindow : Form
 
     private void Reload()
     {
-        if (_browser.View.Visible && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) Connect();
+        if (_browser.View.Visible && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) _browser.Reload();
     }
 
     /// <summary>A short message above the page, which stays as it is.</summary>

@@ -100,7 +100,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await test(browser, seen);
     });
 
-    private static Task OnUi(Func<Task> test)
+    internal static Task OnUi(Func<Task> test)
     {
         var done = new TaskCompletionSource();
         var ui = new Thread(() =>
@@ -122,7 +122,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
     /// <summary>Runs it as if the user had clicked, and waits for the answer.</summary>
     private static Task<string> Js(MistBrowser b, string expression) => Js(b.View, expression);
 
-    private static async Task<string> Js(WebView2 view, string expression)
+    internal static async Task<string> Js(WebView2 view, string expression)
     {
         var answer = await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", System.Text.Json.JsonSerializer.Serialize(
             new { expression = $"(async () => String(await ({expression})))().catch((e) => e.name)", awaitPromise = true, returnByValue = true, userGesture = true }));
@@ -197,7 +197,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         return Count() > before;
     }
 
-    private static string Shown(Control window) => string.Join(" | ", Below(window).Where(c => c.Visible && c is Label).Select(c => c.Text));
+    internal static string Shown(Control window) => string.Join(" | ", Below(window).Where(c => c.Visible && c is Label).Select(c => c.Text));
 
     [Theory]
     [InlineData("/moved", true, "another server")]
@@ -249,6 +249,17 @@ public sealed class MistBrowserTests : IAsyncLifetime
     }
 
     [Fact]
+    public Task Reloading_stays_on_the_same_page() => InCall(async (window, view) =>
+    {
+        await Js(view, "void history.pushState({}, '', '/guild/1')");
+        ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems[0].PerformClick();
+        for (var i = 0; i < 100 && !Asked(_mist, "/guild/1"); i++) await Task.Delay(50);
+        await Task.Delay(300);
+        Assert.Equal(new Uri(_mist, "/guild/1"), view.Source);
+        Assert.True(view.Visible);
+    });
+
+    [Fact]
     public Task A_page_that_never_finishes_loading_is_shown_while_it_runs() => InCall(async (_, view) =>
     {
         view.Visible = false;
@@ -258,7 +269,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.True(view.Visible);
     });
 
-    private static IEnumerable<Control> Below(Control c) => c.Controls.Cast<Control>().SelectMany(x => Below(x).Prepend(x));
+    internal static IEnumerable<Control> Below(Control c) => c.Controls.Cast<Control>().SelectMany(x => Below(x).Prepend(x));
 
     [Fact]
     public Task A_wrong_certificate_is_refused_with_a_clear_message() => Run(false, async (b, seen) =>

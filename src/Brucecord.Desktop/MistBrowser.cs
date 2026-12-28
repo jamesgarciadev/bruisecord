@@ -104,6 +104,13 @@ public sealed class MistBrowser : IDisposable
         catch (InvalidOperationException) { Failed?.Invoke(Restart); } // its browser process is gone
     }
 
+    /// <summary>Loads the current page again. Ends any call.</summary>
+    public void Reload()
+    {
+        try { View.CoreWebView2.Reload(); }
+        catch (InvalidOperationException) { Failed?.Invoke(Restart); }
+    }
+
     /// <summary>Ends the page, and with it any call. Logins stay, so coming back needs no new code.</summary>
     public void Close()
     {
