@@ -17,7 +17,7 @@
 #      with the results, so every run is reproducible and auditable.
 #
 # Usage: bash deploy/test-env.sh <gen-env|render|build|up|down|status|setup-code> [commit]
-#   commit defaults to HEAD (currently e98a54d, which carries the pairing code).
+#   commit defaults to HEAD; pin it explicitly so provenance stays stable.
 # =============================================================================
 set -euo pipefail
 
@@ -175,7 +175,7 @@ cmd_up() {
   dc up -d
   wait_running api web livekit caddy minio
   echo ""
-  echo "Test stack is up. Web/API entry: https://localhost:15443"
+  echo "Test stack is up. Web/API entry: https://$(grep -m1 '^APP_DOMAIN=' "$ENV_FILE" | cut -d= -f2):15443"
   echo "LiveKit media (loopback): 17881/tcp, 17882/udp."
   echo "Teardown: bash deploy/test-env.sh down"
 }
