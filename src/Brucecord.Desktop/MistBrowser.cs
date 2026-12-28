@@ -14,11 +14,15 @@ public sealed class MistBrowser : IDisposable
     private readonly Action<Uri> _openOutside;
     private Uri? _server;
     private bool _badCertificate;
+    private bool _running; // a page of the server is loaded, and may be in a call
 
     public WebView2 View { get; } = new() { Dock = DockStyle.Fill };
+    /// <summary>A page of the server started running. Show it now: what runs has to be visible.</summary>
     public event Action? Opened;
-    /// <summary>The page could not be shown; says why.</summary>
+    /// <summary>There is no page any more; says why.</summary>
     public event Action<string>? Failed;
+    /// <summary>Something was refused, but the page is still running.</summary>
+    public event Action<string>? Refused;
 
     /// <param name="openOutside">Opens a link in the normal browser.</param>
     public MistBrowser(Action<Uri> openOutside) => _openOutside = openOutside;
@@ -42,9 +46,13 @@ public sealed class MistBrowser : IDisposable
 
         web.NavigationStarting += (_, e) =>
         {
-            if (e.Uri == Blank || PageRules.IsServer(_server, e.Uri)) return;
+            if (e.Uri == Blank || PageRules.IsServer(_server, e.Uri))
+            {
+                _badCertificate = false;
+                return;
+            }
             e.Cancel = true;
-            if (e.IsRedirected) Failed?.Invoke($"This address leads to another server: {Host(e.Uri)}. If that is the right one, enter that address.");
+            if (e.IsRedirected) Problem($"This address leads to another server: {Host(e.Uri)}. If that is the right one, enter that address.");
             else if (e.IsUserInitiated) OpenOutside(e.Uri);
         };
         web.FrameNavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith("about:", StringComparison.Ordinal) && !PageRules.IsServer(_server, e.Uri);
@@ -69,23 +77,29 @@ public sealed class MistBrowser : IDisposable
         web.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
         web.DownloadStarting += (_, e) => e.Cancel = true;
         web.ScreenCaptureStarting += (_, e) => e.Cancel = true; // Mist doesn't share screens yet
+        web.ContentLoading += (_, e) =>
+        {
+            _running = !e.IsErrorPage && PageRules.IsServer(_server, web.Source);
+            if (_running) Opened?.Invoke();
+        };
         web.NavigationCompleted += (_, e) =>
         {
-            if (_server is null) return;
-            if (e.IsSuccess) Opened?.Invoke();
-            else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Failed?.Invoke(Explain(e));
+            if (_server is null || e.IsSuccess || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+            if (e.HttpStatusCode >= 400) _running = false; // what loaded is only the error
+            Problem(Explain(e));
         };
         web.ProcessFailed += (_, e) =>
         {
-            if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited) Failed?.Invoke("The page stopped working. Connect again.");
-            if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited) Failed?.Invoke(Restart);
+            // The others, such as graphics, come back by themselves while the page keeps running.
+            if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.BrowserProcessExited)) return;
+            _running = false;
+            Failed?.Invoke(e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited ? Restart : "The page stopped working. Connect again.");
         };
     }
 
     public void Open(Uri server)
     {
         _server = server;
-        _badCertificate = false;
         try { View.CoreWebView2.Navigate(server.AbsoluteUri); }
         catch (InvalidOperationException) { Failed?.Invoke(Restart); } // its browser process is gone
     }
@@ -94,10 +108,18 @@ public sealed class MistBrowser : IDisposable
     public void Close()
     {
         _server = null;
-        View.CoreWebView2.Navigate(Blank);
+        _running = false;
+        try { View.CoreWebView2?.Navigate(Blank); }
+        catch (InvalidOperationException) { } // its browser process is gone, and the page with it
     }
 
     public void Dispose() => View.Dispose();
+
+    private void Problem(string why)
+    {
+        if (_running) Refused?.Invoke(why);
+        else Failed?.Invoke(why);
+    }
 
     private void OpenOutside(string address)
     {

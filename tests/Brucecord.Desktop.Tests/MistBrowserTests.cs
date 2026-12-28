@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 
 namespace Brucecord.Desktop.Tests;
 
@@ -40,8 +41,11 @@ public sealed class MistBrowserTests : IAsyncLifetime
             lock (_asked) _asked.Add($"{ctx.Request.Host.Port}{ctx.Request.Path}");
             if (ctx.Request.Path == "/moved") ctx.Response.Redirect(_other.AbsoluteUri);
             if (ctx.Request.Path == "/broken") ctx.Response.StatusCode = 502;
+            if (ctx.Request.Path == "/file") ctx.Response.Headers.ContentDisposition = "attachment; filename=a.txt";
+            if (ctx.Request.Path == "/gone") { ctx.Abort(); return Task.CompletedTask; }
+            if (ctx.Request.Path == "/slow.js") return Task.Delay(TimeSpan.FromMinutes(1), ctx.RequestAborted);
             ctx.Response.ContentType = "text/html";
-            return ctx.Response.WriteAsync("<!doctype html><title>page</title><body>hello<script>fetch('/ran' + location.pathname)</script>");
+            return ctx.Response.WriteAsync("<!doctype html><title>page</title><body>hello" + (ctx.Request.Path == "/slow" ? "<script async src='/slow.js'></script>" : "") + "<script>fetch('/ran' + location.pathname)</script>");
         });
         await _app.StartAsync();
         var urls = _app.Urls.Select(u => new Uri($"https://localhost:{new Uri(u).Port}/")).ToList();
@@ -116,9 +120,11 @@ public sealed class MistBrowserTests : IAsyncLifetime
     }
 
     /// <summary>Runs it as if the user had clicked, and waits for the answer.</summary>
-    private static async Task<string> Js(MistBrowser b, string expression)
+    private static Task<string> Js(MistBrowser b, string expression) => Js(b.View, expression);
+
+    private static async Task<string> Js(WebView2 view, string expression)
     {
-        var answer = await b.View.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", System.Text.Json.JsonSerializer.Serialize(
+        var answer = await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", System.Text.Json.JsonSerializer.Serialize(
             new { expression = $"(async () => String(await ({expression})))().catch((e) => e.name)", awaitPromise = true, returnByValue = true, userGesture = true }));
         return System.Text.Json.JsonDocument.Parse(answer).RootElement.GetProperty("result").GetProperty("value").GetString()!;
     }
@@ -163,6 +169,95 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal("https://localhost:1/", new ServerStore(_folder).Read()!.AbsoluteUri);
     });
 
+    // ---- the app never hides a page that is still running ----
+
+    /// <summary>The window on a page that is using the (made-up) microphone and says so ten times a second.</summary>
+    private Task InCall(Func<MistWindow, WebView2, Task> test, Func<string, bool>? confirm = null) => OnUi(async () =>
+    {
+        new ServerStore(_folder).Write(_mist);
+        using var window = new MistWindow(_folder, new CoreWebView2EnvironmentOptions("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors"))
+        {
+            StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = confirm ?? (_ => true),
+        };
+        window.Show();
+        var view = Below(window).OfType<WebView2>().Single();
+        for (var i = 0; i < 200 && !view.Visible; i++) await Task.Delay(50);
+        Assert.True(view.Visible);
+        Assert.Equal("live", await Js(view, "navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { const t = s.getTracks()[0]; setInterval(() => t.readyState === 'live' && fetch('/mic'), 100); return t.readyState })"));
+        Assert.True(await MicrophoneOn());
+        await test(window, view);
+    });
+
+    private async Task<bool> MicrophoneOn()
+    {
+        int Count() { lock (_asked) return _asked.Count(a => a.EndsWith("/mic")); }
+        await Task.Delay(300);
+        var before = Count();
+        await Task.Delay(2500); // a hidden page only gets to say so once a second
+        return Count() > before;
+    }
+
+    private static string Shown(Control window) => string.Join(" | ", Below(window).Where(c => c.Visible && c is Label).Select(c => c.Text));
+
+    [Theory]
+    [InlineData("/moved", true, "another server")]
+    [InlineData("/file", true, "")]
+    [InlineData("/gone", false, "Can't reach")]
+    [InlineData("/broken", false, "(502)")]
+    public Task A_call_stays_visible_or_ends(string path, bool stays, string message) => InCall(async (window, view) =>
+    {
+        await Js(view, $"void (location.href = '{path}')");
+        await Task.Delay(2500);
+        var on = await MicrophoneOn();
+        Assert.True(view.Visible || !on, "the microphone is on behind another screen");
+        Assert.Equal((stays, stays), (view.Visible, on));
+        Assert.Contains(message, Shown(window));
+    });
+
+    [Theory]
+    [InlineData("chrome://crash", false)]
+    [InlineData("chrome://gpucrash", true)]
+    public Task A_crash_of_the_page_is_not_mistaken_for_one_of_a_helper(string which, bool stays) => InCall(async (window, view) =>
+    {
+        await view.CoreWebView2.CallDevToolsProtocolMethodAsync(which == "chrome://crash" ? "Page.crash" : "Browser.crashGpuProcess", "{}")
+            .WaitAsync(TimeSpan.FromSeconds(2)).ContinueWith(_ => { }, TaskScheduler.FromCurrentSynchronizationContext());
+        await Task.Delay(2000);
+        Assert.Equal(stays, view.Visible);
+        Assert.Equal(stays, await MicrophoneOn());
+        Assert.Contains(stays ? "" : "stopped working", Shown(window));
+    });
+
+    [Theory]
+    [InlineData("Reload…")]
+    [InlineData("Change server…")]
+    public async Task The_menu_asks_before_it_ends_a_call(string item)
+    {
+        var questions = new List<string>();
+        var answer = false;
+        await InCall(async (window, view) =>
+        {
+            var button = ((ToolStripMenuItem)window.MainMenuStrip!.Items[0]).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == item);
+            button.PerformClick();
+            Assert.Contains("call", Assert.Single(questions));
+            Assert.True(await MicrophoneOn());
+            Assert.True(view.Visible);
+            answer = true;
+            button.PerformClick();
+            await Task.Delay(1500);
+            Assert.False(await MicrophoneOn());
+        }, question => { questions.Add(question); return answer; });
+    }
+
+    [Fact]
+    public Task A_page_that_never_finishes_loading_is_shown_while_it_runs() => InCall(async (_, view) =>
+    {
+        view.Visible = false;
+        await Js(view, "void (location.href = '/slow')");
+        for (var i = 0; i < 100 && !Asked(_mist, "/ran/slow"); i++) await Task.Delay(50);
+        await Task.Delay(300);
+        Assert.True(view.Visible);
+    });
+
     private static IEnumerable<Control> Below(Control c) => c.Controls.Cast<Control>().SelectMany(x => Below(x).Prepend(x));
 
     [Fact]
@@ -174,12 +269,10 @@ public sealed class MistBrowserTests : IAsyncLifetime
     });
 
     [Fact]
-    public Task A_server_that_is_down_or_broken_is_explained() => Run(true, async (b, seen) =>
+    public Task A_server_that_is_down_is_explained() => Run(true, async (b, seen) =>
     {
         b.Open(new Uri("https://localhost:1/"));
         Assert.Contains("Can't reach localhost:1", await seen.Result());
-        b.Open(new Uri(_mist, "/broken"));
-        Assert.Contains("(502)", await seen.Result());
     });
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 
@@ -10,18 +11,24 @@ public class MistWindow : Form
 
     private readonly string _folder;
     private readonly ServerStore _store;
+    private readonly CoreWebView2EnvironmentOptions? _options;
     private readonly MistBrowser _browser = new(link => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })?.Dispose());
     private readonly TextBox _address = new() { Width = 420, BackColor = Field, ForeColor = Text1, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Address of the server" };
     private readonly Label _title = Line(16), _hint = Line(10), _problem = Line(10);
     private readonly Button _go = new() { AutoSize = true, Padding = new Padding(12, 4, 12, 4), BackColor = Color.FromArgb(0x58, 0x65, 0xf2), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
     private readonly Panel _ask = new() { Dock = DockStyle.Fill, BackColor = Back };
-    private readonly ToolStripMenuItem _reload = new("Reload"), _change = new("Change server…");
+    private readonly Label _message = new() { Dock = DockStyle.Top, AutoSize = false, Height = 44, Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, BackColor = Field, ForeColor = Text1, Font = new Font("Segoe UI", 9), Visible = false };
+    private readonly System.Windows.Forms.Timer _hide = new() { Interval = 10_000 };
+    private readonly ToolStripMenuItem _reload = new("Reload…"), _change = new("Change server…");
 
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
-    public MistWindow(string folder)
+    /// <param name="options">For tests.</param>
+    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null)
     {
+        _options = options;
         _folder = folder;
         _store = new ServerStore(folder);
+        Confirm = question => MessageBox.Show(this, question, "Mist", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK;
         Text = "Mist";
         BackColor = Back;
         ClientSize = new Size(1280, 800);
@@ -37,16 +44,23 @@ public class MistWindow : Form
         var menu = new MenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Mist", null, _reload, _change));
         MainMenuStrip = menu;
-        Controls.AddRange([_browser.View, _ask, menu]);
+        Controls.AddRange([_browser.View, _ask, _message, menu]);
 
         AcceptButton = _go;
         _go.Click += (_, _) => Connect();
-        _reload.Click += (_, _) => Connect();
+        _reload.Click += (_, _) => Reload();
         _change.Click += (_, _) => ChangeServer();
         _browser.Opened += () => Show(page: true);
         _browser.Failed += why => Ask(why);
+        _browser.Refused += Tell;
+        _hide.Tick += (_, _) => Tell("");
+        _message.Click += (_, _) => Tell("");
         Ask(null);
     }
+
+    /// <summary>Asks before something that ends a call.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Func<string, bool> Confirm { get; init; }
 
     protected override async void OnLoad(EventArgs e)
     {
@@ -54,7 +68,7 @@ public class MistWindow : Form
         _go.Enabled = false;
         try
         {
-            await _browser.StartAsync(Path.Combine(_folder, "WebView2"));
+            await _browser.StartAsync(Path.Combine(_folder, "WebView2"), _options);
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -76,7 +90,11 @@ public class MistWindow : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _browser.Dispose();
+        if (disposing)
+        {
+            _hide.Dispose();
+            _browser.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -97,11 +115,22 @@ public class MistWindow : Form
     private void ChangeServer()
     {
         if (!_browser.View.Visible) return;
-        var answer = MessageBox.Show(this, "Go to another server?\n\nIf you are in a call, it ends. This device stays connected to the current server, so coming back needs no new code.",
-            "Mist", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.OK) return;
-        _browser.Close();
+        if (!Confirm("Go to another server?\n\nIf you are in a call, it ends. This device stays connected to the current server, so coming back needs no new code.")) return;
         Ask(null);
+    }
+
+    private void Reload()
+    {
+        if (_browser.View.Visible && Confirm("Reload Mist?\n\nIf you are in a call, it ends.")) Connect();
+    }
+
+    /// <summary>A short message above the page, which stays as it is.</summary>
+    private void Tell(string message)
+    {
+        _hide.Stop();
+        _message.Text = message;
+        _message.Visible = message.Length > 0;
+        if (_message.Visible) _hide.Start();
     }
 
     private void Ask(string? problem)
@@ -116,6 +145,9 @@ public class MistWindow : Form
 
     private void Show(bool page)
     {
+        // The only place that hides the page, so that none keeps running unseen, with a call and the microphone on.
+        if (!page) _browser.Close();
+        Tell("");
         _browser.View.Visible = page;
         _ask.Visible = !page;
         _reload.Enabled = _change.Enabled = page;

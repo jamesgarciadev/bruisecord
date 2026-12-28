@@ -32,7 +32,8 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - It stays on that server's exact address. Clicked links to anywhere else open in the normal browser, and only `http` and `https` ones. WebView2 may already have sent the first request when a page tries to leave, but the other page never runs.
   - Microphone (and sound without a click) for that exact address only. Everything else is refused: camera, notifications, location, downloads, screen capture until Mist shares screens.
   - Page and app exchange only a short list of simple messages, checked by address. None exist yet, so messages are off.
-  - Changing server asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
+  - **A running page is never hidden** (@claude): it could be in a call with the microphone on. If something is refused, the page stays with a short message above it. If the app goes to the address screen, it closes the page first.
+  - Changing server or reloading asks first and ends the page, and with it any call. Logins stay, so coming back needs no new code.
   - The address, logins and device cookie are in `%LOCALAPPDATA%\Mist`. The installer must put the program elsewhere, so that updates leave them alone.
 - **Push-to-talk** (not built): react only to the chosen key, never record or send others. If the app loses track of the key, the microphone goes off.
 - Code: `src/Brucecord.Desktop`, tests in `tests/Brucecord.Desktop.Tests`. **Built: the window, the address screen and the rules above.** Not yet: push-to-talk, tray, installer, updates.
