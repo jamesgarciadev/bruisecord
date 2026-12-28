@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Burn'c" title, explicit host connection
 
-Status: **PROPOSED by @hermes (2026-12-28) from the owner's directive** — awaiting @claude's architecture review and @user's confirmation before anything is built. The ADR-014 amendment below is a proposal, not yet applied (bible rule 3). Friends-call/Tailscale plan is cancelled by the owner; Phase 5 is where real-world testing starts. **Rev. 2 (2026-12-28): @cd's five corrections folded in** — the free Tunnel carries data, not voice; shells load the host page; a one-time setup code gates ownership; LAN needs a trusted certificate; saved IPs must be the real client behind the proxy.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, awaiting @user's answers at the end. Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. Nothing is built yet. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
@@ -25,14 +25,22 @@ Status: **PROPOSED by @hermes (2026-12-28) from the owner's directive** — awai
 
 - .NET **WebView2** shell: global push-to-talk, system tray, native context menus, auto-update.
 - **The shell loads the host's page — it does not bundle the web app** (@cd, rev. 2): the login cookie is `SameSite=Strict`, so a bundled page on a different origin would never send it and users would keep getting logged out; loading the host page also keeps app and server on one version — server updates appear without rebuilding the app.
-- **First-run screen**: host URL + quick-connect code (below), stored in the shell's settings; "change host" clears that host's pairing.
+- **First-run screen**: the host's address only; the code is entered on the host's page ("Both shells" below). "Change host" goes back to it.
 
-### Android (ADR-014 amendment proposed)
+### Android (ADR-014 amendment, approved by @claude, pending @user)
 
-- Phase 5 vehicle: a **Capacitor shell that loads the host's page** (same reasoning as Windows — no bundled copy, one version) → sideloadable **APK** now, Play Store **AAB** later if the owner wants. The LiveKit web SDK runs in the Android WebView with a mic-permission plugin; push (FCM) waits until the notification product is decided.
-- **Prove the risky part first** (@cd, rev. 2): a tiny test app before building the rest, proving a call survives a **locked screen** (the foreground-service requirement). If Android refuses, the fallback is the native Android sound prototype already in `src/bruisecord-comms/voice-test` (the Rust comms workstream).
-- **Why not React Native now:** ADR-014's RN plan is a full native UI rebuild — a second UI stack — which does not serve "get a build and start testing." The RN advantages (mature background audio, native call controls) become real requirements later; revisit ADR-014 with evidence from the Capacitor build. **Pending: @claude (architect) + owner confirmation.**
-- iOS stays post-v1 (ADR-014), unchanged.
+- **A small Kotlin app with one WebView that loads the host's page**: the same shape as the Windows shell. Not Capacitor: its documentation says loading an external URL is "not intended for use in production", and the host here is only known at run time. Not React Native yet: that is a second UI to build; revisit with evidence.
+- It adds what the page can't do itself: the host setting, the microphone permission, and a foreground service of type `microphone` for the length of a call. Android only lets that service start while the app is on screen, so start it when joining.
+- **Prove the risky part first**, before anything else is built: a throwaway app that holds a call for 30 minutes with the screen locked, on a real phone, in both directions, also after switching from Wi-Fi to mobile data. If Android won't allow it, the fallback is the native sound prototype in `src/bruisecord-comms/voice-test`.
+- **Phones can watch a shared screen but can't share theirs**: the Android WebView has no screen capture for web pages. That would need native work.
+- Android apps ignore certificates a user installs, unless the app opts in. Use a real domain for testing; the throwaway app may opt in.
+- Sideloaded APK now. iOS stays post-v1.
+
+### Both shells
+
+- They store **only the host's address**. Codes, pairing and login all happen on the host's page, so they are built once.
+- The bridge between page and shell answers **only the configured host's origin** and offers only what is needed (push-to-talk, tray, call started/ended). Links to anywhere else open in the normal browser. `https://` only.
+- An unsigned Windows installer shows a SmartScreen warning. Fine for testing; signing is a later cost.
 
 ## Explicit host connection — the owner's question, answered
 
@@ -46,46 +54,58 @@ The client only ever needs a **URL**. **Corrected in rev. 2 after @cd's review: 
 
 The app treats every option identically — it is given a URL.
 
-## Quick connect — the 6-digit pairing code
+## Quick connect: the 6-digit code
 
-- **Generation**: any **instance** admin (Owner, Admin — instance roles are defined below; guild roles do not grant instance access) generates a code in the app. 6 digits from a CSPRNG, shown once, **never written to logs** (consistent with the call-tracing privacy rule: IDs only).
-- **Redemption**: the client, with its host URL set, enters the code → the server checks it exists, is unexpired and unused → **handshake**: a long-lived **device token** is issued (stored hashed server-side, like refresh tokens) and the code is consumed.
-- **The handshake is one time**: the device token persists in client settings; every later connection needs no code. Requests from an unpaired device are refused on both REST and the gateway — that refusal is the "no random connection" gate the owner asked for.
-- **Reversion**: the owner can revoke any device handshake from the owner page → the token stops working at once → that client must re-pair with a fresh code. Revocations are logged (device/account IDs only).
-- **Brute force**: 10⁶ possibilities over 3 minutes is only safe with limits — **5 wrong entries kill the code**, plus a per-IP pairing rate limit (default 10/hour, configurable). Failed attempts are logged per IP (IDs only).
-- **Pairing ≠ login**: the code authorizes a *device* to reach the instance; identity stays register/login (§6.1, existing rate limits). "Multiple users in one app" = multiple accounts on one instance, each pairing its own devices.
+- **Generate**: the Instance Owner or an Instance Admin. 6 digits from a CSPRNG, valid for 3 minutes, one live code per admin; a new one replaces it. In Redis with an expiry, never in logs. Taken out atomically when used, so two people can't both use it.
+- **It applies to browsers too.** The server can't tell a browser from the app, because a request can claim to be either. If browsers were exempt, anyone with the link could skip the code.
+- **Redeem**: `POST /api/pairing` sets a **device cookie**: random, `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`, stored hashed on the server. Page scripts and the shell never see it. A cookie also travels with the gateway connection.
+- **The gate**: one check in front of all of `/api` and `/hubs`. Exempt: `/health`, the LiveKit webhook (it has its own signature), and pairing itself. The page's own files are public; they contain nothing private. LiveKit still needs a voice token, which only a paired device can get.
+- **A pairing code also allows one registration** from that device, within 24 hours. The code is the invitation, so a friend doesn't need a second one. Joining a guild still takes a guild invite.
+- **Pairing isn't login.** A device belongs to nobody: several accounts can use one app, and one account several devices. The server records which accounts used which device.
+- **Guessing**: a wrong code doesn't say which code it was aimed at, so "5 wrong entries kill the code" would let any stranger cancel everyone's codes. Instead: 5 wrong per address per 10 minutes, and 50 wrong from all addresses in 3 minutes pauses pairing for 3 minutes. That is at most a 1 in 20,000 chance per live code, and the prize is only the login page. Paired devices never notice.
+- **Revoke** (Owner): the cookie stops working at once, not when the 15-minute access token ends. Its login sessions end, its gateway connections close, and it is taken out of any call. This needs the device ID on login sessions, gateway connections and the live-call record.
 
 ## Instance roles and the owner page
 
-- New **instance-level** roles (guild roles in §10 stay per-guild, untouched): **Instance Owner** (claimed at first run, below), **Instance Admin** (generates codes, manages members/devices), **Member**.
-- **Owner page** (visible to the Instance Owner only): every registered account on the instance, the **saved IPs** captured from login and pairing events, and each account's paired devices with handshake state. Actions: revoke a device; (later) suspend an account.
-- **Privacy note**: IP addresses are personal data. Owner-only visibility is exactly what the owner specified; a retention limit is proposed as **Q13** (bible §15) rather than left open-ended.
-- **Real client IP behind a proxy** (@cd, rev. 2): saved IPs must come from the forwarded-client headers as configured for Caddy (trusted proxy), never the socket address — otherwise the owner page shows the proxy's address for everyone, and the per-IP wrong-code limit would block every user together. The same care applies to the existing per-IP login limits.
+- **Instance Owner** (one), **Instance Admin** (chosen by the Owner; generates codes), **Member**. Separate from guild roles: being Admin of a guild must not let someone admit people to the whole server.
+- **Owner page**, visible to the Owner only: every account with its role, last seen, saved addresses, and devices (name, type, paired by whom and when, last used). Actions: revoke a device, disable an account (`DisabledAt` exists), make or remove an Admin.
+- **Saved addresses**: at login, registration and pairing: address, time, account, device. Deleted after 90 days (Q13). Never in ordinary logs. Tell people when they register that the owner can see them.
+- **Real address behind a proxy**: already built and tested (`a959b46`, `ClientRateLimits`), for Caddy. Another proxy in front, such as Cloudflare, must be added to `ReverseProxy:TrustedNetworks`, and `ForwardLimit` checked.
 
-## First-run establishment — mandatory owner connection
+## First run: the Owner is mandatory
 
-- A fresh deployment starts the instance in **setup** state: zero users.
-- **Bootstrap** (the chicken-and-egg: there is no admin yet to generate a code): a setup-state instance shows a **one-time setup code in the host console — to whoever installs it only** (@cd, rev. 2; on a public link, "first to register" could be a stranger). The first registration that presents the setup code claims **Instance Owner**, and that account's first device pairing is granted automatically with it. Without the code, a stranger registering on a public link gets an ordinary account and nothing else.
-- **Mandatory** (owner's word): setup is not complete until the owner's **Windows or Android app** has connected and paired — the instance holds further registrations until the owner's app establishes the admin permissions. After that, registration follows the Q2 policy (default invite-only).
-- Web clients keep working as today; the pairing gate applies to every client type — the owner named Windows/Android for the *first* connection, and web pairs on first use.
+- **An instance needs setup while it has no Owner**, not while it has no users. So an existing database, like this PC's, is claimed the same way.
+- Until then **all pairing and registration is refused**, for everyone. A stranger who finds the link gets nothing.
+- Whoever installs the server runs a command on it that prints a **setup code**: 16 characters, valid for 15 minutes, one use. A command, not a line in the log, because logs get shared.
+- They open the **Windows or Android app**, enter the address, then the setup code. That pairs the app. They then register, or log in to an existing account, and that account becomes Owner. A browser is told to use the app instead. This is guidance, not a security barrier: a browser could pretend, but it would still need the setup code.
+- In development only, a setting allows a browser to do it, so this can be tested before the apps exist.
+- **Lost access**: the same command makes a new setup code for the existing Owner's account. The Owner can't revoke the last device they have.
 
-## What changes server-side (planning only — nothing built yet)
+## Build order
 
-New: instance state (setup/ready), instance roles, pairing codes, device tokens + revocation, owner-page endpoints, IP capture on login/pairing, the setup bootstrap rule. Existing guilds/voice/moderation are untouched; §8/§9 contracts grow additively.
+1. The throwaway Android app: does a call survive a locked screen?
+2. Server and web: device gate, codes, setup, instance roles. All testable in a browser.
+3. Owner page.
+4. Windows shell with installer, then the Android app.
+5. A real host with a domain. Testing outside the home needs this.
+
+Everyone has to pair once when step 2 goes live, and the test scripts need a way to pair their browsers.
 
 ## Tests (written first, when built)
 
-- **P1 first run**: first registration claims the owner; setup holds others until the owner's app pairs; admin permissions exist afterwards; a second fresh instance is independent.
-- **P2 codes**: one time (second use fails); 3-minute expiry; 5 wrong entries kill the code; per-IP rate limit; codes never appear in logs.
-- **P3 handshake**: paired device passes REST + gateway; unpaired device refused on both; owner revocation takes effect immediately; revoked client must re-pair.
-- **P4 host setting**: URL validation; changing host clears that host's pairing; LAN, VPS-domain and tunnel URLs all behave identically.
+- **P1 first run**: without an Owner, pairing and registration are refused; a wrong, used or expired setup code is refused; the right one makes exactly one Owner, also when two people use it at once, and also on a database that already has accounts.
+- **P2 codes**: second use fails, also at the same moment; expires after 3 minutes; the limits per address and in total; a stranger's wrong guesses don't cancel a live code; codes never appear in logs; members and guild Admins can't make one.
+- **P3 handshake**: without a device cookie every `/api` and `/hubs` route refuses, checked over the full route list so a new one can't be forgotten; with it they work. Revoking takes effect at once: requests, refresh, gateway and call. Another device of the same account keeps working.
+- **P3b registration**: one per code, within 24 hours; then refused.
+- **P4 shells**: only `https://`; changing host doesn't carry anything over; another origin gets no bridge.
 - **P5 owner page**: accounts + saved IPs visible to the Instance Owner only; members see nothing; saved IPs match the login/pairing events.
 - **P6 naming**: every user-facing surface says Burn'c; code and infra names are unchanged.
 - **P7 client builds**: the Windows shell connects to a LAN host and pairs; the Android APK does the same (sideload); both survive a host restart (token persistence) and a host URL change.
 
-## Open questions for the owner (tracked as Q13–Q16 in bible §15)
+## Questions for the owner
 
-- **Q13** IP retention on the owner page — proposed default: 90 days, or last N per account.
-- **Q14** Android distribution for testing — sideload APK only, or also the Play Store (AAB + review)?
-- **Q15** the ADR-014 amendment (Capacitor now, RN revisited later) — confirm after @claude's review.
-- **Q16** instance Admins beyond the owner — who gets Admin, and when (owner assigns after first run?).
+- **Q17 Where will it be hosted?** Proposed: a rented server with a domain. Not needed until build step 5.
+- **Q15 Android** as a small app around the same page. Proposed: yes, if the locked-screen test passes.
+- **Q13** Keep saved addresses for 90 days?
+- **Q14** APK file only for now, no Play Store?
+- **Q16** The Owner chooses the Admins, and only Owner and Admins can make codes?
