@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Burn'c" title, explicit host connection
 
-Status: **direction approved by @claude (rev. 3, 2026-12-28)**, awaiting @user's answers at the end. Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. Nothing is built yet. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. Nothing is built yet. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
@@ -27,7 +27,7 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, awaiting @user's
 - **The shell loads the host's page — it does not bundle the web app** (@cd, rev. 2): the login cookie is `SameSite=Strict`, so a bundled page on a different origin would never send it and users would keep getting logged out; loading the host page also keeps app and server on one version — server updates appear without rebuilding the app.
 - **First-run screen**: the host's address only; the code is entered on the host's page ("Both shells" below). "Change host" goes back to it.
 
-### Android (ADR-014 amendment, approved by @claude, pending @user)
+### Android (ADR-014 amendment, approved by @claude and the owner)
 
 - **A small Kotlin app with one WebView that loads the host's page**: the same shape as the Windows shell. Not Capacitor: its documentation says loading an external URL is "not intended for use in production", and the host here is only known at run time. Not React Native yet: that is a second UI to build; revisit with evidence.
 - It adds what the page can't do itself: the host setting, the microphone permission, and a foreground service of type `microphone` for the length of a call. Android only lets that service start while the app is on screen, so start it when joining.
@@ -56,7 +56,7 @@ The app treats every option identically — it is given a URL.
 
 ## Quick connect: the 6-digit code
 
-- **Generate**: the Instance Owner or an Instance Admin. 6 digits from a CSPRNG, valid for 3 minutes, one live code per admin; a new one replaces it. In Redis with an expiry, never in logs. Taken out atomically when used, so two people can't both use it.
+- **Generate**: the Instance Owner or an Instance Admin. 6 digits from a CSPRNG, valid for 3 minutes, one live code per admin. While one is live, the page shows it with its countdown; **Make a new code** warns that the current one stops working. In Redis with an expiry, never in logs. Taken out atomically when used, so two people can't both use it.
 - **It applies to browsers too.** The server can't tell a browser from the app, because a request can claim to be either. If browsers were exempt, anyone with the link could skip the code.
 - **Redeem**: `POST /api/pairing` sets a **device cookie**: random, `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`, stored hashed on the server. Page scripts and the shell never see it. A cookie also travels with the gateway connection.
 - **The gate**: one check in front of all of `/api` and `/hubs`. Exempt: `/health`, the LiveKit webhook (it has its own signature), and pairing itself. The page's own files are public; they contain nothing private. LiveKit still needs a voice token, which only a paired device can get.
@@ -79,7 +79,7 @@ The app treats every option identically — it is given a URL.
 - Whoever installs the server runs a command on it that prints a **setup code**: 16 characters, valid for 15 minutes, one use. A command, not a line in the log, because logs get shared.
 - They open the **Windows or Android app**, enter the address, then the setup code. That pairs the app. They then register, or log in to an existing account, and that account becomes Owner. A browser is told to use the app instead. This is guidance, not a security barrier: a browser could pretend, but it would still need the setup code.
 - In development only, a setting allows a browser to do it, so this can be tested before the apps exist.
-- **Lost access**: the same command makes a new setup code for the existing Owner's account. The Owner can't revoke the last device they have.
+- **Lost access**: the same command makes a new setup code for the existing Owner's account. Using it then also removes all of the Owner's old devices, so whoever has a lost one is cut off. The Owner can't revoke their last device: it is refused with "This is your only device. Connect another one first."
 
 ## Build order
 
@@ -102,10 +102,10 @@ Everyone has to pair once when step 2 goes live, and the test scripts need a way
 - **P6 naming**: every user-facing surface says Burn'c; code and infra names are unchanged.
 - **P7 client builds**: the Windows shell connects to a LAN host and pairs; the Android APK does the same (sideload); both survive a host restart (token persistence) and a host URL change.
 
-## Questions for the owner
+## Decided by the owner (2026-12-28)
 
-- **Q17 Where will it be hosted?** Proposed: a rented server with a domain. Not needed until build step 5.
-- **Q15 Android** as a small app around the same page. Proposed: yes, if the locked-screen test passes.
-- **Q13** Keep saved addresses for 90 days?
-- **Q14** APK file only for now, no Play Store?
-- **Q16** The Owner chooses the Admins, and only Owner and Admins can make codes?
+- **Q17** Hosting: a rented server with a domain. Nothing to buy until build step 5.
+- **Q15** Android: a small app around the same page, if the locked-screen test passes.
+- **Q14** An APK file only for now, no Play Store.
+- **Q13** Saved addresses are deleted after 90 days.
+- **Q16** Only the Owner chooses the Admins; the Owner and Admins can make codes.
