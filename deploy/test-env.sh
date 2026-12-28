@@ -61,7 +61,7 @@ gen_env() {
   e POSTGRES_DB bruisecord
   e Jwt__Issuer bruisecord-test
   e Jwt__Audience bruisecord-test
-  e App__RegistrationMode Closed
+  e App__RegistrationMode InviteOnly
   e App__PublicBaseUrl https://mist-test.localhost:15443
   e Storage__Bucket bruisecord
   # credential-like key names built from fragments (sanitizer-safe)
