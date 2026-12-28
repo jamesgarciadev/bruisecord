@@ -1632,6 +1632,71 @@ describe('muted in the room, in the server, or both', () => {
   })
 })
 
+describe('while the mic is still starting', () => {
+  it('says so until it is live, and not while muted', async () => {
+    const voice = useVoiceStore()
+    expect(voice.micStarting).toBe(false)
+    const g = h.gate()
+    h.sdkMicGates.set('A', g) // the permission prompt is open
+    void voice.join('A')
+    await tick()
+    expect(voice.micStarting).toBe(true)
+    void voice.toggleMic()
+    await tick()
+    expect(voice.micStarting).toBe(false)
+    void voice.toggleMic()
+    await tick()
+    expect(voice.micStarting).toBe(true)
+    g.resolve()
+    await tick()
+    expect([room('A').micLive, voice.micStarting]).toEqual([true, false])
+  })
+
+  it('also when a mute lands during the start and is lifted before the attempt gives up', async () => {
+    const voice = useVoiceStore()
+    const g = h.gate()
+    h.publishGates.set('A', g)
+    void voice.join('A')
+    await tick()
+    room('A').restrict(false)
+    await tick()
+    expect(voice.micStarting).toBe(false) // locked, not starting
+    room('A').restrict(true)
+    await tick()
+    expect([room('A').micLive, voice.micStarting]).toEqual([false, true])
+    g.reject(new Error('publication of local track timed out, no response from server'))
+    await tick()
+    expect([room('A').micLive, voice.micStarting]).toEqual([true, false])
+  })
+
+  it('an old channel giving up does not hide that the new one is still starting', async () => {
+    const voice = useVoiceStore()
+    const [a, b] = [h.gate(), h.gate()]
+    h.publishGates.set('A', a)
+    h.sdkMicGates.set('B', b)
+    void voice.join('A')
+    await tick()
+    void voice.join('B')
+    await tick()
+    expect(voice.micStarting).toBe(true)
+    a.reject(new Error('timed out'))
+    await tick()
+    expect(voice.micStarting).toBe(true)
+    b.resolve()
+    await tick()
+    expect([room('B').micLive, voice.micStarting]).toEqual([true, false])
+  })
+
+  it('not after leaving', async () => {
+    const voice = useVoiceStore()
+    h.publishGates.set('A', h.gate())
+    void voice.join('A')
+    await tick()
+    voice.leave()
+    expect(voice.micStarting).toBe(false)
+  })
+})
+
 describe('moved by a moderator', () => {
   const notice = (): string => useNoticesStore().text
   const moved = (fromChannelId: string, toChannelId: string): void => {

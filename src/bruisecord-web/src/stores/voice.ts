@@ -149,6 +149,10 @@ export const useVoiceStore = defineStore('voice', () => {
     if (ownState.value?.roomMute) return 'Muted in this room by a moderator'
     return 'Muted by a moderator'
   })
+  /** The current call's mic is being started or changed. LiveKit can take 10 s to give up on a refused start. */
+  const micBusy = ref(false)
+  /** The user isn't muted, but nobody can hear them yet. */
+  const micStarting = computed(() => micBusy.value && !micMuted.value && !serverMuted.value)
   // Lifting one of two mutes changes nothing for LiveKit, so only the report can tell.
   watch(ownState, (now, before) => {
     if (!now || before?.channelId !== now.channelId || !serverMuted.value) return
@@ -316,6 +320,7 @@ export const useVoiceStore = defineStore('voice', () => {
     room.value = null
     serverMuted.value = false
     serverDeafened.value = false
+    micBusy.value = false
     soundLocked.value = false
     for (const v of audioEls.values()) v.el.pause() // silent even if the old room is slow to close
     audioEls.clear()
@@ -658,6 +663,7 @@ export const useVoiceStore = defineStore('voice', () => {
   async function updateMic(s: Session, r: Room): Promise<void> {
     if (s.micBusy) return
     s.micBusy = true
+    if (current === s) micBusy.value = true
     try {
       while (current === s) {
         if (s.micRevoked) {
@@ -693,6 +699,7 @@ export const useVoiceStore = defineStore('voice', () => {
       }
     } finally {
       s.micBusy = false
+      if (current === s) micBusy.value = false
     }
   }
 
@@ -818,6 +825,7 @@ export const useVoiceStore = defineStore('voice', () => {
     serverMuted,
     serverDeafened,
     micLock,
+    micStarting,
     soundLocked,
     audioState,
     activeSpeakers,

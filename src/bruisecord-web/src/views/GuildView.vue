@@ -242,7 +242,7 @@ function isRoomMuted(userId: string, channelId: string | null): boolean {
 }
 
 const micLabel = computed(() =>
-  voice.micLock || (voice.micMuted ? 'Unmute' : 'Mute'),
+  voice.micLock || (voice.micMuted ? 'Unmute' : voice.micStarting ? 'Microphone is starting. Click to mute' : 'Mute'),
 )
 const deafenLabel = computed(() =>
   voice.serverDeafened ? 'Deafened by a moderator' : voice.deafened ? 'Undeafen' : 'Deafen',
@@ -764,7 +764,7 @@ onUnmounted(() => {
           @click="voice.toggleMic()"
         >
           <MicOff v-if="voice.micMuted || voice.serverMuted" :size="17" />
-          <Mic v-else :size="17" />
+          <Mic v-else :size="17" :class="voice.micStarting && 'animate-pulse opacity-40'" />
         </button>
         <!-- Input quick menu: device / profile / volume / level (Discord-style popover). -->
         <VoiceDeviceMenu
@@ -984,7 +984,7 @@ onUnmounted(() => {
         @click="voice.toggleMic()"
       >
         <MicOff v-if="voice.micMuted || voice.serverMuted" :size="17" />
-        <Mic v-else :size="17" />
+        <Mic v-else :size="17" :class="voice.micStarting && 'animate-pulse opacity-40'" />
       </button>
       <button
         type="button"
