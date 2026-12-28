@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -205,9 +206,9 @@ public class MainActivity extends Activity {
                     return;
                 }
                 quietRounds = 0;
-                if (before != null) note(String.format(Locale.ROOT, "sent %+d got %+d mic %s heard %s  %s",
-                        now.getLong("sent") - before.getLong("sent"), now.getLong("got") - before.getLong("got"),
-                        sound(now, "mic"), sound(now, "heard"), now.getString("state").trim()));
+                if (before != null) note(String.format(Locale.ROOT, "sent %s got %s mic %s heard %s  %s",
+                        change(now, "sent", "%.0f", "0"), change(now, "got", "%.0f", "0"),
+                        change(now, "mic", "%.1e", "SILENT"), change(now, "heard", "%.1e", "SILENT"), now.getString("state").trim()));
                 before = now;
             } catch (org.json.JSONException e) {
                 note("unreadable answer");
@@ -215,18 +216,22 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String sound(JSONObject now, String key) throws org.json.JSONException {
+    /** Since the last line. The totals drop when someone leaves or a connection is replaced; that isn't silence. */
+    private String change(JSONObject now, String key, String format, String none) throws org.json.JSONException {
         double change = now.getDouble(key) - before.getDouble(key);
-        return change > 0 ? String.format(Locale.ROOT, "%.1e", change) : "SILENT";
+        return change < 0 ? "restarted" : change == 0 ? none : String.format(Locale.ROOT, format, change);
     }
 
-    /** One line: time, minutes into the call, screen, network, text. No names, addresses or codes. */
+    /** One line: time, minutes into the call, screen, network, power, text. No names, addresses or codes. */
     private void note(String text) {
-        boolean on = getSystemService(PowerManager.class).isInteractive();
+        PowerManager power = getSystemService(PowerManager.class);
+        boolean on = power.isInteractive();
         String screen = getSystemService(KeyguardManager.class).isKeyguardLocked() ? on ? "locked" : "locked+off" : on ? "open" : "off";
+        // "deep": Android's deep battery saving is on. It only starts on battery, with the phone lying still.
+        String supply = getSystemService(BatteryManager.class).isCharging() ? "charging" : power.isDeviceIdleMode() ? "battery,deep" : "battery";
         long seconds = callStarted == 0 ? 0 : (SystemClock.elapsedRealtime() - callStarted) / 1000;
-        String line = String.format(Locale.ROOT, "%s %02d:%02d %-10s %-6s %s%n",
-                new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()), seconds / 60, seconds % 60, screen, network(), text);
+        String line = String.format(Locale.ROOT, "%s %02d:%02d %-10s %-6s %-12s %s%n",
+                new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()), seconds / 60, seconds % 60, screen, network(), supply, text);
         try (FileWriter out = new FileWriter(log, true)) {
             out.write(line);
         } catch (IOException e) {

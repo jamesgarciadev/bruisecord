@@ -10,14 +10,19 @@ repository. The app trusts this PC's own certificate, so don't use it for anythi
 
 One person on the phone, another on a computer with headphones, in different rooms.
 
-1. Open the app, enter the address, log in and join a voice channel. Allow the microphone and notifications.
-2. Talk for a minute with the screen on. Both hear each other.
-3. Lock the phone. **For 30 minutes**, say something from each side at least every 5 minutes, and note when it fails.
-4. Unlock, check the call is still there, and leave the channel.
-5. **Send log**, and pass on the text. It holds times, the phone model and sound levels; no names, addresses or codes.
+1. **Unplug the phone.** Android's deep battery saving never starts while it charges.
+2. Open the app, enter the address, log in and join a voice channel. Allow the microphone and notifications.
+3. Talk for a minute with the screen on. Both hear each other.
+4. Lock the phone, put it on a table and **don't move it**: moving it stops the battery saving too. **For 30 minutes**, say
+   something from each side at least every 5 minutes, and note when it fails.
+5. Unlock, check the call is still there, and leave the channel.
+6. **Send log**, and pass on the text. It holds times, the phone model and sound levels; no names, addresses or codes.
+
+**If that passes, repeat it once for 90 minutes.** Deep battery saving often starts only after half an hour or more.
 
 It passes if both sides were heard the whole time and no line says `THE PAGE WAS KILLED`, `SERVICE REFUSED`, or `PAGE DID
-NOT ANSWER`. `mic SILENT` while someone is talking on the phone means that Android cut the microphone although the call
+NOT ANSWER`. Each line says `charging` or `battery`, and `battery,deep` while deep battery saving is on. A pass counts in
+full only if `deep` appears, and lines with `charging` don't count. `restarted` is normal when someone leaves. `mic SILENT` while someone is talking on the phone means that Android cut the microphone although the call
 still looks connected.
 
 If it fails, set the app's battery use to **Unrestricted** in Android's settings and repeat once. That tells whether the
