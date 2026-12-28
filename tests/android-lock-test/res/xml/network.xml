@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test app only: also trusts this PC's own certificate (its public half), which build.ps1 copies in. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="@raw/dev_ca" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
