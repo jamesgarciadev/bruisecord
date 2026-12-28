@@ -360,6 +360,17 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal(2, _asks.Count);
     });
 
+    [Theory]
+    [InlineData(0x112, 0xF060, true)] // the X, or Alt+F4
+    [InlineData(0x10, 0, false)] // End task in Task Manager
+    public Task The_X_hides_the_window_but_ending_the_task_ends_Mist(int message, int w, bool stays) => WithTray((window, _, _) =>
+    {
+        SendMessage(window.Handle, message, w, 0);
+        Assert.Equal(stays, !window.IsDisposed);
+        if (stays) Assert.False(window.Visible);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task Windows_can_still_shut_down() => WithTray((window, _, _) =>
     {

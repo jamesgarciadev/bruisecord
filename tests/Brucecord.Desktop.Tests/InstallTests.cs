@@ -147,7 +147,7 @@ public sealed class InstallTests : IAsyncLifetime
         Assert.Equal("0.1.0 new", await Open());
 
         // Over a running Mist, whose window is closed: only the icon near the clock is left.
-        Assert.True(Running().Single().CloseMainWindow());
+        PostMessage(Running().Single().MainWindowHandle, 0x112, 0xF060, 0); // the X; CloseMainWindow is like End task and really ends it
         await Task.Delay(1500);
         Assert.Single(Running());
         Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
