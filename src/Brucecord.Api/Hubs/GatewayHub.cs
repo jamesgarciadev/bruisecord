@@ -53,6 +53,7 @@ public class GatewayHub(
     {
         connections.Remove(Context.ConnectionId);
         var uid = UserId;
+        logger.LogInformation("Gateway disconnected: {User} ({Conn})", uid, Context.ConnectionId);
         var wentOffline = await presence.DisconnectAsync(uid);
         if (wentOffline)
         {

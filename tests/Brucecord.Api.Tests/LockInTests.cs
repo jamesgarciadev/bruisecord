@@ -3,6 +3,7 @@ using System.Text.Json;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Brucecord.Api.Tests;
 
@@ -535,6 +536,35 @@ public class LockInTests : IDisposable
         Assert.Equal("invited", await States(ch, group, u[1]));
         await gateway.Expect("lockin.invited");
         Assert.Single(Seen(gateway, "lockin.invited"));
+    }
+
+    [Fact]
+    public async Task Every_change_is_logged_so_that_a_report_from_a_call_can_be_traced()
+    {
+        var (_, ch, u) = await Call(2);
+        var log = new Lines();
+        using var scope = _w.Api.Services.CreateScope();
+        var service = ActivatorUtilities.CreateInstance<LockInService>(scope.ServiceProvider, log);
+        var group = (await service.StartAsync(u[0].Id, ch, [u[1].Id])).Group!.Id;
+        await service.JoinAsync(u[1].Id, ch, group);
+        await service.JoinAsync(u[1].Id, ch, group); // changes nothing
+        _w.Voice.Calls.TryRemove((ch, u[1].Id), out _);
+        await service.HandleLeftAsync(ch);
+        await service.LeaveAsync(u[0].Id, ch, group);
+        Assert.Equal(
+        [
+            $"Lock In in {ch}: {group} [{u[0].Id} Joined, {u[1].Id} Invited]",
+            $"Lock In in {ch}: {group} [{u[0].Id} Joined, {u[1].Id} Joined]",
+            $"Lock In in {ch}: {group} [{u[0].Id} Joined, {u[1].Id} Joined away]",
+            $"Lock In in {ch}: none",
+        ], log);
+    }
+
+    private class Lines : List<string>, ILogger<LockInService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel l, EventId id, TState state, Exception? e, Func<TState, Exception?, string> text) => Add(text(state, e));
     }
 
     [Fact]

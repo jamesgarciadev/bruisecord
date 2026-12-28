@@ -1,6 +1,7 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
 using Brucecord.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Brucecord.Application.Voice;
 
@@ -8,7 +9,8 @@ namespace Brucecord.Application.Voice;
 /// Shared Lock In (docs/shared-lock-in-design.md): keeps who is in which group. It decides nothing about sound; each
 /// person's app does that for its own user, so LiveKit's permissions aren't involved.
 /// </summary>
-public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILockInStore store, IRealtimeGateway gateway, LockInGate gate)
+public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILockInStore store, IRealtimeGateway gateway, LockInGate gate,
+    ILogger<LockInService> log)
 {
     /// <summary>In one group, with the person who started it.</summary>
     public const int MaxPeople = 10;
@@ -223,6 +225,9 @@ public class LockInService(IGuildsRepository repo, IVoiceRoomAdmin server, ILock
         foreach (var channel in change.Touched)
             channel.Groups.RemoveAll(g => g.People.Count < 2 || g.People.All(p => p.State != LockInState.Joined));
         await store.SaveAsync(change.Touched);
+        foreach (var channel in change.Touched)
+            log.LogInformation("Lock In in {ChannelId}: {Groups}", channel.ChannelId, channel.Groups.Count == 0 ? "none" : string.Join("; ", channel.Groups.Select(g =>
+                $"{g.Id} [{string.Join(", ", g.People.Select(p => $"{p.UserId} {p.State}{(p.DroppedAt is null ? "" : " away")}"))}]")));
         foreach (var channel in change.Touched) await gateway.LockInUpdatedAsync(channel.GuildId, LockInChannelDto.From(channel));
         foreach (var (userId, invitation) in change.Invitations) await gateway.LockInInvitedAsync(userId, invitation);
         return result;
