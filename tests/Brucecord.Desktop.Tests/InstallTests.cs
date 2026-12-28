@@ -181,6 +181,20 @@ public sealed class InstallTests : IAsyncLifetime
         Assert.Equal("0.2.0 known", await Open());
         await Remove("/DELETELOGIN");
         Assert.False(Directory.Exists(Data));
+
+        // A damaged Mist can't start, so it can't answer --quit either. Installing again repairs it, and it can be removed.
+        Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
+        foreach (var needed in new[] { "Mist.dll", "hostfxr.dll", "System.Windows.Forms.dll" })
+        {
+            File.Delete(Path.Combine(Installed, needed));
+            Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
+            Assert.True(File.Exists(Path.Combine(Installed, needed)), needed);
+        }
+        new ServerStore(Data).Write(server);
+        Assert.Equal("0.2.0 new", await Open());
+        Assert.Equal(0, await Start(Program, "--quit"));
+        File.Delete(Path.Combine(Installed, "Mist.dll"));
+        await Remove();
     }
 
     /// <summary>Clicks a button (1 OK, 2 Cancel) of the question that the app asks.</summary>

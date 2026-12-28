@@ -5,11 +5,13 @@ namespace Brucecord.Desktop;
 internal static class Program
 {
     private const string Name = "Mist";
+    /// <summary>Only this stops the installer (installer/Mist.iss). A damaged Mist fails with other codes, and has to stay repairable.</summary>
+    private const int StillRunning = 20;
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args is ["--quit"]) return Quit() ? 0 : 1;
+        if (args is ["--quit"]) return Quit() ? 0 : StillRunning;
         using var only = new OnlyOne(Name);
         if (!only.First) return 0;
         ApplicationConfiguration.Initialize();

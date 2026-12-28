@@ -49,6 +49,7 @@ Filename: "{app}\Mist.exe"; Description: "Open Mist"; Flags: nowait postinstall 
 
 [Code]
 const
+  StillRunningCode = 20; { Program.cs }
   StillRunning = 'Mist is still running. Leave your call, quit Mist from its icon near the clock, and try again.';
 
 function HasVersion(Root: Integer; Key: String): Boolean;
@@ -65,16 +66,21 @@ begin
     and not HasVersion(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
 end;
 
-{ Asks a running Mist to quit, and waits. It asks the user first if there is a call. }
+function SetEnvironmentVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+{ Asks a running Mist to quit, and waits. It asks the user first if there is a call.
+  Any other failure means that Mist is damaged and can't start, so it must not stand in the way of repairing or removing it. }
 function QuitMist: Boolean;
 var
   Code: Integer;
   Program_: String;
 begin
   Program_ := ExpandConstant('{app}\Mist.exe');
-  Result := True;
-  if FileExists(Program_) and Exec(Program_, '--quit', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
-    Result := Code = 0;
+  SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1'); { or a damaged Mist shows a message about .NET, and waits }
+  Result := not (FileExists(Program_) and Exec(Program_, '--quit', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code)
+    and (Code = StillRunningCode));
+  SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '0');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -110,7 +116,8 @@ begin
   if (CurUninstallStep <> usPostUninstall) or not DirExists(Data) then
     Exit;
   if not Asked('/DELETELOGIN') then
-    if SuppressibleMsgBox('Mist is removed.' + #13#10#13#10 + 'Also delete your saved login on this PC? You would then need a new code to use Mist here again.',
+    if SuppressibleMsgBox('Mist is removed.' + #13#10#13#10 + 'Also delete your saved login on this PC? You would then need a new code to use Mist here again.' + #13#10#13#10 +
+      'If you are the Owner and this is your only device, you would need a new setup code from the server itself. A code from a friend is not enough.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then
       Exit;
   { WebView2 lets go of its files a little later. }

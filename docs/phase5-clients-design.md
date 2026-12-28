@@ -54,7 +54,7 @@ Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by t
   - The page can open the key window only while Mist is showing, not from behind a closed or minimised window.
 - **The installer** (@claude, 2026-12-29): one file, built with `src/Brucecord.Desktop/installer/build.ps1` (Inno Setup).
   - No administrator rights: for one user, in `%LOCALAPPDATA%\Programs\Mist`. .NET is inside; WebView2 is installed if it is missing.
-  - Over a running Mist, also one that is only near the clock: `Mist.exe --quit` asks it to quit, and it asks the user first if there is a call. If they stay, nothing is changed.
+  - Over a running Mist, also one that is only near the clock: `Mist.exe --quit` asks it to quit, and it asks the user first if there is a call. If they stay, nothing is changed. A damaged Mist that can't start doesn't stop the installer from repairing or removing it.
   - Uninstalling asks whether to delete the saved login too; the default is to keep it.
   - Starting with Windows is off, and turned on in the app's menu. Uninstalling removes it.
   - The app's version goes up with every release and is in its user agent (`MistWindows/0.1.0`), so that a page can say that the app is too old.
