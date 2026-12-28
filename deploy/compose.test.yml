@@ -1,0 +1,93 @@
+# =============================================================================
+# Isolated test overlay — layered on the PRODUCTION file (deploy/compose.yml)
+# so every run exercises the same Caddy + prod wiring destined for the rented
+# server. Driven by deploy/test-env.sh, which pins the project:
+#
+#   docker compose -p bruisecord-test \
+#     -f deploy/compose.yml -f deploy/compose.test.yml \
+#     --env-file deploy/.env.test <command>
+#
+# WHY !override: compose APPENDS list fields (ports, env_file, ipam.config)
+# across -f files — a plain override cannot remove a base entry, and !reset
+# clears the field but discards the supplied value. The !override tag REPLACES
+# the list instead (verified on compose v2.39.2). Every list we must change
+# therefore carries !override, otherwise prod's 0.0.0.0:80/443, its absent
+# deploy/.env, and the colliding 172.30.0.0/24 subnet would leak through.
+#
+# Isolation: every published port is loopback-only; postgres/redis/minio publish
+# nothing (prod already leaves them internal). LiveKit's OWN rtc ports are
+# 17881/17882 (configs.livekit below) so its ICE candidates never announce the
+# live stack's 7881/7882. The network stays project-scoped (bruisecord-test_*),
+# never the fixed bruisecord_net the dev stack owns.
+# =============================================================================
+
+services:
+  caddy:
+    # HTTPS entry only, on loopback. Replaces prod's 80/443/443-udp (0.0.0.0).
+    ports: !override
+      - "127.0.0.1:15443:443"
+
+  api:
+    image: bruisecord-test-api:latest
+    # Test secrets only — !override drops prod's env_file: .env (absent here).
+    env_file: !override
+      - .env.test
+    environment:
+      # Must match networks.bruisecord_net.ipam below, or Caddy's
+      # X-Forwarded-For is untrusted and per-IP rate limits miscount.
+      ReverseProxy__TrustedNetworks__0: "10.250.0.0/24"
+      # Test-only: lets a browser finish first-time setup before any app exists.
+      Pairing__SetupInBrowser: "true"
+      # Prod's wss RTC_DOMAIN omits the port; Caddy is published on 15443, so the
+      # browser would dial :443 (nothing bound) and signaling fails silently.
+      # Port stays OUT of RTC_DOMAIN (the Caddyfile site address) — added here.
+      LiveKit__PublicUrl: "wss://${RTC_DOMAIN}:15443"
+
+  web:
+    image: bruisecord-test-web:latest
+
+  migrate:
+    image: bruisecord-test-migrate:latest
+
+  livekit:
+    # Loopback media ports at the SAME numbers LiveKit announces (configs below).
+    ports: !override
+      - "127.0.0.1:17881:17881"
+      - "127.0.0.1:17882:17882/udp"
+
+  # postgres, redis, minio: prod publishes no host ports for them; left alone.
+
+networks:
+  bruisecord_net:
+    ipam:
+      # !override replaces prod's 172.30.0.0/24, which overlaps webfunnelspa's
+      # 172.30.0.0/16 on this PC (Docker would refuse `up`: "pool overlaps").
+      # 10.250.0.0/24 is confirmed unused. Name stays project-scoped.
+      config: !override
+        - subnet: 10.250.0.0/24
+
+configs:
+  livekit:
+    # A scalar string, so this replaces prod's content wholesale. rtc ports
+    # 17881/17882 (not 7881/2); node_ip loopback; webhook to the in-network api
+    # (http://api:8080), never host.docker.internal — so test joins/leaves never
+    # cross-report to another stack. The keys line uses plain VAR refs, not
+    # prod's :? form: identical here since .env.test always sets both, and the
+    # :? dunder literal is fragile under the write tooling (it gets mangled).
+    # Prod's own :? line is fine on disk — this is a write-path workaround,
+    # NOT a compose bug and NOT a reason to touch prod.
+    content: |
+      port: 7880
+      rtc:
+        tcp_port: 17881
+        udp_port: 17882
+        use_external_ip: false
+        node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+      turn:
+        enabled: true
+        udp_port: 3478
+      keys:
+        ${LiveKit__ApiKey}: ${LiveKit__ApiSecret}
+      webhook:
+        api_key: ${LiveKit__ApiKey}
+        urls: [http://api:8080/api/webhooks/livekit]
