@@ -49,6 +49,10 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
 
         await gateway.JoinGuildAsync(actorId, guild.Id);
         await gateway.GuildCreatedAsync(guild.ToDto());
+        // With its channels, as after accepting an invite; otherwise the owner sees none until reloading.
+        var channels = await repo.ListChannelsAsync([guild.Id], ct);
+        await gateway.GuildJoinedAsync(actorId, new GuildJoinedDto(guild.ToDto(),
+            channels.Select(ch => ch.ToDto()).OrderBy(ch => ch.Type).ThenBy(ch => ch.Position).ToList()));
         return guild.ToDto();
     }
 

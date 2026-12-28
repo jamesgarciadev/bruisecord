@@ -166,6 +166,19 @@ public class ModerationTests
     }
 
     [Fact]
+    public async Task A_new_server_reaches_its_owner_together_with_its_channels()
+    {
+        var owner = await _w.NewUser();
+        await using var gateway = await _w.Gateway(owner);
+        await gateway.Expect("ready");
+        var made = await ModerationWorld.Json(await _w.Client(owner).PostAsJsonAsync("/api/guilds", new { name = "Fresh" }));
+        var sent = await gateway.Expect("guild.joined");
+        Assert.Equal(made.GetProperty("id").GetGuid(), sent.GetProperty("guild").GetProperty("id").GetGuid());
+        Assert.Equal(["Text Channels", "Voice Channels", "general", "General"],
+            sent.GetProperty("channels").EnumerateArray().Select(c => c.GetProperty("name").GetString()));
+    }
+
+    [Fact]
     public async Task M3_outsiders_and_disabled_accounts_get_no_token()
     {
         var g = await _w.NewGuild(GuildRole.Member);
