@@ -74,6 +74,27 @@ jobs:
           $env:MIST_SETUP_NEW = "$env:RUNNER_TEMP/setup/Mist-Setup-0.2.0.exe"
           dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal"
           if ($LASTEXITCODE -ne 0) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
+      # The exact 0.1.0 that passed the install test, plus its SHA-256, so @user can be
+      # handed the very file GitHub tested. Both steps run only after "Install, update,
+      # remove" succeeds: that step exits 1 on any test failure, which skips them, so an
+      # untested installer can never be saved or downloaded.
+      - name: Hash the tested installer
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
+          if (-not (Test-Path $exe)) { Write-Host "::error::tested installer not found: $exe"; exit 1 }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
+          "$hash  Mist-Setup-0.1.0.exe" | Set-Content -Encoding ascii "$exe.sha256"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Tested installer`n`n- File: Mist-Setup-0.1.0.exe`n- SHA-256: $hash"
+          Write-Host "Mist-Setup-0.1.0.exe SHA-256: $hash"
+      - name: Upload the tested installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mist-Setup-0.1.0-tested
+          path: |
+            ${{ runner.temp }}/setup/Mist-Setup-0.1.0.exe
+            ${{ runner.temp }}/setup/Mist-Setup-0.1.0.exe.sha256
+          if-no-files-found: error
 
   rust:
     runs-on: ubuntu-latest
