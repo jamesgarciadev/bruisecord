@@ -8,7 +8,7 @@ namespace Brucecord.Api.Controllers;
 
 /// <summary>Letting devices in (docs/phase5-clients-design.md).</summary>
 [ApiController]
-public class PairingController(PairingService pairing, CurrentDevice current, IOptions<PairingOptions> options) : BrucecordControllerBase
+public class PairingController(PairingService pairing, OwnerPage page, CurrentDevice current, IOptions<PairingOptions> options) : BrucecordControllerBase
 {
     /// <summary>What the page has to show first. Open to everyone.</summary>
     [HttpGet("api/pairing")]
@@ -21,7 +21,7 @@ public class PairingController(PairingService pairing, CurrentDevice current, IO
     public Task<IActionResult> Pair([FromBody] PairRequest? req, CancellationToken ct) => AttemptAsync(async () =>
     {
         var cookie = await pairing.PairAsync(req ?? throw new AppException(400, "Body required."),
-            ClientRateLimits.ClientKey(HttpContext.Connection.RemoteIpAddress), current.Device, ct);
+            ClientRateLimits.ClientKey(HttpContext.Connection.RemoteIpAddress), current, ct);
         if (cookie is not null) DeviceGate.SetCookie(Response, cookie);
         return NoContent();
     });
@@ -35,6 +35,20 @@ public class PairingController(PairingService pairing, CurrentDevice current, IO
     [Authorize]
     public Task<IActionResult> NewCode(CancellationToken ct) => AttemptAsync(async () => Private(await pairing.CreateCodeAsync(CurrentUserId, ct)));
 
+    /// <summary>Owner only: every account, device and saved address.</summary>
+    [HttpGet("api/instance/accounts")]
+    [Authorize]
+    public Task<IActionResult> Accounts(CancellationToken ct) => AttemptAsync(async () => Private(await page.ReadAsync(CurrentUserId, ct)));
+
+    /// <summary>Owner only: { role?: "Admin" | "Member", disabled?: bool }.</summary>
+    [HttpPatch("api/instance/accounts/{accountId:guid}")]
+    [Authorize]
+    public Task<IActionResult> ChangeAccount(Guid accountId, [FromBody] ChangeAccountRequest? req, CancellationToken ct) => AttemptAsync(async () =>
+    {
+        await page.ChangeAsync(CurrentUserId, accountId, req ?? throw new AppException(400, "Body required."), ct);
+        return NoContent();
+    });
+
     /// <summary>Owner only. Takes effect at once, also in a call.</summary>
     [HttpDelete("api/instance/devices/{deviceId:guid}")]
     [Authorize]
@@ -44,9 +58,9 @@ public class PairingController(PairingService pairing, CurrentDevice current, IO
         return NoContent();
     });
 
-    private IActionResult Private(PairingCode? code)
+    private IActionResult Private(object? body)
     {
         Response.Headers.CacheControl = "no-store";
-        return code is null ? NoContent() : Ok(code);
+        return body is null ? NoContent() : Ok(body);
     }
 }

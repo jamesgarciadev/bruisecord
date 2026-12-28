@@ -49,6 +49,7 @@ public static class DependencyInjection
         // Auth (Phase 1)
         services.AddScoped<IAuthRepository, EfAuthRepository>();
         services.AddScoped<IDeviceRepository, EfDeviceRepository>();
+        services.AddScoped<IInstanceRepository, EfInstanceRepository>();
         services.AddSingleton<IPairingCodeStore, RedisPairingCodeStore>();
         services.AddScoped<IAccessTokenProvider, JwtAccessTokenProvider>();
         services.AddScoped<IVoiceTokenProvider, LiveKitTokenProvider>();

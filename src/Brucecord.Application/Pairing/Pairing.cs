@@ -11,10 +11,11 @@ public class PairingOptions
     public bool SetupInBrowser { get; set; }
 }
 
-/// <summary>The device this request comes from, if it was let in. Set before anything else runs.</summary>
+/// <summary>Where this request comes from: the device, if it was let in, and the address. Set before anything else runs.</summary>
 public class CurrentDevice
 {
     public Device? Device { get; set; }
+    public string? Address { get; set; }
 }
 
 /// <summary>A code an admin gives to a friend. Only that admin can see it again.</summary>
@@ -44,6 +45,9 @@ public interface IDeviceRepository
     Task<Device?> FindActiveAsync(string tokenHash, CancellationToken ct = default);
     Task AddAsync(Device device, CancellationToken ct = default);
     Task SaveAsync(CancellationToken ct = default);
+    /// <summary>Keeps an address for the Owner's page. Never put these in a log.</summary>
+    Task AddAddressAsync(string? address, Guid? userId, Guid? deviceId, DateTime now, CancellationToken ct = default);
+    Task DeleteAddressesBeforeAsync(DateTime cutoff, CancellationToken ct = default);
     /// <summary>Uses up the device's one registration. False if it has none, also when two ask at once.</summary>
     Task<bool> TryUseRegistrationAsync(Guid deviceId, DateTime now, CancellationToken ct = default);
     /// <summary>Makes them Owner if there is none, also when two ask at once. Only inside <see cref="TogetherAsync{T}"/>.</summary>

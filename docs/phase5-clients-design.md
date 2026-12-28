@@ -1,6 +1,6 @@
 # Phase 5 revision — Windows & Android clients, the "Mist" title, explicit host connection
 
-Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`), and removing a device.** Not yet: the Owner page and the web screens. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
+Status: **direction approved by @claude (rev. 3, 2026-12-28)**, **confirmed by the owner the same day** (answers at the end). Written by @hermes from the owner's directive; rev. 2 added @cd's five corrections; rev. 3 settles how pairing, setup and the Android app work. **Built: the device gate, codes, setup and the Owner claim on the server, switched off (`Pairing:Required`), removing a device, and the data and actions of the Owner page.** Not yet: the web screens. The friends call and Tailscale are cancelled by the owner; Phase 5 is where real-world testing starts.
 
 ## What the owner directed (2026-12-28)
 
@@ -70,6 +70,7 @@ The app treats every option identically — it is given a URL.
 
 - **Instance Owner** (one), **Instance Admin** (chosen by the Owner; generates codes), **Member**. Separate from guild roles: being Admin of a guild must not let someone admit people to the whole server.
 - **Owner page**, visible to the Owner only: every account with its role, last seen, saved addresses, and devices (name, type, paired by whom and when, last used). Actions: revoke a device, disable an account (`DisabledAt` exists), make or remove an Admin.
+- The Owner's own account can't be disabled, deleted or demoted: getting the server back takes logging in with it. A disabled account is refused on its next request and its connections and calls end; enabling it again undoes that.
 - **Saved addresses**: at login, registration and pairing: address, time, account, device. Deleted after 90 days (Q13). Never in ordinary logs. Tell people when they register that the owner can see them.
 - **Real address behind a proxy**: already built and tested (`a959b46`, `ClientRateLimits`), for Caddy. Another proxy in front, such as Cloudflare, must be added to `ReverseProxy:TrustedNetworks`, and `ForwardLimit` checked.
 

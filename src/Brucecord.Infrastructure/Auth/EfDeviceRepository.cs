@@ -27,6 +27,16 @@ public class EfDeviceRepository(BrucecordDbContext db) : IDeviceRepository
 
     public Task SaveAsync(CancellationToken ct = default) => db.SaveChangesAsync(ct);
 
+    public async Task AddAddressAsync(string? address, Guid? userId, Guid? deviceId, DateTime now, CancellationToken ct = default)
+    {
+        if (address is null) return;
+        db.SavedAddresses.Add(new SavedAddress { Address = address, UserId = userId, DeviceId = deviceId, At = now });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public Task DeleteAddressesBeforeAsync(DateTime cutoff, CancellationToken ct = default) =>
+        db.SavedAddresses.Where(a => a.At < cutoff).ExecuteDeleteAsync(ct);
+
     public async Task<bool> TryUseRegistrationAsync(Guid deviceId, DateTime now, CancellationToken ct = default) =>
         await db.Devices.Where(d => d.Id == deviceId && d.RevokedAt == null && d.RegisterUntil > now)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.RegisterUntil, (DateTime?)null), ct) == 1;

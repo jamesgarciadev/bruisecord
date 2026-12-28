@@ -90,6 +90,7 @@ public partial class AuthService(
             await rights.UseRegistrationAsync(current.Device, ct);
             await repo.AddUserAsync(user, ct);
             await rights.ClaimOwnerAsync(current.Device, user, ct);
+            await devices.AddAddressAsync(current.Address, user.Id, current.Device?.Id, DateTime.UtcNow, ct);
             return await IssueTokensAsync(user, ct);
         }, ct);
     }
@@ -106,6 +107,7 @@ public partial class AuthService(
         return await devices.TogetherAsync(async () =>
         {
             await rights.ClaimOwnerAsync(current.Device, user, ct);
+            await devices.AddAddressAsync(current.Address, user.Id, current.Device?.Id, DateTime.UtcNow, ct);
             return await IssueTokensAsync(user, ct);
         }, ct);
     }

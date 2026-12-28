@@ -20,6 +20,7 @@ public static class DependencyInjection
         services.AddScoped<CurrentDevice>();
         services.AddScoped<PairingService>();
         services.AddScoped<DeviceRights>();
+        services.AddScoped<OwnerPage>();
         services.AddScoped<AuthService>();
         services.AddScoped<AccountService>();
         services.AddScoped<GuildService>();

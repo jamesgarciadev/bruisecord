@@ -47,7 +47,7 @@ public class GatewayHub(
 
         await presence.ConnectAsync(uid);
         // After ConnectAsync, because closing always runs its counterpart.
-        if (device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id))
+        if ((device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id)) || await devices.FindRoleAsync(uid) is null)
         {
             Context.Abort();
             return;

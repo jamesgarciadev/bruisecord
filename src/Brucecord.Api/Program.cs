@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using Brucecord.Api;
 using Brucecord.Api.Hubs;
@@ -49,6 +50,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (ctx.HttpContext.Request.Path.StartsWithSegments("/hubs") && !string.IsNullOrEmpty(token))
                     ctx.Token = token;
                 return Task.CompletedTask;
+            },
+            // Disabled or deleted: takes effect now, not when the token runs out.
+            OnTokenValidated = async ctx =>
+            {
+                var devices = ctx.HttpContext.RequestServices.GetRequiredService<IDeviceRepository>();
+                if (!Guid.TryParse(ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) ?? ctx.Principal?.FindFirstValue("sub"), out var id)
+                    || await devices.FindRoleAsync(id, ctx.HttpContext.RequestAborted) is null)
+                    ctx.Fail("This account is disabled or gone.");
             },
         };
     });

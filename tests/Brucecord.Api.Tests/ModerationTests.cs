@@ -172,7 +172,7 @@ public class ModerationTests
         var path = $"/api/voice/{g.VoiceChannelId}/token";
         Assert.Equal(403, (int)(await _w.Client(await _w.NewUser()).PostAsync(path, null)).StatusCode);
         await Disable(g.Members[0]);
-        Assert.Equal(403, (int)(await _w.Client(g.Members[0]).PostAsync(path, null)).StatusCode);
+        Assert.Equal(401, (int)(await _w.Client(g.Members[0]).PostAsync(path, null)).StatusCode); // refused before it gets that far
     }
 
     // ---- M4 ----

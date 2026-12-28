@@ -1,5 +1,6 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
@@ -7,14 +8,14 @@ namespace Brucecord.Application.Auth;
 
 /// <summary>
 /// Account lifecycle use cases (settings ▸ Account):
-///  • DisableAsync — reversible: flags the user, revokes all refresh-token sessions; login/refresh blocked.
-///    Access JWTs remain valid until their 15-minute expiry (stateless by design, §6.1).
+///  • DisableAsync — reversible: flags the user and ends everything they have open. Every request checks the
+///    flag, so an access token doesn't outlive it.
 ///  • DeleteAsync — permanent: owned guilds are transferred to the most senior remaining member
 ///    (Admin ▸ Moderator ▸ Member, oldest join first) or deleted when the user is the last one;
 ///    every other guild gets a member-removed broadcast; the user row is deleted and DB cascades
 ///    remove memberships, messages, invites, soundboard uploads and refresh tokens.
 /// </summary>
-public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice)
+public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice, IOpenConnections connections)
 {
     /// <summary>Updates profile fields. Display name: trimmed; empty → null (initials fallback); 2–32 chars.</summary>
     public async Task<PublicUser> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
@@ -36,17 +37,41 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
                    ?? throw new AppException(404, "User not found.");
         if (user.DisabledAt is not null)
             throw new AppException(400, "Account is already disabled.");
+        RefuseOwner(user);
 
         user.DisabledAt = DateTime.UtcNow;
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         await repo.SaveChangesAsync(ct);
+        connections.Close([], userId);
         await voice.RecheckAsync(userId); // ends their call
+    }
+
+    /// <summary>By the Owner of the server. Doing it again changes nothing.</summary>
+    public async Task SetDisabledAsync(Guid userId, bool disabled, CancellationToken ct = default)
+    {
+        var user = await repo.FindByIdAsync(userId, ct) ?? throw new AppException(404, "Account not found.");
+        if (user.DisabledAt is not null == disabled) return;
+        if (disabled)
+        {
+            await DisableAsync(userId, ct);
+            return;
+        }
+        user.DisabledAt = null;
+        await repo.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Getting the server back takes logging in as its Owner, so that account has to stay usable.</summary>
+    private static void RefuseOwner(User user)
+    {
+        if (user.InstanceRole == InstanceRole.Owner)
+            throw new AppException(409, "You own this server, so this account can't be disabled or deleted.");
     }
 
     public async Task DeleteAsync(Guid userId, CancellationToken ct = default)
     {
         var user = await repo.FindByIdAsync(userId, ct)
                    ?? throw new AppException(404, "User not found.");
+        RefuseOwner(user);
 
         var handledGuilds = new HashSet<Guid>();
 
@@ -89,6 +114,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         await repo.DeleteUserAsync(userId, ct);
         await repo.SaveChangesAsync(ct);
+        connections.Close([], userId);
         await voice.RecheckAsync(userId); // ends their call
     }
 }

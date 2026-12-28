@@ -56,8 +56,8 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
 
     public async Task<bool> NeedsSetupAsync(CancellationToken ct = default) => await devices.FindOwnerAsync(ct) is null;
 
-    /// <summary>Lets a device in. Returns its new cookie, or null if <paramref name="current"/> keeps the one it has.</summary>
-    public async Task<string?> PairAsync(PairRequest req, string address, Device? current, CancellationToken ct = default)
+    /// <summary>Lets a device in. Returns its new cookie, or null if it keeps the one it has. <paramref name="limitKey"/> is who shares a limit on wrong codes.</summary>
+    public async Task<string?> PairAsync(PairRequest req, string limitKey, CurrentDevice from, CancellationToken ct = default)
     {
         var code = new string((req.Code ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
         var setup = code.Length == SetupCodeLength;
@@ -67,7 +67,7 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
         if (setup && type == "browser" && !options.Value.SetupInBrowser)
             throw new AppException(403, "Use the Windows or Android app to set up this server.");
 
-        var attempt = guard.TryBegin(address, setup) ?? throw new AppException(429, "Too many wrong codes. Try again in a few minutes.");
+        var attempt = guard.TryBegin(limitKey, setup) ?? throw new AppException(429, "Too many wrong codes. Try again in a few minutes.");
         Guid? madeBy = null;
         if (setup)
         {
@@ -82,10 +82,11 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
         if (madeBy is { } admin && await devices.FindRoleAsync(admin, ct) is null or InstanceRole.Member) throw Wrong();
 
         var now = DateTime.UtcNow;
-        if (!setup && current is not null)
+        if (!setup && from.Device is { } current)
         {
             current.RegisterUntil = now + AfterPairing; // for one more account on the same device
             await devices.SaveAsync(ct);
+            await devices.AddAddressAsync(from.Address, null, current.Id, now, ct);
             return null;
         }
 
@@ -100,7 +101,7 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
                 await codes.RemoveAsync(lost);
             }
             var name = req.Name?.Trim();
-            await devices.AddAsync(new Device
+            var device = new Device
             {
                 TokenHash = Hash(cookie),
                 Name = string.IsNullOrEmpty(name) ? "Unnamed device" : name[..Math.Min(name.Length, 40)],
@@ -109,7 +110,9 @@ public class PairingService(IDeviceRepository devices, IPairingCodeStore codes, 
                 RegisterUntil = setup && owner is not null ? null : now + AfterPairing,
                 SetupUntil = setup && owner is null ? now + AfterPairing : null,
                 LastUsedAt = now,
-            }, ct);
+            };
+            await devices.AddAsync(device, ct);
+            await devices.AddAddressAsync(from.Address, null, device.Id, now, ct);
             return true;
         }, ct);
         if (removed is { } r) await CutAsync(r.Devices, r.User);

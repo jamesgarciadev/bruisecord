@@ -21,6 +21,8 @@ public class DeviceGate(RequestDelegate next, IOptions<PairingOptions> options)
             await next(ctx);
             return;
         }
+        var from = ctx.Connection.RemoteIpAddress;
+        current.Address = (from is { IsIPv4MappedToIPv6: true } ? from.MapToIPv4() : from)?.ToString();
         if (ctx.Request.Cookies[CookieName] is { Length: > 0 } cookie)
         {
             current.Device = await devices.FindActiveAsync(PairingService.Hash(cookie), ctx.RequestAborted);

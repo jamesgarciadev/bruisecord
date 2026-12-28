@@ -16,6 +16,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Device> Devices => Set<Device>();
+    public DbSet<SavedAddress> SavedAddresses => Set<SavedAddress>();
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<MemberRestriction> MemberRestrictions => Set<MemberRestriction>();
     public DbSet<ChannelRestriction> ChannelRestrictions => Set<ChannelRestriction>();
@@ -148,6 +149,14 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
             e.Property(d => d.Type).HasMaxLength(16);
             e.HasOne(d => d.PairedBy).WithMany().HasForeignKey(d => d.PairedById)
              .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        mb.Entity<SavedAddress>(e =>
+        {
+            e.Property(a => a.Address).HasMaxLength(64);
+            e.HasIndex(a => a.At);
+            e.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(a => a.Device).WithMany().HasForeignKey(a => a.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
         mb.Entity<RefreshToken>(e =>

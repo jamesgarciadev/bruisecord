@@ -692,6 +692,166 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         Assert.Equal(HubConnectionState.Connected, friendLive.State);
     }
 
+    // ---- P5 the Owner's page ----
+
+    private async Task<JsonElement> Page(HttpClient c) => await ModerationWorld.Json(await c.GetAsync("/api/instance/accounts"));
+    private Task<Guid> IdOf(string name) => w.Read(db => db.Users.Where(u => u.Username == name).Select(u => u.Id).SingleAsync());
+    private async Task<HttpResponseMessage> Change(HttpClient c, string name, object change) =>
+        await c.PatchAsJsonAsync($"/api/instance/accounts/{await IdOf(name)}", change);
+
+    [Fact]
+    public async Task P5_the_owner_sees_accounts_devices_and_addresses()
+    {
+        var owner = Visitor("203.0.113.1");
+        await Is(204, Pair(owner, await SetupCode()));
+        await Is(200, Register(owner, "olga"));
+        var fred = Visitor("203.0.113.2");
+        await Is(204, Pair(fred, await Code(owner), "android"));
+        await Is(200, Register(fred, "fred"));
+        fred.DefaultRequestHeaders.Remove("Test-Address");
+        fred.DefaultRequestHeaders.Add("Test-Address", "::ffff:203.0.113.3"); // how a server may see an IPv4 address
+        await Is(200, Login(fred, "fred"));
+        await Is(200, Login(fred, "fred"));
+        var waiting = Visitor("2001:db8::7");
+        await Is(204, Pair(waiting, await Code(owner))); // nobody has logged in on it yet
+
+        var res = await owner.GetAsync("/api/instance/accounts");
+        Assert.Equal("no-store", res.Headers.CacheControl!.ToString());
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("example.com", text);
+        Assert.DoesNotContain("hash", text, StringComparison.OrdinalIgnoreCase);
+        var page = await ModerationWorld.Json(res);
+
+        var accounts = page.GetProperty("accounts").EnumerateArray().ToDictionary(a => a.GetProperty("username").GetString()!);
+        Assert.Equal(["fred", "olga"], accounts.Keys.Order());
+        Assert.Equal("Owner", accounts["olga"].GetProperty("role").GetString());
+        Assert.Equal("Member", accounts["fred"].GetProperty("role").GetString());
+        Assert.False(accounts["fred"].GetProperty("disabled").GetBoolean());
+        Assert.InRange((DateTime.UtcNow - accounts["fred"].GetProperty("lastSeenAt").GetDateTime()).TotalSeconds, -1, 30);
+
+        var (olgaId, fredId, phone) = (await IdOf("olga"), await IdOf("fred"), DeviceOf(fred));
+        var devices = page.GetProperty("devices").EnumerateArray().ToDictionary(d => d.GetProperty("id").GetGuid());
+        Assert.Equal(3, devices.Count);
+        Assert.Equal(("Test device", "android"), (devices[phone].GetProperty("name").GetString(), devices[phone].GetProperty("type").GetString()));
+        Assert.Equal(olgaId, devices[phone].GetProperty("pairedById").GetGuid());
+        Assert.Equal([fredId], devices[phone].GetProperty("accountIds").EnumerateArray().Select(a => a.GetGuid()));
+        Assert.Empty(devices[DeviceOf(waiting)].GetProperty("accountIds").EnumerateArray());
+
+        // One line per address, account and device; pairing comes before there is an account.
+        var seen = page.GetProperty("addresses").EnumerateArray().Select(a => (
+            Address: a.GetProperty("address").GetString()!,
+            User: a.GetProperty("userId") is { ValueKind: JsonValueKind.String } u ? u.GetGuid() : (Guid?)null,
+            Device: a.GetProperty("deviceId").GetGuid())).ToHashSet();
+        Assert.Equal(new HashSet<(string, Guid?, Guid)>
+        {
+            ("203.0.113.1", null, DeviceOf(owner)), ("203.0.113.1", olgaId, DeviceOf(owner)),
+            ("203.0.113.2", null, phone), ("203.0.113.2", fredId, phone), ("203.0.113.3", fredId, phone),
+            ("2001:db8::7", null, DeviceOf(waiting)),
+        }, seen);
+        Assert.Equal(seen.Count, page.GetProperty("addresses").GetArrayLength());
+
+        await Is(204, Remove(owner, phone));
+        Assert.DoesNotContain((await Page(owner)).GetProperty("devices").EnumerateArray(), d => d.GetProperty("id").GetGuid() == phone);
+    }
+
+    [Fact]
+    public async Task P5_a_wrong_password_or_code_saves_no_address()
+    {
+        var owner = await Owner();
+        var before = await w.Read(db => db.SavedAddresses.CountAsync());
+        await Is(401, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = "Wrong-Horse-7" }));
+        await Is(403, Pair(Visitor(), await Code(owner) == "000000" ? "000001" : "000000"));
+        Assert.Equal(before, await w.Read(db => db.SavedAddresses.CountAsync()));
+    }
+
+    [Fact]
+    public async Task P5_nobody_else_sees_or_changes_anything()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await Is(201, fred.PostAsJsonAsync("/api/guilds", new { name = "Freds" }), 200);
+        foreach (var role in new[] { InstanceRole.Member, InstanceRole.Admin })
+        {
+            await SetRole("fred", role);
+            await Is(403, fred.GetAsync("/api/instance/accounts"));
+            await Is(403, Change(fred, "fred", new { role = "Admin" }));
+            await Is(403, Change(fred, "olga", new { disabled = true }));
+        }
+        Assert.Equal(InstanceRole.Owner, await Role("olga"));
+    }
+
+    [Fact]
+    public async Task P5_the_owner_makes_and_removes_admins_but_no_second_owner()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await Is(204, Change(owner, "fred", new { role = "Admin" }));
+        await Is(200, fred.PostAsync("/api/instance/pairing-code", null));
+        await Is(204, Change(owner, "fred", new { role = "Member" }));
+        await Is(403, fred.PostAsync("/api/instance/pairing-code", null));
+        foreach (var bad in new[] { "Owner", "2", "7", "" }) await Is(400, Change(owner, "fred", new { role = bad }));
+        await Is(400, Change(owner, "fred", new { }));
+        await Is(409, Change(owner, "olga", new { role = "Member" }));
+        Assert.Equal((InstanceRole.Owner, InstanceRole.Member), (await Role("olga"), await Role("fred")));
+        await Is(404, owner.PatchAsJsonAsync($"/api/instance/accounts/{Guid.NewGuid()}", new { role = "Admin" }));
+    }
+
+    [Fact]
+    public async Task P5_disabling_an_account_cuts_it_at_once_and_can_be_undone()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await Is(200, Login(owner, "olga"));
+        var (one, _) = await Rooms(fred);
+        await using var live = await Gateway(fred);
+        await using var ownerLive = await Gateway(owner);
+        var call = await Enter(await VoicePass(fred, one), one);
+
+        await Is(204, Change(owner, "fred", new { disabled = true }));
+        Assert.False(w.Voice.Calls.ContainsKey(call));
+        await Closes(live);
+        Assert.Equal(HubConnectionState.Connected, ownerLive.State);
+        await Is(401, fred.GetAsync("/api/guilds")); // the access token would have lasted 15 more minutes
+        await Assert.ThrowsAnyAsync<Exception>(() => Gateway(fred));
+        await Is(403, Login(fred, "fred"));
+        Assert.True((await Page(owner)).GetProperty("accounts").EnumerateArray()
+            .Single(a => a.GetProperty("username").GetString() == "fred").GetProperty("disabled").GetBoolean());
+        await Is(204, Change(owner, "fred", new { disabled = true })); // again changes nothing
+
+        await Is(204, Change(owner, "fred", new { disabled = false }));
+        await Is(200, Login(fred, "fred"));
+        await Is(200, fred.GetAsync("/api/guilds"));
+    }
+
+    [Fact]
+    public async Task P5_the_owner_cannot_lock_themselves_out()
+    {
+        var owner = await Owner();
+        await Is(409, Change(owner, "olga", new { disabled = true }));
+        await Is(409, owner.PostAsync("/api/users/@me/disable", null));
+        await Is(409, owner.DeleteAsync("/api/users/@me"));
+        await Is(200, owner.GetAsync("/api/instance/accounts"));
+    }
+
+    [Fact]
+    public async Task P5_addresses_are_deleted_after_90_days_or_with_the_account()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        async Task Purge()
+        {
+            using var scope = w.Api.Services.CreateScope();
+            await VoiceMaintenance.PurgeAsync(scope.ServiceProvider, default);
+        }
+        var fredId = await IdOf("fred");
+        await w.Db(db => db.SavedAddresses.Where(a => a.UserId == fredId).ExecuteUpdateAsync(s => s.SetProperty(a => a.At, DateTime.UtcNow.AddDays(-89))));
+        await w.Db(db => db.SavedAddresses.Where(a => a.UserId != fredId).ExecuteUpdateAsync(s => s.SetProperty(a => a.At, DateTime.UtcNow.AddDays(-91))));
+        await Purge();
+        Assert.Equal([fredId], await w.Read(db => db.SavedAddresses.Select(a => a.UserId).ToListAsync()));
+        await Is(204, fred.DeleteAsync("/api/users/@me"));
+        Assert.Empty(await w.Read(db => db.SavedAddresses.ToListAsync()));
+    }
+
     // ---- P3b registration ----
 
     [Fact]
