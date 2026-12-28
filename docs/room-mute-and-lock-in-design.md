@@ -132,6 +132,8 @@ hear you. For a group to hear only each other, each of them turns Lock In on.
 - **F7** Nothing about Lock In is sent to the API or to LiveKit.
 - **F8** Something else unmutes a person in "Everyone else": muted again, and the chosen people aren't touched.
 - **F9** The same while deafened: everyone goes back to muted.
+- **F10** LiveKit gives a leaver's audio element to the next person who arrives. Only the guard of its current owner may
+  write to it: two guards that disagree fire each other's `volumechange` forever and freeze the page.
 
 ## Order
 

@@ -1814,8 +1814,7 @@ describe('moved by a moderator', () => {
 
 describe('Lock In during a call', () => {
   /** Someone starts sending audio in the room; returns the element that plays it. */
-  function arrives(channel: string, identity: string, sid = identity): HTMLAudioElement {
-    const el = document.createElement('audio')
+  function arrives(channel: string, identity: string, sid = identity, el = document.createElement('audio')): HTMLAudioElement {
     // What each play() started with: nothing may be audible first and silenced afterwards.
     el.play = vi.fn<() => Promise<void>>(async () => {
       playedAt.push([identity, el.muted ? 0 : el.volume])
@@ -1849,6 +1848,24 @@ describe('Lock In during a call', () => {
     lockIn.stop()
     await tick()
     expect([sound(ann), sound(bob)]).toEqual([1, 1])
+  })
+
+  it.each([
+    ['Lock In', (): void => useLockInStore().start(['ann']), (): void => useLockInStore().stop()],
+    ['deafen', (): void => void useVoiceStore().toggleDeafen(), (): void => void useVoiceStore().toggleDeafen()],
+  ])('F10: %s, then someone rejoins and gets their old element back from LiveKit: one guard, not two that fight', async (_, on, off) => {
+    const { bob } = await call()
+    on()
+    await tick()
+    room('A').emit('trackUnsubscribed', { detach: () => undefined }, { trackSid: 'TR_bob' })
+    arrives('A', 'bob', 'bob2', bob)
+    off()
+    await tick()
+    expect(bob.muted).toBe(false)
+    const writes: boolean[] = []
+    Object.defineProperty(bob, 'muted', { configurable: true, get: () => false, set: (v: boolean) => writes.push(v) })
+    bob.dispatchEvent(new Event('volumechange')) // every write fires it again, in a browser: any write here never ends
+    expect(writes).toEqual([])
   })
 
   it('muting one person for yourself applies at once, and only to them', async () => {

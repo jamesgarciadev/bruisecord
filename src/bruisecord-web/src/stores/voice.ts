@@ -578,7 +578,8 @@ export const useVoiceStore = defineStore('voice', () => {
       el.addEventListener(
         'volumechange',
         ifCurrent(() => {
-          if (el.muted !== v.elMuted) el.muted = v.elMuted
+          // LiveKit gives a leaver's element to the next person: only its current owner may write, or two never stop.
+          if (audioEls.get(publication.trackSid) === v && el.muted !== v.elMuted) el.muted = v.elMuted
         }),
       )
       el.play().catch((e: unknown) => {
