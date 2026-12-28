@@ -878,7 +878,7 @@ onUnmounted(() => {
         <Menu :size="20" />
       </button>
       <span class="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-body">
-        {{ showModLog ? MOD_LOG : activeChannel?.name ?? guilds.workspace?.guild.name ?? 'Bruisecord' }}
+        {{ showModLog ? MOD_LOG : activeChannel?.name ?? guilds.workspace?.guild.name ?? `Burn'c` }}
       </span>
       <button
         type="button"
@@ -909,7 +909,7 @@ onUnmounted(() => {
             v-if="voice.soundLocked"
             class="mt-3 flex items-center justify-between gap-2 rounded-lg bg-floating px-3 py-2 text-sm"
           >
-            <span>🔇 Your browser blocked Bruisecord's audio.</span>
+            <span>🔇 Your browser blocked Burn'c from playing sound.</span>
             <button
               class="shrink-0 rounded bg-brand px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
               @click="voice.enableSound()"

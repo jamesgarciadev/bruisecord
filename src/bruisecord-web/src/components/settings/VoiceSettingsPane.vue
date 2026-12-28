@@ -245,7 +245,7 @@ const btnGhost =
 
       <p :class="hint">
         Interface sounds are their own track — this volume is independent of Main volume under Output,
-        so muting or quieting voice never mutes alerts, and vice versa. Bruisecord's cues are
+        so muting or quieting voice never mutes alerts, and vice versa. The app's own cues are
         synthesized, no sound files. If the browser blocks audio until you interact with the page, a
         chime may stay silent until then.
       </p>

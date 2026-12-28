@@ -1,7 +1,7 @@
 // Interface feedback cues (Phase 2 voice UX): join/leave chimes plus the
 // mute / unmute / deafen / undeafen toggles.
 //
-// Bruisecord's own cues, synthesized on the fly with WebAudio — there are no
+// Our own cues, synthesized on the fly with WebAudio — there are no
 // sound files to ship or license (bible §0.2 rule 7: never copy Discord's
 // sound assets). Tones play through the same AudioContext the voice store
 // unlocks on the join click (stores/voice.ts `unlockAudio`): a context

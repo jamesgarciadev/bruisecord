@@ -1,14 +1,14 @@
-# Bruisecord
+# Burn'c
 
 **A self-hosted, Discord-like voice & video community app** — your own server for your own friends, with guilds, text channels, low-latency voice, camera & screen share, and a soundboard. No accounts on someone else's platform, no data leaving your machine.
 
-> Bruisecord is the user-facing product name. Inside the codebase, .NET projects use the `Brucecord` prefix and infrastructure (repo folder, database, Docker network) uses lowercase `bruisecord` — see [Naming](#naming) below.
+> Burn'c (short for "Bruisemaker's unregulated new comms") is the user-facing product name. Inside the codebase, .NET projects use the `Brucecord` prefix and infrastructure (repo folder, database, Docker network) uses lowercase `bruisecord` — see [Naming](#naming) below.
 
 ---
 
 ## What is this?
 
-Bruisecord recreates the parts of Discord that matter for a small community — **hanging out in voice channels** — and runs entirely on infrastructure you control:
+Burn'c recreates the parts of Discord that matter for a small community — **hanging out in voice channels** — and runs entirely on infrastructure you control:
 
 - 🎙️ **One-click voice** — join a channel, talk. Powered by [LiveKit](https://livekit.io) (an SFU, not peer-to-peer), so audio never touches the API server.
 - 🎥 **Camera & screen share** — grid/focus views, simulated streaming.
@@ -19,7 +19,7 @@ Bruisecord recreates the parts of Discord that matter for a small community — 
 
 **Scale target (v1):** ≤ 50 registered users, ≤ 25 concurrent voice participants per channel, ≤ 10 video publishers per channel — designed for one Linode-class VPS.
 
-**Discord-like ≠ Discord.** Bruisecord mimics Discord's *layout and UX patterns* only. It uses its own name, assets, colors and fonts — nothing proprietary is copied.
+**Discord-like ≠ Discord.** Burn'c mimics Discord's *layout and UX patterns* only. It uses its own name, assets, colors and fonts — nothing proprietary is copied.
 
 ## Current status
 
@@ -37,7 +37,7 @@ The REST/gateway surface covers the basics (auth, guilds, channels, invites) but
 
 ## Architecture
 
-Bruisecord follows the same **two-plane split** Discord uses: a *state plane* (who is where, presence, permissions) and a *media plane* (the actual audio/video bytes). The two never cross — a gateway hiccup can never drop your audio.
+Burn'c follows the same **two-plane split** Discord uses: a *state plane* (who is where, presence, permissions) and a *media plane* (the actual audio/video bytes). The two never cross — a gateway hiccup can never drop your audio.
 
 ```
 ┌────────────────────────── Browser (Vue 3 SPA) ──────────────────────────┐
@@ -70,7 +70,7 @@ Bruisecord follows the same **two-plane split** Discord uses: a *state plane* (w
 
 - **🖥️ Desktop client (Phase 5):** a native Windows `.exe` built on a **.NET WebView2 shell** around the same web app — adding global push-to-talk hotkeys, system tray, native right-click context menus, and auto-update that a browser tab can't do.
 - **📱 Mobile (post-v1):** Android via **React Native**, iOS via **native Swift/SwiftUI** — both consuming the same gateway/REST contracts, so no server changes are needed.
-- **🦀 Rust SFU (post-v1, at scale):** Discord started on a Go SFU, hit garbage-collection latency spikes they couldn't tune away, and rewrote latency-critical paths in **Rust**. Bruisecord's long-term ceiling-raiser is the same move: owning the media plane with a self-built Rust SFU — *only* when LiveKit's limits, cost, or control actually bite. v1 stays on LiveKit.
+- **🦀 Rust SFU (post-v1, at scale):** Discord started on a Go SFU, hit garbage-collection latency spikes they couldn't tune away, and rewrote latency-critical paths in **Rust**. The long-term ceiling-raiser is the same move: owning the media plane with a self-built Rust SFU — *only* when LiveKit's limits, cost, or control actually bite. v1 stays on LiveKit.
 
 The full reasoning lives in the [Project Bible](docs/PROJECT_BIBLE.md) (ADRs, contracts, roadmap).
 
@@ -164,7 +164,7 @@ CI runs the same gates on GitHub Actions (`.github/workflows/ci.yml`).
 
 | Where | Name |
 |---|---|
-| **User-facing** — UI, labels, docs, this README | **Bruisecord** |
+| **User-facing** — UI, labels, docs, this README | **Burn'c** |
 | Code — projects, classes, solution (`Brucecord.Api`, `Brucecord.Domain`, …) | `Brucecord` |
 | Infra — repo folder, DB, Docker network, packages (`bruisecord-web`, `bruisecord_net`, …) | `bruisecord` |
 

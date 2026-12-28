@@ -478,7 +478,7 @@ const editBtn =
                   <Info :size="16" class="mt-0.5 shrink-0 text-brand" />
                   <p class="flex-1 text-sm text-body">
                     Age groups determine which content and settings are available to you.
-                    Bruisecord's age gate requires 13+ — your age group is based on the date of
+                    The age gate of Burn'c requires 13+ — your age group is based on the date of
                     birth you provided at registration.
                   </p>
                   <button class="shrink-0 text-muted transition-colors hover:text-body" title="Dismiss" @click="bannerOpen = false">
@@ -504,7 +504,7 @@ const editBtn =
                     <span class="min-w-0 flex-1">
                       <span class="block text-sm font-medium text-body">Account Standing</span>
                       <span class="block text-xs text-muted">
-                        You're following the Bruisecord Community Guidelines. Any violations would appear here.
+                        You're following the Burn'c Community Guidelines. Any violations would appear here.
                       </span>
                     </span>
                     <span class="flex items-center gap-1 text-sm font-medium text-body">

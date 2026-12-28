@@ -40,7 +40,7 @@ export interface LastLeftInfo {
 }
 
 const MIC_FAILED =
-  "Bruisecord couldn't start your microphone — check browser permissions and the selected input device."
+  "Burn'c couldn't start your microphone — check browser permissions and the selected input device."
 const MIC_DROPPED =
   'Your microphone was turned off because of a problem. Click unmute to start it again.'
 
@@ -682,7 +682,7 @@ export const useVoiceStore = defineStore('voice', () => {
       ? ''
       : window.isSecureContext
         ? MIC_FAILED
-        : 'Bruisecord needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead.'
+        : "Burn'c needs a secure connection for the microphone — browsers block mic capture on plain http from other devices. Open the https:// address instead."
   }
 
   /**
