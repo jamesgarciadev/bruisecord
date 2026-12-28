@@ -209,6 +209,18 @@ describe('the server page', () => {
     expect(h.handlers.get('audit.entry.created')?.size).toBe(0)
   })
 
+  it('the mic buttons show when the mic is still starting', async () => {
+    const w = await open('Member', { channelId: 'v1', status: 'connected', inRoom: true, participants: [person('me', { isYou: true })], micStarting: true })
+    const starting = () => w.findAll('button[title="Microphone is starting. Click to mute"]')
+    expect(starting().length).toBeGreaterThan(0)
+    for (const b of starting()) expect(b.find('svg').classes()).toContain('animate-pulse')
+    ;(h.voice as { micStarting: boolean }).micStarting = false
+    await flushPromises()
+    expect(starting()).toHaveLength(0)
+    expect(w.findAll('button[title="Mute"]').length).toBeGreaterThan(0)
+    expect(w.find('button[title="Mute"] svg').classes()).not.toContain('animate-pulse')
+  })
+
   it('a right-click in the voice channel opens the menu for that person and channel', async () => {
     const w = await open('Moderator', {
       channelId: 'v1', status: 'connected', inRoom: true, participants: [person('me', { isYou: true }), person('ann')], remoteViews: [person('ann')],
