@@ -58,6 +58,9 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+      actions: write # upload-artifact
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -73,7 +76,7 @@ jobs:
           $env:MIST_SETUP_OLD = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
           $env:MIST_SETUP_NEW = "$env:RUNNER_TEMP/setup/Mist-Setup-0.2.0.exe"
           dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal" | Tee-Object -Variable said
-          # A skipped test also exits with 0, and must not count as tested.
+          # A skipped test also exits with 0, and must not count as tested. InstallTests has one test; count again if that changes.
           if ($LASTEXITCODE -ne 0 -or -not ($said -match '^\s*Passed: 1\s*$')) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
       # The exact 0.1.0 that passed the install test, plus its SHA-256, so @user can be
       # handed the very file GitHub tested. Both steps run only after "Install, update,
