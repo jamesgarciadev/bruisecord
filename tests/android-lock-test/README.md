@@ -17,6 +17,7 @@ One person on the phone, another on a computer with headphones, in different roo
    something from each side at least every 5 minutes, and note when it fails.
 5. Unlock, check the call is still there, and leave the channel.
 6. **Send log**, and pass on the text. It holds times, the phone model and sound levels; no names, addresses or codes.
+   Or plug the phone in again: `adb -s <phone> pull /sdcard/Android/data/com.bruisecord.locktest/files/log.txt`.
 
 **If that passes, repeat it once for 90 minutes.** Deep battery saving often starts only after half an hour or more.
 

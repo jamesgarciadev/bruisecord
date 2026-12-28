@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        log = new File(getFilesDir(), "log.txt");
+        log = new File(getExternalFilesDir(null), "log.txt"); // other apps can't read it, adb can (README)
 
         web = new WebView(this) {
             @Override
