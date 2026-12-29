@@ -179,7 +179,7 @@ public sealed class InstallTests : IAsyncLifetime
         Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
         Assert.Equal("0.2.0 known", await Open());
         await Remove("/DELETELOGIN");
-        Assert.False(Directory.Exists(Data));
+        await Until("the login is gone", () => !Directory.Exists(Data)); // the last thing the uninstaller does, once WebView2 lets go of it
 
         // A damaged Mist can't start, so it can't answer --quit either. Installing again repairs it, and it can be removed.
         Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
