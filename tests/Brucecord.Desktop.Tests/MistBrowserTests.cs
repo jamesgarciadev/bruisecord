@@ -16,6 +16,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("mist-browser-").FullName;
     private readonly List<string> _asked = [];
+    private readonly List<Uri> _opened = []; // instead of the normal browser
     private WebApplication _app = null!;
     private Uri _mist = null!, _other = null!;
 
@@ -100,8 +101,17 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await test(browser, seen);
     });
 
+    /// <summary>The address of a server that is down: a port that was free a moment ago.</summary>
+    private static string Down()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return $"localhost:{((IPEndPoint)listener.LocalEndpoint).Port}";
+    }
+
     internal static Task OnUi(Func<Task> test, int seconds = 120)
     {
+        OpensWindows.Check();
         var done = new TaskCompletionSource();
         var ui = new Thread(() =>
         {
@@ -129,7 +139,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         return System.Text.Json.JsonDocument.Parse(answer).RootElement.GetProperty("result").GetProperty("value").GetString()!;
     }
 
-    [Fact]
+    [WindowFact]
     public Task Opens_the_server_and_tells_the_page_it_is_the_app() => Run(true, async (b, seen) =>
     {
         b.Open(_mist);
@@ -137,10 +147,13 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Matches(@" MistWindows/\d+\.\d+\.\d+$", await Js(b, "navigator.userAgent"));
     });
 
-    [Fact]
+    [WindowFact]
     public Task The_window_asks_for_a_server_and_explains_a_wrong_address() => OnUi(async () =>
     {
-        using var window = new MistWindow(_folder) { StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false };
+        using var window = new MistWindow(_folder, _opened.Add)
+        {
+            StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => false, Inform = _told.Add,
+        };
         window.Show();
         var all = Below(window).ToList();
         var go = all.OfType<Button>().Single();
@@ -167,11 +180,12 @@ public sealed class MistBrowserTests : IAsyncLifetime
             g.DrawIcon(Tray.Draw(true), new Rectangle(160, 136, 16, 16));
             both.Save(icons);
         }
-        all.OfType<TextBox>().Single().Text = "localhost:1";
+        var down = Down();
+        all.OfType<TextBox>().Single().Text = down;
         go.PerformClick();
         for (var i = 0; i < 200 && !all.OfType<Label>().Any(l => l.Text.StartsWith("Can't reach")); i++) await Task.Delay(50);
-        Assert.Contains(all.OfType<Label>(), l => l.Text.StartsWith("Can't reach localhost:1"));
-        Assert.Equal("https://localhost:1/", new ServerStore(_folder).Read()!.AbsoluteUri);
+        Assert.Contains(all.OfType<Label>(), l => l.Text.StartsWith($"Can't reach {down}"));
+        Assert.Equal($"https://{down}/", new ServerStore(_folder).Read()!.AbsoluteUri);
     });
 
     // ---- the icon near the clock: with the window closed, it shows a call or the microphone is off ----
@@ -187,7 +201,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         await test(window, page, tray);
     }, question => { _asks.Add(question); return _asks.Count > 1; });
 
-    [Fact]
+    [WindowFact]
     public Task A_call_goes_on_with_the_window_closed_and_the_icon_says_so() => WithTray(async (window, page, tray) =>
     {
         Assert.Equal("Mist", tray.Text);
@@ -214,7 +228,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(_notes);
     });
 
-    [Theory]
+    [WindowTheory]
     [InlineData(false)]
     [InlineData(true)]
     public Task A_page_that_hides_its_use_of_the_microphone_loses_it(bool resists) => WithTray(async (window, page, tray) =>
@@ -232,7 +246,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal("live", await Js(page, "navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => s.getTracks()[0].readyState)"));
     });
 
-    [Fact]
+    [WindowFact]
     public Task When_a_call_ends_behind_a_closed_window_the_microphone_is_off_before_the_sign_is() => WithTray(async (window, page, tray) =>
     {
         await Say(page, "call-on");
@@ -253,7 +267,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal(["Your call ended"], _notes);
     });
 
-    [Theory]
+    [WindowTheory]
     [InlineData("obeys", true)]
     [InlineData("obeys", false)]
     [InlineData("ignores", true)]
@@ -281,7 +295,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(_notes);
     });
 
-    [Fact]
+    [WindowFact]
     public Task Mute_says_what_it_means() => WithTray(async (window, page, tray) =>
     {
         await Js(page, "void (window.got = [], window.chrome.webview.addEventListener('message', (e) => { if (e.data.type === 'mute') got.push(e.data.on) }))");
@@ -311,7 +325,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(_notes); // the window is open
     });
 
-    [Fact]
+    [WindowFact]
     public Task The_page_can_not_open_the_key_window_unseen() => WithTray(async (window, page, _) =>
     {
         window.Close();
@@ -325,7 +339,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(window.OwnedForms);
     });
 
-    [Fact]
+    [WindowFact]
     public Task A_page_can_not_refuse_to_be_left() => WithTray(async (window, page, _) =>
     {
         _asks.Add(""); // yes from now on
@@ -335,7 +349,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal("about:blank", page.Source.AbsoluteUri);
     });
 
-    [Fact]
+    [WindowFact]
     public Task A_frozen_page_is_ended_when_changing_server() => WithTray(async (window, page, tray) =>
     {
         _asks.Add(""); // yes from now on
@@ -348,7 +362,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.False(page.Visible);
     });
 
-    [Fact]
+    [WindowFact]
     public Task Questions_of_the_page_are_shown_by_the_app_with_its_address() => WithTray(async (window, page, _) =>
     {
         Assert.Equal("false", await Js(page, "confirm('Remove Fred?')"));
@@ -360,7 +374,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal(2, _asks.Count);
     });
 
-    [Theory]
+    [WindowTheory]
     [InlineData(0x112, 0xF060, true)] // the X, or Alt+F4
     [InlineData(0x10, 0, false)] // End task in Task Manager
     public Task The_X_hides_the_window_but_ending_the_task_ends_Mist(int message, int w, bool stays) => WithTray((window, _, _) =>
@@ -371,7 +385,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         return Task.CompletedTask;
     });
 
-    [Fact]
+    [WindowFact]
     public Task Windows_can_still_shut_down() => WithTray((window, _, _) =>
     {
         Assert.NotEqual(0, SendMessage(window.Handle, 0x11, 0, 0)); // "may I?"
@@ -384,7 +398,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
 
     // ---- push-to-talk: the page may ask for the window and say that a call is on, nothing else ----
 
-    [Fact]
+    [WindowFact]
     public Task The_page_can_not_choose_the_key() => WithKeys(async (window, page, keys) =>
     {
         await Js(page, "window.chrome.webview.postMessage('call-on')");
@@ -399,7 +413,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(window.OwnedForms);
     });
 
-    [Fact]
+    [WindowFact]
     public Task The_key_is_only_looked_at_during_a_call() => WithKeys(async (window, page, keys) =>
     {
         await Task.Delay(300);
@@ -420,7 +434,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(keys.Asked);
     });
 
-    [Fact]
+    [WindowFact]
     public Task Held_and_released_reach_the_page_and_held_is_repeated() => WithKeys(async (_, page, keys) =>
     {
         await Js(page, "void (window.got = [], window.chrome.webview.addEventListener('message', (e) => got.push([Math.round(performance.now()), JSON.stringify(e.data)])))");
@@ -441,7 +455,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.InRange(int.Parse(await Js(page, "Math.max(...got.slice(1).map((g, i) => g[0] - got[i][0]))")), 100, 600);
     });
 
-    [Fact]
+    [WindowFact]
     public Task Only_a_click_in_the_window_of_the_app_saves_a_key() => WithKeys(async (window, page, _) =>
     {
         for (var i = 0; i < 3; i++) await Js(page, "window.chrome.webview.postMessage('key-window')");
@@ -481,7 +495,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         new ServerStore(_folder).Write(_mist);
         File.WriteAllText(Path.Combine(_folder, "push-to-talk.txt"), "F24");
         var keys = new FakeKeys();
-        using var window = new MistWindow(_folder, new CoreWebView2EnvironmentOptions("--mute-audio --ignore-certificate-errors"),
+        using var window = new MistWindow(_folder, _opened.Add, new CoreWebView2EnvironmentOptions("--mute-audio --ignore-certificate-errors"),
             key => { keys.Asked.Add(key); return keys.Down; })
         {
             StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true,
@@ -498,7 +512,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
     private Task InCall(Func<MistWindow, WebView2, Task> test, Func<string, bool>? confirm = null) => OnUi(async () =>
     {
         new ServerStore(_folder).Write(_mist);
-        using var window = new MistWindow(_folder, new CoreWebView2EnvironmentOptions("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors"))
+        using var window = new MistWindow(_folder, _opened.Add, new CoreWebView2EnvironmentOptions("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors"))
         {
             StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = confirm ?? (_ => true), Inform = _told.Add,
         };
@@ -528,7 +542,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
 
     internal static string Shown(Control window) => string.Join(" | ", Below(window).Where(c => c.Visible && c is Label).Select(c => c.Text));
 
-    [Theory]
+    [WindowTheory]
     [InlineData("/moved", true, "another server")]
     [InlineData("/file", true, "")]
     [InlineData("/gone", false, "Can't reach")]
@@ -543,7 +557,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Contains(message, Shown(window));
     });
 
-    [Theory]
+    [WindowTheory]
     [InlineData("chrome://crash", false)]
     [InlineData("chrome://gpucrash", true)]
     public Task A_crash_of_the_page_is_not_mistaken_for_one_of_a_helper(string which, bool stays) => InCall(async (window, view) =>
@@ -556,7 +570,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Contains(stays ? "" : "stopped working", Shown(window));
     });
 
-    [Theory]
+    [WindowTheory]
     [InlineData("Reload…")]
     [InlineData("Change server…")]
     public async Task The_menu_asks_before_it_ends_a_call(string item)
@@ -577,7 +591,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         }, question => { questions.Add(question); return answer; });
     }
 
-    [Fact]
+    [WindowFact]
     public Task Reloading_stays_on_the_same_page() => InCall(async (window, view) =>
     {
         await Js(view, "void history.pushState({}, '', '/guild/1')");
@@ -588,7 +602,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.True(view.Visible);
     });
 
-    [Fact]
+    [WindowFact]
     public Task A_page_that_never_finishes_loading_is_shown_while_it_runs() => InCall(async (_, view) =>
     {
         view.Visible = false;
@@ -600,7 +614,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
 
     internal static IEnumerable<Control> Below(Control c) => c.Controls.Cast<Control>().SelectMany(x => Below(x).Prepend(x));
 
-    [Fact]
+    [WindowFact]
     public Task A_wrong_certificate_is_refused_with_a_clear_message() => Run(false, async (b, seen) =>
     {
         b.Open(_mist);
@@ -608,14 +622,15 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.False(Asked(_mist)); // it never got as far as asking for the page
     });
 
-    [Fact]
+    [WindowFact]
     public Task A_server_that_is_down_is_explained() => Run(true, async (b, seen) =>
     {
-        b.Open(new Uri("https://localhost:1/"));
-        Assert.Contains("Can't reach localhost:1", await seen.Result());
+        var down = Down();
+        b.Open(new Uri($"https://{down}/"));
+        Assert.Contains($"Can't reach {down}", await seen.Result());
     });
 
-    [Fact]
+    [WindowFact]
     public Task The_page_can_not_go_anywhere_else() => Run(true, async (b, seen) =>
     {
         b.Open(_mist);
@@ -634,7 +649,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.All(seen.Outside, link => Assert.StartsWith("https://", link));
     });
 
-    [Fact]
+    [WindowFact]
     public Task A_server_that_sends_you_elsewhere_is_not_followed() => Run(true, async (b, seen) =>
     {
         b.Open(new Uri(_mist, "/moved"));
@@ -644,7 +659,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Empty(seen.Outside);
     });
 
-    [Fact]
+    [WindowFact]
     public Task Only_the_microphone_is_allowed() => Run(true, async (b, seen) =>
     {
         b.Open(_mist);
@@ -655,7 +670,7 @@ public sealed class MistBrowserTests : IAsyncLifetime
         Assert.Equal("1", await Js(b, "new Promise((ok) => navigator.geolocation.getCurrentPosition(() => ok('allowed'), (e) => ok(e.code)))"));
     });
 
-    [Fact]
+    [WindowFact]
     public Task Changing_server_ends_the_page_but_keeps_its_login() => Run(true, async (b, seen) =>
     {
         b.Open(_mist);

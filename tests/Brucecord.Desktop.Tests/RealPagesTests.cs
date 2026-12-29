@@ -7,12 +7,15 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Brucecord.Desktop.Tests;
 
-/// <summary>Skipped unless MIST_TEST_COPY=1, because it needs the test copy with an EMPTY database.</summary>
+/// <summary>
+/// Skipped unless MIST_TEST_COPY=1. It needs the test copy with an EMPTY database, and opens windows, so ask the user of
+/// the PC first.
+/// </summary>
 public sealed class TestCopyFactAttribute : FactAttribute
 {
     public TestCopyFactAttribute()
     {
-        if (Environment.GetEnvironmentVariable("MIST_TEST_COPY") != "1") Skip = "Needs `bash deploy/test-env.sh up <commit>` and MIST_TEST_COPY=1.";
+        if (!OpensWindows.TestCopy) Skip = "Needs `bash deploy/test-env.sh up <commit>` and MIST_TEST_COPY=1.";
     }
 }
 
@@ -26,7 +29,7 @@ public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
     private static readonly CoreWebView2EnvironmentOptions Options = // the test copy makes its own certificate
         new("--mute-audio --use-fake-device-for-media-stream --ignore-certificate-errors");
 
-    private static MistWindow Window(string folder, Func<Keys, bool>? isDown = null) => new(folder, Options, isDown)
+    private static MistWindow Window(string folder, Func<Keys, bool>? isDown = null) => new(folder, _ => { }, Options, isDown)
     {
         StartPosition = FormStartPosition.Manual, Location = new(-30000, -30000), ShowInTaskbar = false, Confirm = _ => true, Inform = _ => { },
     };

@@ -19,8 +19,7 @@ public sealed class ThrowawayMachineFactAttribute : FactAttribute
 {
     public ThrowawayMachineFactAttribute()
     {
-        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted"
-            || Environment.GetEnvironmentVariable("MIST_SETUP_OLD") is null) Skip = "Only on a throwaway machine of GitHub.";
+        if (!OpensWindows.OnGitHub || Environment.GetEnvironmentVariable("MIST_SETUP_OLD") is null) Skip = "Only on a throwaway machine of GitHub.";
     }
 }
 

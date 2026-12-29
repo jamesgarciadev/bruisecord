@@ -15,7 +15,8 @@ internal static class Program
         using var only = new OnlyOne(Name);
         if (!only.First) return 0;
         ApplicationConfiguration.Initialize();
-        using var window = new MistWindow(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mist"));
+        using var window = new MistWindow(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mist"),
+            link => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })?.Dispose());
         using var tray = new Tray(window);
         _ = window.Handle; // so that it can be reached from the other thread
         only.WhenAsked(() => window.BeginInvoke(window.Open), () => window.BeginInvoke(() =>

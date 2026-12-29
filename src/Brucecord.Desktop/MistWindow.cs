@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 
 namespace Brucecord.Desktop;
@@ -12,7 +11,7 @@ public class MistWindow : Form
     private readonly string _folder;
     private readonly ServerStore _store;
     private readonly CoreWebView2EnvironmentOptions? _options;
-    private readonly MistBrowser _browser = new(link => Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true })?.Dispose());
+    private readonly MistBrowser _browser;
     private readonly TextBox _address = new() { Width = 420, BackColor = Field, ForeColor = Text1, BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Address of the server" };
     private readonly Label _title = Line(16), _hint = Line(10), _problem = Line(10);
     private readonly Button _go = new() { AutoSize = true, Padding = new Padding(12, 4, 12, 4), BackColor = Color.FromArgb(0x58, 0x65, 0xf2), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
@@ -27,12 +26,14 @@ public class MistWindow : Form
     private bool _page, _saysCall, _quitting, _hadCall, _left;
 
     /// <param name="folder">The user's own data: the address, logins and the device cookie. Updates must leave it alone.</param>
+    /// <param name="openOutside">Opens a link in the normal browser. Not optional, so that a test can't do it by accident.</param>
     /// <param name="options">For tests.</param>
     /// <param name="isDown">For tests.</param>
     /// <param name="startWithWindows">For tests.</param>
-    public MistWindow(string folder, CoreWebView2EnvironmentOptions? options = null, Func<Keys, bool>? isDown = null, StartWithWindows? startWithWindows = null)
+    public MistWindow(string folder, Action<Uri> openOutside, CoreWebView2EnvironmentOptions? options = null, Func<Keys, bool>? isDown = null, StartWithWindows? startWithWindows = null)
     {
         startWithWindows ??= new StartWithWindows();
+        _browser = new MistBrowser(openOutside);
         _options = options;
         _folder = folder;
         _store = new ServerStore(folder);
