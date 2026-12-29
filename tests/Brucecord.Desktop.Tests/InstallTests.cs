@@ -13,7 +13,7 @@ namespace Brucecord.Desktop.Tests;
 
 /// <summary>
 /// Only on the throwaway machines of GitHub: it installs programs and trusts a certificate. MIST_SETUP_OLD and
-/// MIST_SETUP_NEW are two installers, versions 0.1.0 and 0.2.0.
+/// MIST_SETUP_NEW are two installers, versions 0.1.1 and 0.2.0.
 /// </summary>
 public sealed class ThrowawayMachineFactAttribute : FactAttribute
 {
@@ -82,9 +82,12 @@ public sealed class InstallTests : IAsyncLifetime
     private static Task<int> Setup(string which) =>
         Start(Environment.GetEnvironmentVariable(which)!, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $"/LOG={Path.Combine(Path.GetTempPath(), which + ".log")}");
 
-    private static async Task Remove(params string[] more)
+    private static Task Remove(string? more = null) =>
+        Remove(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", .. more is null ? [] : new[] { more }]);
+
+    private static async Task Remove(string[] arguments)
     {
-        Assert.Equal(0, await Start(Path.Combine(Installed, "unins000.exe"), ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", .. more]));
+        Assert.Equal(0, await Start(Path.Combine(Installed, "unins000.exe"), arguments));
         await Until("the program is gone", () => !Directory.Exists(Installed)); // the uninstaller finishes in a copy of itself
         Assert.False(File.Exists(Shortcut));
         using var entry = Registry.CurrentUser.OpenSubKey(Uninstall);
@@ -136,14 +139,14 @@ public sealed class InstallTests : IAsyncLifetime
         var server = await Serve();
 
         Assert.Equal(0, await Setup("MIST_SETUP_OLD"));
-        Assert.Equal("0.1.0", Version());
+        Assert.Equal("0.1.1", Version());
         Assert.True(File.Exists(Shortcut));
         Assert.Null(StartsWithWindows());
         Assert.False(Directory.Exists(Data));
 
         new ServerStore(Data).Write(server);
         File.WriteAllText(Path.Combine(Data, "told-still-running.txt"), "");
-        Assert.Equal("0.1.0 new", await Open());
+        Assert.Equal("0.1.1 new", await Open());
 
         // Over a running Mist, whose window is closed: only the icon near the clock is left.
         PostMessage(Running().Single().MainWindowHandle, 0x112, 0xF060, 0); // the X; CloseMainWindow is like End task and really ends it
@@ -181,6 +184,25 @@ public sealed class InstallTests : IAsyncLifetime
         await Remove("/DELETELOGIN");
         await Until("the login is gone", () => !Directory.Exists(Data)); // the last thing the uninstaller does, once WebView2 lets go of it
 
+        // Something keeps a file of the login open: Mist is still removed, and it says that the login is still there.
+        Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
+        new ServerStore(Data).Write(server);
+        var log = Path.Combine(Path.GetTempPath(), "MIST_SETUP_REMOVE.log");
+        using (File.Open(Path.Combine(Data, "server.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var removing = Remove(["/VERYSILENT", "/NORESTART", $"/LOG={log}", "/DELETELOGIN"]);
+            nint message = 0;
+            await Until("the uninstaller says so", () => (message = UninstallerMessage()) != 0);
+            PostMessage(message, 0x10, 0, 0); // OK
+            await removing;
+            await Until("the message is gone", () => UninstallerMessage() == 0);
+            Assert.True(File.Exists(Path.Combine(Data, "server.txt")));
+        }
+        var said = File.ReadAllText(log);
+        Assert.Contains("your saved login is still on this PC", said);
+        Assert.Contains(Data, said);
+        Directory.Delete(Data, true);
+
         // A damaged Mist can't start, so it can't answer --quit either. Installing again repairs it, and it can be removed.
         Assert.Equal(0, await Setup("MIST_SETUP_NEW"));
         foreach (var needed in new[] { "Mist.dll", "hostfxr.dll", "System.Windows.Forms.dll" })
@@ -204,6 +226,23 @@ public sealed class InstallTests : IAsyncLifetime
         PostMessage(FindWindow("#32770", "Mist"), 0x111, button, 0);
     }
 
+    /// <summary>A message box of the uninstaller, or 0. In these tests it shows no others.</summary>
+    private static nint UninstallerMessage()
+    {
+        for (nint window = 0; (window = FindWindowEx(0, window, "#32770", null)) != 0;)
+        {
+            var title = new char[100];
+            if (IsWindowVisible(window) && new string(title, 0, GetWindowText(window, title, title.Length)).Contains("Uninstall")) return window;
+        }
+        return 0;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindowEx(nint parent, nint after, string kind, string? title);
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint window, [Out] char[] text, int length);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode)]
     private static extern nint FindWindow(string kind, string title);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]

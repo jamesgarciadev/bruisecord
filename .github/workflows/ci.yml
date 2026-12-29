@@ -59,8 +59,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
-      contents: read # checkout
-      actions: write # upload-artifact
+      contents: read # checkout; upload-artifact has a token of its own
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -69,35 +68,35 @@ jobs:
       - name: Build two versions
         shell: pwsh
         run: |
-          foreach ($v in '0.1.0', '0.2.0') { ./src/Brucecord.Desktop/installer/build.ps1 -Version $v -Output "$env:RUNNER_TEMP/setup" }
+          foreach ($v in '0.1.1', '0.2.0') { ./src/Brucecord.Desktop/installer/build.ps1 -Version $v -Output "$env:RUNNER_TEMP/setup" }
       - name: Install, update, remove
         shell: pwsh
         run: |
-          $env:MIST_SETUP_OLD = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
+          $env:MIST_SETUP_OLD = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.1.exe"
           $env:MIST_SETUP_NEW = "$env:RUNNER_TEMP/setup/Mist-Setup-0.2.0.exe"
           dotnet test tests/Brucecord.Desktop.Tests -c Release --filter InstallTests --logger "console;verbosity=normal" | Tee-Object -Variable said
           # A skipped test also exits with 0, and must not count as tested. InstallTests has one test; count again if that changes.
           if ($LASTEXITCODE -ne 0 -or -not ($said -match '^\s*Passed: 1\s*$')) { Get-Content "$env:TEMP/MIST_SETUP_*.log" -Tail 60; exit 1 }
-      # The exact 0.1.0 that passed the install test, plus its SHA-256, so @user can be
+      # The exact 0.1.1 that passed the install test, plus its SHA-256, so @user can be
       # handed the very file GitHub tested. Both steps run only after "Install, update,
       # remove" succeeds: that step exits 1 on any test failure, which skips them, so an
       # untested installer can never be saved or downloaded.
       - name: Hash the tested installer
         shell: pwsh
         run: |
-          $exe = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.0.exe"
+          $exe = "$env:RUNNER_TEMP/setup/Mist-Setup-0.1.1.exe"
           if (-not (Test-Path $exe)) { Write-Host "::error::tested installer not found: $exe"; exit 1 }
           $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
-          "$hash  Mist-Setup-0.1.0.exe" | Set-Content -Encoding ascii "$exe.sha256"
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Tested installer`n`n- File: Mist-Setup-0.1.0.exe`n- SHA-256: $hash"
-          Write-Host "Mist-Setup-0.1.0.exe SHA-256: $hash"
+          "$hash  Mist-Setup-0.1.1.exe" | Set-Content -Encoding ascii "$exe.sha256"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Tested installer`n`n- File: Mist-Setup-0.1.1.exe`n- SHA-256: $hash"
+          Write-Host "Mist-Setup-0.1.1.exe SHA-256: $hash"
       - name: Upload the tested installer
         uses: actions/upload-artifact@v4
         with:
-          name: Mist-Setup-0.1.0-tested
+          name: Mist-Setup-0.1.1-tested
           path: |
-            ${{ runner.temp }}/setup/Mist-Setup-0.1.0.exe
-            ${{ runner.temp }}/setup/Mist-Setup-0.1.0.exe.sha256
+            ${{ runner.temp }}/setup/Mist-Setup-0.1.1.exe
+            ${{ runner.temp }}/setup/Mist-Setup-0.1.1.exe.sha256
           if-no-files-found: error
 
   rust:
