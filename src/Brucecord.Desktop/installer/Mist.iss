@@ -109,7 +109,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Data: String;
+  Data, Left: String;
   I: Integer;
 begin
   Data := ExpandConstant('{localappdata}\Mist');
@@ -127,8 +127,9 @@ begin
       Exit;
     Sleep(250);
   end;
-  SuppressibleMsgBox('Mist is removed, but your saved login is still on this PC, because something is using its files.' + #13#10#13#10 +
+  Left := 'Mist is removed, but your saved login is still on this PC, because something is using its files.' + #13#10#13#10 +
     'Restart the PC, then delete this folder:' + #13#10 + Data + #13#10#13#10 +
-    'The Owner can also remove this device in Mist, under People & devices. The saved login is then useless, even if the folder stays.',
-    mbError, MB_OK, IDOK);
+    'The Owner can also remove this device in Mist, under People & devices. The saved login is then useless, even if the folder stays.';
+  Log(Left);
+  SuppressibleMsgBox(Left, mbError, MB_OK, IDOK);
 end;
