@@ -100,6 +100,16 @@ describe('the list', () => {
     expect(store.find('g')?.last?.content).toBe('m2')
   })
 
+  it('keeps a group that you were removed from and added to again meanwhile', async () => {
+    store.updated(group(1))
+    h.waiting = []
+    void store.load() // read while you were out
+    store.removed('g', 2)
+    store.updated(group(3))
+    await answer()
+    expect(store.find('g')).not.toBeNull()
+  })
+
   it('drops what is gone, but not a private one without messages that is open', async () => {
     store.updated(group(1))
     store.updated(group(0, null, { id: 'p', kind: 'private' }))
