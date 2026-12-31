@@ -6,7 +6,7 @@ using Brucecord.Domain;
 namespace Brucecord.Application.Guilds;
 
 public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, GuildService guilds,
-    IModerationRepository moderation, UserLocks locks)
+    IModerationRepository moderation, UserLocks locks, StatusService status)
 {
     // URL-safe, unambiguous alphabet (§5.5: string(8))
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -67,8 +67,8 @@ public class InviteService(IGuildsRepository repo, IRealtimeGateway gateway, Gui
 
         var user = await repo.FindUserAsync(actorId, ct) ?? throw new AppException(404, "User not found.");
         member.User = user;
-        var dto = member.ToDto("Online");
-        await gateway.MemberAddedAsync(guildId, dto);
+        MemberDto dto = null!;
+        await status.TellShownAsync(actorId, shown => gateway.MemberAddedAsync(guildId, dto = member.ToDto(shown)));
 
         // Personal event to the joiner (§8.2 guild.joined): guild + its channels, so every
         // open tab of the joiner hydrates the sidebar without a page refresh.

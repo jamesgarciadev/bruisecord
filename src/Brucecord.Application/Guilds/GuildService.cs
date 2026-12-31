@@ -90,7 +90,7 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
         var members = await repo.ListMembersAsync(guildId, ct);
         var presences = await presence.GetManyAsync(members.Select(m => m.UserId).ToList(), ct);
         return members
-            .Select(m => m.ToDto(presences.TryGetValue(m.UserId, out var p) ? PresenceService.Compute(p) : "Offline"))
+            .Select(m => m.ToDto(PresenceService.Compute(presences.GetValueOrDefault(m.UserId), m.User.Status)))
             .OrderByDescending(m => m.Presence != "Offline")
             .ThenBy(m => m.Nickname ?? m.DisplayName ?? m.Username, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -102,7 +102,7 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
         var friends = await repo.ListFriendsAsync(userId, ct);
         var presences = await presence.GetManyAsync(friends.Select(f => f.Id).ToList(), ct);
         return friends.Select(f => new FriendDto(f.Id, f.Username, f.DisplayName, f.AvatarKey,
-            PresenceService.Compute(presences.GetValueOrDefault(f.Id)))).ToList();
+            PresenceService.Compute(presences.GetValueOrDefault(f.Id), f.Status))).ToList();
     }
 
     // --- helpers ---

@@ -26,6 +26,8 @@ export type GatewayEvents = {
   'channel.updated': import('@/lib/api').ChannelDto
   'channel.deleted': { id: string; guildId: string }
   'presence.updated': { userId: string; presence: string; customStatusText: string | null }
+  /** The status we chose, in this or another window. Nobody else gets it. */
+  'user.status.updated': { status: string }
   'voice.state.updated': import('@/lib/api').VoiceStateDto
   'message.created': import('@/lib/api').MessageDto
   'message.updated': import('@/lib/api').MessageDto
@@ -98,8 +100,11 @@ export function onGatewayEvent<K extends keyof GatewayEvents>(
 
 /** §8.1 client→server methods (Phase 1 subset). */
 export const gateway = {
-  presenceUpdate: (status: string, customStatusText?: string | null) =>
-    connection?.invoke('PresenceUpdate', status, customStatusText ?? null),
+  /** 'Online' | 'DoNotDisturb' | 'Invisible'. Fails without a connection, unlike the others here: someone is waiting for it. */
+  presenceUpdate: async (status: string): Promise<void> => {
+    if (!connection) throw new Error('Not connected')
+    await connection.invoke('PresenceUpdate', status, null)
+  },
   presenceActivity: (idle: boolean) => connection?.invoke('PresenceActivity', idle),
   heartbeat: () => connection?.invoke('Heartbeat'),
   /** §8.1 voice.state.update — channelId null = leave. Idempotent: the voice store's 30 s

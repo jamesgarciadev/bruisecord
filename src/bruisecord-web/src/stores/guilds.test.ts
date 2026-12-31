@@ -81,6 +81,15 @@ describe('member events only touch their own server', () => {
     expect(guilds.memberCount('g2')).toBe(2)
   })
 
+  it('someone coming back shows the status they have now, not the one from before', async () => {
+    const guilds = await start()
+    send('presence.updated', { userId: 'ann', presence: 'Online', customStatusText: null })
+    send('guild.member.removed', member('g1', 'ann'))
+    send('guild.member.added', member('g1', 'ann', { presence: 'DoNotDisturb' }))
+    expect(guilds.membersWithPresence('g1').find((m) => m.userId === 'ann')!.presence).toBe('DoNotDisturb')
+    expect(guilds.presence.ann!.presence).toBe('DoNotDisturb') // the friends list uses this
+  })
+
   it('someone leaving', async () => {
     const guilds = await start()
     send('guild.member.removed', member('g1', 'ann'))

@@ -17,7 +17,7 @@ namespace Brucecord.Application.Auth;
 ///    remove memberships, messages, invites, soundboard uploads and refresh tokens.
 /// </summary>
 public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice, IOpenConnections connections,
-    IMessageRepository messages, ConversationService conversations)
+    IMessageRepository messages, ConversationService conversations, PresenceService presence)
 {
     /// <summary>Updates profile fields. Display name: trimmed; empty → null (initials fallback); 2–32 chars.</summary>
     public async Task<PublicUser> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
@@ -104,7 +104,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
                 guild.OwnerId = successor.UserId;
                 await repo.SaveChangesAsync(ct);
                 await gateway.GuildUpdatedAsync(guild.ToDto());
-                await gateway.MemberUpdatedAsync(guild.Id, successor.ToDto("Online"));
+                await gateway.MemberUpdatedAsync(guild.Id, successor.ToDto(await presence.ShownAsync(successor.UserId, successor.User.Status)));
             }
             else
             {

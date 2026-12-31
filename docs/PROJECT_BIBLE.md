@@ -391,8 +391,12 @@ getUserMedia → MediaStreamSource → GainNode(input volume) → AnalyserNode(l
 - Self-muting the mic does **not** block soundboard (matches Discord behavior).
 
 ### 6.9 Presence
-- Computed presence: `Offline` if no gateway session; otherwise `UserStatus` (Invisible → shown as Offline to others).
-- Auto-idle after 10 min of no input (client reports).
+- **Two sources.** The status someone chose is saved in `Users.Status`: it belongs to the account, so it is the same in all their windows and stays after a restart, until they choose again. Memory keeps only whether they are connected and whether they are idle.
+- **What others see** (`PresenceService.Compute`): not connected or Invisible → `Offline`; Do Not Disturb → `DoNotDisturb`; otherwise `Idle` or `Online`.
+- **To choose:** `Online`, `DoNotDisturb` or `Invisible`, by exactly these names; anything else is refused. The page offers Online and Do Not Disturb, in the menu on your own avatar and name. It shows a change when the server confirms it, not before.
+- **Idle** is reported by the client (planned: after 10 min of no input; the page doesn't report it yet). It never changes what someone chose, so it doesn't show during Do Not Disturb or Invisible. Choosing Online ends it, and so does closing the last window.
+- Every change happens under a lock per account, together with its notices, and each notice says what is true at that moment. Otherwise the "Offline" of an old connection can arrive after the "Online" of a reload.
+- Do Not Disturb silences calls; see `docs/messages-design.md`, section 3.
 - Member list groups: **Online — N**, **Offline — N**, sorted by display name.
 
 ---
@@ -499,7 +503,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | Method | Payload | Notes |
 |---|---|---|
 | `voice.state.update` | `{ channelId \| null, selfMute, selfDeaf, selfVideo, selfStream }` | `channelId: null` = leave |
-| `presence.update` | `{ status, customStatusText? }` | |
+| `presence.update` | `{ status, customStatusText? }` | §6.9; an error if it wasn't saved. The text is ignored until it has a screen and a limit |
 | `presence.activity` | `{ idle: bool }` | Auto-idle |
 | `typing.start` | `{ channelId }` | Text only, throttled 8 s |
 | `soundboard.play` | `{ soundId }` | Validated server-side (rules §6.8) |
@@ -518,7 +522,8 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
 | `lockin.updated` | `{ channelId, groups[] }`: every Shared Lock In group in that channel, each `{ id, starterId, people[{ userId, state, away }] }`, `state` being `joined`, `invited` or `declined`, `away` while a dropped person's place is held | Guild |
 | `lockin.invited` | `{ channelId, groupId, fromUserId }` | Target user |
-| `presence.updated` | `{ userId, presence, customStatusText }` | Shared guilds |
+| `presence.updated` | `{ userId, presence, customStatusText }`: what others see (§6.9), so Invisible is `Offline` | Shared guilds |
+| `user.status.updated` | `{ status }`: what they chose. After a change, and once after every `ready`, because a change made while `ready` was being built would be missing from it | All windows of that user after a change; only the new one after `ready`. Nobody else |
 | `message.created` / `message.updated` / `message.deleted` | Message | Channel viewers |
 | `typing.started` | `{ channelId, userId }` | Channel |
 | `soundboard.played` | `{ userId, soundId, channelId }` | Voice channel |

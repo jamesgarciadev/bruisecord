@@ -1,23 +1,22 @@
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Guilds;
 
-/// <summary>§6.9: presence = Offline when no gateway session, else the user's chosen status (Invisible shows as Offline to others).</summary>
+/// <summary>
+/// What others see of someone (bible 6.9): the status they chose, which the database keeps, together with what only the memory
+/// knows, connected and idle. To change any of it, use <see cref="StatusService"/>.
+/// </summary>
 public class PresenceService(IPresenceStore store)
 {
-    public Task ConnectAsync(Guid userId, CancellationToken ct = default) => store.ConnectAsync(userId);
-    public Task<bool> DisconnectAsync(Guid userId, CancellationToken ct = default) => store.DisconnectAsync(userId);
+    private readonly UserLocks _locks = new(); // of our own; here because this lives as long as the server
 
-    public async Task SetStatusAsync(Guid userId, UserStatus status, string? customStatusText, CancellationToken ct = default)
-        => await store.SetStatusAsync(userId, status, customStatusText, ct);
+    /// <summary>One change per account at a time, with its notices. Never take a conversation's lock while holding it.</summary>
+    public Task<IDisposable> LockAsync(Guid userId) => _locks.AcquireAsync(userId);
 
-    /// <summary>§6.1 client-reported auto-idle: Idle in, back to Online out (never clobbers DND).</summary>
-    public async Task SetIdleAsync(Guid userId, bool idle, CancellationToken ct = default)
-    {
-        var current = await store.GetAsync(userId, ct);
-        if (current is null || !current.Connected || current.Status == UserStatus.DoNotDisturb || current.Status == UserStatus.Invisible) return;
-        await store.SetStatusAsync(userId, idle ? UserStatus.Idle : UserStatus.Online, current.CustomStatusText, ct);
-    }
+    public Task ConnectAsync(Guid userId) => store.ConnectAsync(userId);
+    public Task<bool> DisconnectAsync(Guid userId) => store.DisconnectAsync(userId);
+    public Task SetIdleAsync(Guid userId, bool idle) => store.SetIdleAsync(userId, idle);
 
     public async Task<Dictionary<Guid, PresenceSnapshot>> GetManyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default)
     {
@@ -25,10 +24,14 @@ public class PresenceService(IPresenceStore store)
         return list.ToDictionary(p => p.UserId);
     }
 
-    public static string Compute(PresenceSnapshot? snapshot) => snapshot switch
+    /// <param name="chosen">As saved.</param>
+    public async Task<string> ShownAsync(Guid userId, UserStatus chosen) => Compute((await GetManyAsync([userId])).GetValueOrDefault(userId), chosen);
+
+    public static string Compute(PresenceSnapshot? now, UserStatus chosen) => (now, chosen) switch
     {
-        { Connected: true, Status: UserStatus.Invisible } => "Offline",
-        { Connected: true } => snapshot.Status.ToString(),
-        _ => "Offline",
+        (not { Connected: true }, _) or (_, UserStatus.Invisible) => nameof(Presence.Offline),
+        (_, UserStatus.DoNotDisturb) => nameof(Presence.DoNotDisturb),
+        ({ Idle: true }, _) => nameof(Presence.Idle),
+        _ => nameof(Presence.Online),
     };
 }

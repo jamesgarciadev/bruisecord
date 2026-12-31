@@ -23,9 +23,8 @@ public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoi
             ? new List<GuildMember>()
             : await repo.ListMembersForGuildsAsync(guildIds, ct);
 
-        var userIds = members.Select(m => m.UserId).Distinct().ToList();
-        if (!userIds.Contains(userId)) userIds.Add(userId);
-        var presenceMap = await presence.GetManyAsync(userIds, ct);
+        var statuses = members.Select(m => m.User).Append(user).DistinctBy(u => u.Id).ToDictionary(u => u.Id, u => u.Status);
+        var presenceMap = await presence.GetManyAsync(statuses.Keys, ct);
         var voiceStateList = await voiceStates.GetManyAsync(
             [.. guildIds.Select(id => new Place(id, null)), .. (await rooms.ListConversationsAsync(userId, ct)).Select(id => new Place(null, id))], ct);
 
@@ -34,8 +33,7 @@ public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoi
             guilds.Select(g => g.ToDto()).ToList(),
             channels.Select(c => c.ToDto()).OrderBy(c => c.Type).ThenBy(c => c.Position).ToList(),
             voiceStateList,
-            userIds.Select(id => new PresenceDto(id, PresenceService.Compute(presenceMap.TryGetValue(id, out var p) ? p : null),
-                presenceMap.TryGetValue(id, out var pp) ? pp.CustomStatusText : null)).ToList(),
+            statuses.Select(s => new PresenceDto(s.Key, PresenceService.Compute(presenceMap.GetValueOrDefault(s.Key), s.Value), null)).ToList(),
             await lockIn.ListForGuildsAsync(guildIds),
             await calls.ListForAsync(userId)); // last, so that the time left is right
     }

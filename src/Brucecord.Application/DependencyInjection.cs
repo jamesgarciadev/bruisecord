@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<MessageService>();
         services.AddScoped<ConversationService>();
         services.AddSingleton<PresenceService>();
+        services.AddScoped<StatusService>();
         services.AddScoped<ReadyService>();
         return services;
     }

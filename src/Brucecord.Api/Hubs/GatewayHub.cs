@@ -19,9 +19,8 @@ namespace Brucecord.Api.Hubs;
 public class GatewayHub(
     ReadyService ready,
     GuildService guilds,
-    PresenceService presence,
+    StatusService status,
     VoiceStateService voiceStates,
-    CallService calls,
     UserConnections connections,
     IDeviceRepository devices,
     IOptions<PairingOptions> pairing,
@@ -47,7 +46,7 @@ public class GatewayHub(
         foreach (var gid in guildIds.Except(await guilds.GetGuildIdsAsync(uid)))
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"guild:{gid}");
 
-        await presence.ConnectAsync(uid);
+        await status.ConnectAsync(uid);
         // After ConnectAsync, because closing always runs its counterpart.
         if ((device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id)) || !await devices.IsLoginValidAsync(uid, LoginTime.Read(Context.User?.FindFirst(LoginTime.Claim)?.Value)))
         {
@@ -59,8 +58,8 @@ public class GatewayHub(
         var snapshot = await ready.BuildAsync(uid);
         await Clients.Caller.SendAsync("ready", snapshot);
 
-        // Tell guild-mates this user came online
-        await AnnouncePresenceAsync(uid, snapshot.User.Status, snapshot.User.CustomStatusText);
+        // Then this window's own status, which may have changed meanwhile, and the others hear that they came online.
+        await status.WelcomeAsync(uid, now => Clients.Caller.SendAsync("user.status.updated", now));
         logger.LogInformation("Gateway connected: {User} ({Conn})", uid, Context.ConnectionId);
     }
 
@@ -69,38 +68,27 @@ public class GatewayHub(
         connections.Remove(Context.ConnectionId);
         var uid = UserId;
         logger.LogInformation("Gateway disconnected: {User} ({Conn})", uid, Context.ConnectionId);
-        var wentOffline = await presence.DisconnectAsync(uid);
-        if (wentOffline)
-        {
-            var guildIds = await guilds.GetGuildIdsAsync(uid);
-            foreach (var gid in guildIds)
-                await Clients.Group($"guild:{gid}").SendAsync("presence.updated",
-                    new PresenceDto(uid, "Offline", null));
-        }
+        await status.DisconnectAsync(uid);
         await base.OnDisconnectedAsync(exception);
     }
 
     // ---- §8.1 client → server (Phase 1 subset) ----
 
-    /// <summary>presence.update { status, customStatusText? }</summary>
-    public async Task PresenceUpdate(string status, string? customStatusText)
+    /// <summary>presence.update { status, customStatusText? }. The text is ignored: it has no screen and no limit yet.</summary>
+    public async Task PresenceUpdate(string chosen, string? customStatusText)
     {
-        if (!Enum.TryParse<Domain.UserStatus>(status, ignoreCase: true, out var parsed))
-            throw new HubException($"invalid status '{status}'");
-        await presence.SetStatusAsync(UserId, parsed, customStatusText);
-        await AnnouncePresenceAsync(UserId, status, customStatusText);
-        await calls.RefreshAsync(UserId); // Do Not Disturb also silences a call that is ringing already
+        try
+        {
+            await status.ChooseAsync(UserId, chosen);
+        }
+        catch (AppException ex)
+        {
+            throw new HubException(ex.Message);
+        }
     }
 
     /// <summary>presence.activity { idle }</summary>
-    public async Task PresenceActivity(bool idle)
-    {
-        var uid = UserId;
-        await presence.SetIdleAsync(uid, idle);
-        // What it is now, not what was asked for: idle changes nothing for Do Not Disturb and Invisible.
-        var now = (await presence.GetManyAsync([uid])).GetValueOrDefault(uid);
-        await AnnouncePresenceAsync(uid, PresenceService.Compute(now), now?.CustomStatusText);
-    }
+    public Task PresenceActivity(bool idle) => status.SetIdleAsync(UserId, idle);
 
     /// <summary>heartbeat {} — client every 15 s; connection liveness is SignalR's job, this just acks.</summary>
     public Task Heartbeat() => Task.CompletedTask;
@@ -125,13 +113,4 @@ public class GatewayHub(
     // Typing/soundboard (§6.8) hub methods land in Phase 3/4 — clients must not call them yet.
     // Voice state is deliberately NOT cleared on disconnect: SignalR reconnects are transient,
     // ghosts are reaped by the Redis TTL heartbeat (§6.3) and the client's explicit leave.
-
-    private async Task AnnouncePresenceAsync(Guid uid, string status, string? text)
-    {
-        // Invisible users appear Offline to others (§6.9)
-        var visible = string.Equals(status, "Invisible", StringComparison.OrdinalIgnoreCase) ? "Offline" : status;
-        var guildIds = await guilds.GetGuildIdsAsync(uid);
-        foreach (var gid in guildIds)
-            await Clients.Group($"guild:{gid}").SendAsync("presence.updated", new PresenceDto(uid, visible, text));
-    }
 }

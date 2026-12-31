@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-vue-next'
 
 import StatusLine from '@/components/StatusLine.vue'
+import StatusMenu from '@/components/StatusMenu.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
 import { deafenLabel, micLabel, presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
@@ -20,10 +21,16 @@ const voice = useVoiceStore()
 const myStatus = computed(() =>
   guilds.lost || voice.status === 'reconnecting' ? 'Reconnecting…' : (auth.user?.status ?? 'Offline'))
 
-// The small arrows open a menu each, one at a time; the gear opens all settings.
-const quickMenu = ref<'input' | 'output' | null>(null)
-function toggleQuickMenu(kind: 'input' | 'output'): void {
+// Your name and the small arrows open a menu each, one at a time; the gear opens all settings.
+type QuickMenu = 'status' | 'input' | 'output'
+const quickMenu = ref<QuickMenu | null>(null)
+function toggleQuickMenu(kind: QuickMenu): void {
   quickMenu.value = quickMenu.value === kind ? null : kind
+}
+const statusButton = ref<HTMLButtonElement | null>(null)
+function closeStatusMenu(toButton: boolean): void {
+  quickMenu.value = null
+  if (toButton) statusButton.value?.focus()
 }
 function openSettings(): void {
   quickMenu.value = null
@@ -33,26 +40,39 @@ function openSettings(): void {
 
 <template>
   <div v-if="auth.user" data-user-panel class="flex min-w-0 flex-1 items-center gap-2">
-    <span class="relative shrink-0">
-      <span
-        :data-avatar="auth.user.id"
-        class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold"
-        :class="speakingRing(voice, auth.user.id)"
+    <span data-status-area class="relative min-w-0 flex-1">
+      <button
+        ref="statusButton"
+        type="button"
+        class="flex w-full min-w-0 items-center gap-2 rounded p-0.5 text-left transition-colors hover:bg-hover"
+        title="Change your status"
+        aria-haspopup="menu"
+        :aria-expanded="quickMenu === 'status'"
+        @click="toggleQuickMenu('status')"
       >
-        {{ initials(auth.user.displayName ?? auth.user.username) }}
-      </span>
-      <span
-        data-dot
-        class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-rail"
-        :class="presenceClass(guilds.lost ? 'Offline' : auth.user.status)"
-        :title="myStatus"
-      />
-    </span>
-    <span class="min-w-0 flex-1 leading-tight">
-      <span class="block truncate text-sm font-medium text-body">
-        {{ auth.user.displayName ?? auth.user.username }}
-      </span>
-      <StatusLine :status="myStatus" :in-voice="!guilds.lost && voice.status === 'connected'" />
+        <span class="relative shrink-0">
+          <span
+            :data-avatar="auth.user.id"
+            class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold"
+            :class="speakingRing(voice, auth.user.id)"
+          >
+            {{ initials(auth.user.displayName ?? auth.user.username) }}
+          </span>
+          <span
+            data-dot
+            class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-rail"
+            :class="presenceClass(guilds.lost ? 'Offline' : auth.user.status)"
+            :title="myStatus"
+          />
+        </span>
+        <span class="min-w-0 flex-1 leading-tight">
+          <span class="block truncate text-sm font-medium text-body">
+            {{ auth.user.displayName ?? auth.user.username }}
+          </span>
+          <StatusLine :status="myStatus" :in-voice="!guilds.lost && voice.status === 'connected'" />
+        </span>
+      </button>
+      <StatusMenu v-if="quickMenu === 'status'" @close="closeStatusMenu" />
     </span>
     <!-- Mic + device chevron -->
     <button

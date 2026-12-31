@@ -226,7 +226,11 @@ export const useGuildsStore = defineStore('guilds', () => {
       messages.reset(id)
       if (!inChannel(id)) void conversations.load() // its newest message may be gone
     })
-    on('guild.member.added', upsertMember)
+    on('guild.member.added', (m) => {
+      // We may still have what they were when they left the last server we shared.
+      presence.value[m.userId] = { userId: m.userId, presence: m.presence, customStatusText: null }
+      upsertMember(m)
+    })
     on('guild.member.updated', upsertMember)
     on('guild.member.removed', (m) => {
       if (m.userId !== useAuthStore().user?.id) return removeMember(m.guildId, m.userId)
@@ -247,6 +251,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('presence.updated', (p) => {
       presence.value[p.userId] = { userId: p.userId, presence: p.presence, customStatusText: p.customStatusText }
     })
+    on('user.status.updated', ({ status }) => useAuthStore().statusUpdated(status))
     // §8.2 voice.state.updated — channelId null = user left voice (§6.3).
     on('voice.state.updated', (v) => {
       if (v.channelId === null) delete voiceStates.value[v.userId]

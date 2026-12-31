@@ -28,8 +28,7 @@ public record RingAnswerDto(bool LeavesCall);
 /// Every change and its notices happen under the conversation's lock, or a stop could overtake its ring. Don't call this while holding
 /// someone's <see cref="UserLocks"/> lock or in a database transaction.
 /// </summary>
-public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IVoiceLiveStore live, PresenceService presence,
-    IRealtimeGateway gateway, TimeProvider time)
+public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IVoiceLiveStore live, IRealtimeGateway gateway, TimeProvider time)
 {
     /// <summary>How long it rings, and how long the same caller has to wait before ringing the same people again.</summary>
     private static readonly TimeSpan RingTime = TimeSpan.FromSeconds(30);
@@ -92,7 +91,7 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
         foreach (var id in _rings.Where(r => r.Value.Waiting.Contains(userId)).Select(r => r.Key).ToList())
             if (await scope.ServiceProvider.GetRequiredService<IRoomAccess>().FindAsync(id, userId) is not null
                 && Current(id) is { } ring && ring.Waiting.Contains(userId))
-                rings.Add(await ToDtoAsync(ring, userId));
+                rings.Add(await ToDtoAsync(ring, userId, scope.ServiceProvider.GetRequiredService<IStatusRepository>()));
         return rings;
     }
 
@@ -103,7 +102,7 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
             await InLockAsync(id, async use =>
             {
                 if (Current(id) is { } ring && ring.Waiting.Contains(userId) && await use.Rooms.FindAsync(id, userId) is not null)
-                    await gateway.CallRingingAsync(userId, await ToDtoAsync(ring, userId));
+                    await gateway.CallRingingAsync(userId, await ToDtoAsync(ring, userId, use.Statuses));
             });
     }
 
@@ -211,7 +210,7 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
         {
             if (await use.Rooms.FindAsync(conversationId, userId) is null) continue;
             _rings[conversationId] = ring = ring with { Waiting = ring.Waiting.Add(userId) };
-            await gateway.CallRingingAsync(userId, await ToDtoAsync(ring, userId));
+            await gateway.CallRingingAsync(userId, await ToDtoAsync(ring, userId, use.Statuses));
         }
     }
 
@@ -248,9 +247,10 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
     /// <summary>The ring here, unless its time is over.</summary>
     private Ring? Current(Guid conversationId) => _rings.TryGetValue(conversationId, out var ring) && time.GetUtcNow() < ring.EndsAt ? ring : null;
 
-    private async Task<RingDto> ToDtoAsync(Ring ring, Guid userId)
+    /// <summary>Asks for the saved status each time, after the ring is in <see cref="_rings"/>: a change either shows here or finds the ring.</summary>
+    private async Task<RingDto> ToDtoAsync(Ring ring, Guid userId, IStatusRepository statuses)
     {
-        var status = (await presence.GetManyAsync([userId])).GetValueOrDefault(userId)?.Status ?? UserStatus.Online;
+        var status = await statuses.FindAsync(userId) ?? UserStatus.Online;
         var inOtherCall = await InOtherCallAsync(userId, ring.ConversationId);
         var alert = RingRules.For(status, inOtherCall);
         var left = Math.Max(0, (int)(ring.EndsAt - time.GetUtcNow()).TotalMilliseconds);
@@ -275,14 +275,15 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
     }
 
     /// <summary>Made new for each change: a repository that has loaded the conversation before would give its old numbers again.</summary>
-    private sealed record Use(IRoomAccess Rooms, IMessageRepository Repo, MessageService Messages);
+    private sealed record Use(IRoomAccess Rooms, IMessageRepository Repo, MessageService Messages, IStatusRepository Statuses);
 
     private async Task InLockAsync(Guid conversationId, Func<Use, Task> work)
     {
         using var _ = await _locks.AcquireAsync(conversationId);
         using var scope = scopes.CreateScope();
         var services = scope.ServiceProvider;
-        await work(new Use(services.GetRequiredService<IRoomAccess>(), services.GetRequiredService<IMessageRepository>(), services.GetRequiredService<MessageService>()));
+        await work(new Use(services.GetRequiredService<IRoomAccess>(), services.GetRequiredService<IMessageRepository>(), services.GetRequiredService<MessageService>(),
+            services.GetRequiredService<IStatusRepository>()));
     }
 
     /// <summary>The same 404 for an outsider, a channel and an ID that doesn't exist.</summary>

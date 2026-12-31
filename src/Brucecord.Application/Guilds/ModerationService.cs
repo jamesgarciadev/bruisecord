@@ -300,11 +300,8 @@ public class ModerationService(
         await voice.EndInGuildLockedAsync(userId, guildId, reason);
     }
 
-    private async Task<MemberDto> ToDtoAsync(GuildMember member)
-    {
-        var seen = await presence.GetManyAsync([member.UserId]);
-        return member.ToDto(PresenceService.Compute(seen.GetValueOrDefault(member.UserId)));
-    }
+    private async Task<MemberDto> ToDtoAsync(GuildMember member) =>
+        member.ToDto(await presence.ShownAsync(member.UserId, member.User.Status));
 
     /// <summary>Names are kept as they are now, so the entry still reads well after an account is deleted.</summary>
     private void Log(GuildMember actor, GuildMember target, string action, string? reason, object? details = null, Guid? channelId = null)

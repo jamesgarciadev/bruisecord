@@ -36,12 +36,13 @@ public interface IPresenceStore
 {
     Task ConnectAsync(Guid userId, CancellationToken ct = default);
     Task<bool> DisconnectAsync(Guid userId, CancellationToken ct = default);   // true when user went fully offline
-    Task SetStatusAsync(Guid userId, UserStatus status, string? customStatusText, CancellationToken ct = default);
-    Task<PresenceSnapshot?> GetAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>Changes nothing for someone who isn't connected. Forgotten when their last window closes.</summary>
+    Task SetIdleAsync(Guid userId, bool idle, CancellationToken ct = default);
     Task<List<PresenceSnapshot>> GetManyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default);
 }
 
-public record PresenceSnapshot(Guid UserId, bool Connected, UserStatus Status, string? CustomStatusText);
+/// <summary>What isn't saved. The status they chose is in the database (<see cref="IStatusRepository"/>).</summary>
+public record PresenceSnapshot(Guid UserId, bool Connected, bool Idle);
 
 /// <summary>Ephemeral voice state store (§5.8, ADR-006). Redis implementation with TTL
 /// heartbeat cleanup (§6.3) — a dead client's key expires, so ghosts never stick.</summary>
@@ -66,6 +67,8 @@ public interface IRealtimeGateway
     Task ChannelUpdatedAsync(ChannelDto channel);
     Task ChannelDeletedAsync(Guid guildId, Guid channelId);
     Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence);
+    /// <summary>The status they chose. To their own windows and nobody else: others may not learn of Invisible.</summary>
+    Task UserStatusUpdatedAsync(Guid userId, UserStatusDto status);
     /// <summary>Use VoiceNews, which knows whom to tell.</summary>
     Task VoiceStateUpdatedAsync(Audience to, VoiceStateDto state);
     Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload);

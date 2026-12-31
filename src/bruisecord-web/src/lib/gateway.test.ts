@@ -1,7 +1,7 @@
 // When the page is told that its connection was cut, and when not.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { connectGateway, disconnectGateway, onGatewayDropped } from '@/lib/gateway'
+import { connectGateway, disconnectGateway, gateway, onGatewayDropped } from '@/lib/gateway'
 
 const h = vi.hoisted(() => ({
   close: (() => {}) as (error?: Error) => void,
@@ -22,6 +22,11 @@ vi.mock('@microsoft/signalr', () => {
     HubConnectionState: { Disconnected: 'Disconnected', Connected: 'Connected' },
     LogLevel: { Warning: 3 },
   }
+})
+
+it('counts choosing a status without a connection as failed', async () => {
+  await disconnectGateway()
+  await expect(gateway.presenceUpdate('DoNotDisturb')).rejects.toThrow('Not connected')
 })
 
 describe('a dropped connection', () => {

@@ -168,7 +168,7 @@ A message is written by someone else and shown inside an app that has the microp
 - **Answer** stops the ring on all their devices and lets nobody in. The page then asks for a pass as always, so there is still one way in. It works as long as the call is on. **Decline** also tells the caller. No answer, notice or `ready` says who else was rung or declined.
 - **It stops for everyone** when the caller is no longer in the call or may not be in it, also if others are talking. **For one person**, when they join or may not be in it any more. Checked after someone leaves, after everything that can end access, and every 30 seconds. If the voice server can't be reached, nobody counts as gone; only access is checked.
 - **The caller isn't told** that someone is busy or on Do Not Disturb. It looks like no answer.
-- **One place decides on sound:** `RingRules.For`. The page and the Windows app obey `sound` and `notify` and decide nothing. A muted conversation (section 5) is one more question there.
+- **One place decides on sound:** `RingRules.For`. The page and the Windows app obey `sound` and `notify` and decide nothing. A muted conversation (section 5) is one more question there. What it asks about Do Not Disturb is the saved status (bible 6.9), read again for every copy of a ring, so it also holds right after a restart. Turning it on or off during a ring sends that ring again with the same `ringId`.
 - If the news of a start got lost, the call gets its line at the second 30-second check that sees it, without a late ring. Not at the first, because the voice server lists someone a moment before it tells us, and an open line would swallow the ring.
 
 | Notice | To | Content |
@@ -180,9 +180,9 @@ A message is written by someone else and shown inside an app that has the microp
 `call.ringing` and `call.declined` go only to people who are in the conversation now. `call.ring.ended` also goes to someone who was just removed, or their phone would go on ringing; it has only two IDs that they already had. `remainingMs` and not a time, because clocks of PCs differ.
 
 **What the page has to do**
-- The same `ringId` again replaces the first: sound, or the call it would leave, changed.
+- A later `call.ringing` with the same `ringId` replaces the first: sound, or the call it would leave, changed.
 - Remember the `ringId`s that ended, and ignore them later.
-- Clear all rings when a connection starts, then **add** those in `ready`. Never replace with them: a ring can arrive just before `ready`.
+- Clear all rings when a connection starts, then **add** those in `ready`. Never replace with them: a ring can arrive just before `ready`. That is also so for a ring the page already has: the copy in `ready` can be older and still say `sound: true` after Do Not Disturb was turned on.
 - Stop by itself after `remainingMs`, also without a notice.
 
 ## 4. Screen sharing (piece 5)

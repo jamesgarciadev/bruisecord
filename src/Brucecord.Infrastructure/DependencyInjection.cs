@@ -64,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
         services.AddScoped<IModerationRepository, EfModerationRepository>();
         services.AddSingleton<IPresenceStore, MemoryPresenceStore>();
+        services.AddScoped<IStatusRepository, EfStatusRepository>();
         services.AddScoped<IMessageRepository, EfMessageRepository>();
 
         // Voice state (§5.8/ADR-006) — Redis with TTL heartbeat cleanup (§6.3)

@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
 import { api, setAccessToken, type PublicUser } from '@/lib/api'
-import { disconnectGateway } from '@/lib/gateway'
+import { disconnectGateway, gateway } from '@/lib/gateway'
+import { useNoticesStore } from '@/stores/notices'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<PublicUser | null>(null)
@@ -96,8 +97,22 @@ export const useAuthStore = defineStore('auth', () => {
     await disconnectGateway()
   }
 
-  /** Replace the cached user (e.g. after a profile edit returns the fresh PublicUser). */
-  function setUser(u: PublicUser): void { user.value = u }
+  /** Replace the cached user after a profile edit. Not the status: that answer can be older than the last notice about it. */
+  function setUser(u: PublicUser): void { user.value = { ...u, status: user.value?.status ?? u.status } }
 
-  return { user, initialized, busy, error, isAuthenticated, bootstrap, login, register, logout, forget, setUser }
+  /** Asks the server. What shows changes with its notice (`statusUpdated`), in all our windows at once. */
+  async function setStatus(status: string): Promise<void> {
+    try {
+      await gateway.presenceUpdate(status)
+    } catch {
+      useNoticesStore().show("Couldn't change your status.")
+    }
+  }
+
+  /** §8.2 user.status.updated, also sent once after every `ready`. */
+  function statusUpdated(status: string): void {
+    if (user.value) user.value.status = status
+  }
+
+  return { user, initialized, busy, error, isAuthenticated, bootstrap, login, register, logout, forget, setUser, setStatus, statusUpdated }
 })

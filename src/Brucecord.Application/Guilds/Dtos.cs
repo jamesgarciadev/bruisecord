@@ -14,7 +14,10 @@ public record MemberDto(Guid GuildId, Guid UserId, string Username, string? Disp
     string Role, string Presence, string? AvatarKey, DateTime JoinedAt, bool ServerMuted, bool ServerDeafened);
 /// <summary>Someone who shares a server with you.</summary>
 public record FriendDto(Guid Id, string Username, string? DisplayName, string? AvatarKey, string Presence);
+/// <summary>What others see. `CustomStatusText` is always null until there is a screen for it.</summary>
 public record PresenceDto(Guid UserId, string Presence, string? CustomStatusText);
+/// <summary>What someone chose, for their own windows.</summary>
+public record UserStatusDto(string Status);
 
 /// <summary>§5.8 VoiceState — ephemeral (Redis, ADR-006). Wire format for the §8.2
 /// `voice.state.updated` event; `ChannelId: null` means the user left voice (§6.3).</summary>

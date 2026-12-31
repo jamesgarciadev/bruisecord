@@ -35,7 +35,7 @@ public class ModerationWorld : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17").Build();
     private readonly RedisContainer _redis = new RedisBuilder("redis:7").Build();
-    public WebApplicationFactory<Program> Api { get; private set; } = null!;
+    public WebApplicationFactory<Program> Api { get; protected set; } = null!;
     public FakeVoiceServer Voice { get; } = new();
     public FlakyLiveStore Live { get; private set; } = null!;
     /// <summary>The real limits, five times faster.</summary>
@@ -79,7 +79,7 @@ public class ModerationWorld : IAsyncLifetime
 
     protected virtual void Configure(IWebHostBuilder b) { }
 
-    public async Task DisposeAsync()
+    public virtual async Task DisposeAsync()
     {
         await Api.DisposeAsync();
         await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask());
@@ -267,7 +267,7 @@ public sealed class TestGateway : IAsyncDisposable
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
         "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
-        "lockin.updated", "lockin.invited", "presence.updated", "call.ringing", "call.ring.ended", "call.declined",
+        "lockin.updated", "lockin.invited", "presence.updated", "user.status.updated", "call.ringing", "call.ring.ended", "call.declined",
         "message.created", "message.updated", "message.deleted", "conversation.reset", "conversation.updated", "conversation.removed",
     ];
 

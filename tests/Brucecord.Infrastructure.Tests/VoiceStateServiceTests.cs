@@ -369,6 +369,7 @@ public class RecordingRealtimeGateway : IRealtimeGateway
     public Task ChannelUpdatedAsync(ChannelDto channel) => Task.CompletedTask;
     public Task ChannelDeletedAsync(Guid guildId, Guid channelId) => Task.CompletedTask;
     public Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence) => Task.CompletedTask;
+    public Task UserStatusUpdatedAsync(Guid userId, UserStatusDto status) => Task.CompletedTask;
     public Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload) => Task.CompletedTask;
     public Task LockInUpdatedAsync(Guid guildId, LockInChannelDto channel) => Task.CompletedTask;
     public Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation) => Task.CompletedTask;
@@ -426,7 +427,6 @@ public class FakePresenceStore : IPresenceStore
 {
     public Task ConnectAsync(Guid userId, CancellationToken ct = default) => Task.CompletedTask;
     public Task<bool> DisconnectAsync(Guid userId, CancellationToken ct = default) => Task.FromResult(false);
-    public Task SetStatusAsync(Guid userId, UserStatus status, string? customStatusText, CancellationToken ct = default) => Task.CompletedTask;
-    public Task<PresenceSnapshot?> GetAsync(Guid userId, CancellationToken ct = default) => Task.FromResult<PresenceSnapshot?>(null);
+    public Task SetIdleAsync(Guid userId, bool idle, CancellationToken ct = default) => Task.CompletedTask;
     public Task<List<PresenceSnapshot>> GetManyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default) => Task.FromResult(new List<PresenceSnapshot>());
 }
