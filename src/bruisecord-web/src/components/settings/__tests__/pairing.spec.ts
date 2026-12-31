@@ -140,6 +140,38 @@ describe('getting in', () => {
     expect(w.text()).toContain('becomes the owner')
   })
 
+  it('says so when a setup code is typed where a 6-digit code belongs', async () => {
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: false }) })
+    await open('/connect?n=mixed')
+    const w = mount(ConnectView, { global: { plugins: [router] } })
+    await w.get('input[name=code]').setValue('123456')
+    expect(w.text()).not.toContain('That\'s a setup code')
+    await w.get('input[name=code]').setValue('abcd-efgh')
+    expect(w.get('[role=status]').text()).toBe("That's a setup code. You need a 6-digit code, made in the Mist app under Connect a friend.")
+    expect(w.get('button[type=submit]').attributes('disabled')).toBeDefined()
+  })
+
+  it('warns before a setup code takes the place of the owner\'s devices', async () => {
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: false }) })
+    await open('/connect?n=lost')
+    const w = mount(ConnectView, { global: { plugins: [router] } })
+    const swap = () => w.findAll('button').find((b) => b.attributes('type') === 'button')!
+    expect(swap().text()).toBe('Lost access to the Owner account?')
+    await swap().trigger('click')
+    expect(w.get('h1').text()).toBe('Get back into the Owner account')
+    expect(w.text()).toContain("disconnects all the Owner's other devices")
+    await swap().trigger('click')
+    expect(w.get('h1').text()).toBe('Connect to Mist')
+  })
+
+  it('does not warn while the server has no owner', async () => {
+    replies['GET /api/pairing'] = () => ({ body: status({ paired: false, needsSetup: true }) })
+    await open('/connect?n=first')
+    const w = mount(ConnectView, { global: { plugins: [router] } })
+    expect(w.get('h1').text()).toBe('Set up Mist')
+    expect(w.text()).not.toContain('disconnects')
+  })
+
   it('does not lead the owner of an older server to a new account', async () => {
     replies['GET /api/pairing'] = () => ({ body: status({ paired: false, needsSetup: true }) })
     replies['POST /api/pairing'] = () => ({ status: 204 })
