@@ -5,7 +5,7 @@ import { HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-vue-next
 
 import StatusLine from '@/components/StatusLine.vue'
 import VoiceDeviceMenu from '@/components/voice/VoiceDeviceMenu.vue'
-import { deafenLabel, micLabel, presenceClass } from '@/lib/labels'
+import { deafenLabel, micLabel, presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -34,7 +34,11 @@ function openSettings(): void {
 <template>
   <div v-if="auth.user" data-user-panel class="flex min-w-0 flex-1 items-center gap-2">
     <span class="relative shrink-0">
-      <span class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold">
+      <span
+        :data-avatar="auth.user.id"
+        class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold"
+        :class="speakingRing(voice, auth.user.id)"
+      >
         {{ initials(auth.user.displayName ?? auth.user.username) }}
       </span>
       <span

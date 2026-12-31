@@ -78,7 +78,7 @@ services:
       - --node-ip
       - ${LIVEKIT_NODE_IP:-127.0.0.1}
       - --config-body
-      - "webhook: {api_key: ${LIVEKIT_API_KEY:-devkey}, urls: [${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5080/api/webhooks/livekit}]}"
+      - "webhook: {api_key: ${LIVEKIT_API_KEY:-devkey}, urls: [${LIVEKIT_WEBHOOK_URL:-http://host.docker.internal:5080/api/webhooks/livekit}]}\naudio: {active_level: 45, min_percentile: 30, update_interval: 200}" # audio: see compose.yml
     # devkey/secret are public. Set your own pair in the env file (and the same pair as
     # LiveKit:ApiKey/ApiSecret in appsettings.Local.json) before anyone else can connect.
     environment:

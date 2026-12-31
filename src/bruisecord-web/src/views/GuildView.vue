@@ -54,7 +54,7 @@ import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
-import { deafenLabel, micLabel, presenceClass } from '@/lib/labels'
+import { deafenLabel, micLabel, presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
 import { canActOn, isAtLeast } from '@/lib/permissions'
 
@@ -943,7 +943,11 @@ onUnmounted(() => {
             @contextmenu="openMemberMenu(m.userId, $event)"
           >
             <span class="relative shrink-0">
-              <span class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold">
+              <span
+                :data-avatar="m.userId"
+                class="flex h-8 w-8 items-center justify-center rounded-full bg-composer text-xs font-bold"
+                :class="speakingRing(voice, m.userId)"
+              >
                 {{ initials(guilds.displayName(m)) }}
               </span>
               <span

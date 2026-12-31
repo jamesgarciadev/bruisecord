@@ -24,7 +24,7 @@ vi.mock('@/lib/gateway', () => ({
   onGatewayEvent: () => () => {},
   gateway: {},
 }))
-vi.mock('@/stores/voice', () => ({ useVoiceStore: () => ({ leave: () => {} }) }))
+vi.mock('@/stores/voice', () => ({ useVoiceStore: () => ({ participants: [], leave: () => {} }) }))
 
 const status = (over: Partial<PairingStatus> = {}): PairingStatus => ({
   required: true, paired: true, deviceId: 'd1', needsSetup: false, canRegister: true, ...over,

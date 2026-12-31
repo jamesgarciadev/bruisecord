@@ -22,7 +22,7 @@ vi.mock('@/lib/gateway', () => ({
     return () => h.handlers.delete(name)
   },
 }))
-const voice = vi.hoisted(() => ({ now: {} as { status: string; channelId: string | null } }))
+const voice = vi.hoisted(() => ({ now: {} as { status: string; channelId: string | null; participants: unknown[] } }))
 vi.mock('@/stores/voice', () => {
   voice.now = reactive({ status: 'idle', channelId: null, participants: [], lastLeft: null, leave: () => {} })
   return { useVoiceStore: () => voice.now }
@@ -146,7 +146,7 @@ describe('who is online and who is in voice', () => {
     return { me: () => line('#me'), dot: () => w.get('#me [data-dot]').classes(), of: (id: string) => line(`#members [data-member=${id}]`), w }
   }
 
-  beforeEach(() => Object.assign(voice.now, { status: 'idle', channelId: null }))
+  beforeEach(() => Object.assign(voice.now, { status: 'idle', channelId: null, participants: [] }))
 
   it('says In voice in your own panel only while the call is really connected', async () => {
     const { me } = await look()
@@ -188,6 +188,25 @@ describe('who is online and who is in voice', () => {
     expect(panel.get('[data-status]').text()).toBe('Online')
     await panel.get('button[title="User settings"]').trigger('click')
     expect(w.findComponent({ name: 'SettingsOverlay' }).exists()).toBe(true)
+  })
+
+  it('puts a green ring around everyone whose microphone is heard, you included', async () => {
+    const { w } = await look()
+    const rings = () => w.findAll('[data-avatar]').filter((a) => a.classes().includes('ring-status-online')).map((a) => a.attributes('data-avatar'))
+    const heard = (...ids: string[]) => ['me', 'ann', 'bob'].map((identity) => ({ sid: identity, identity, name: identity, speaking: ids.includes(identity) }))
+    voice.now.participants = heard()
+    await flushPromises()
+    expect(w.findAll('[data-avatar]').length).toBeGreaterThan(5) // the members and your own panel
+    expect(rings()).toEqual([])
+    voice.now.participants = heard('bob')
+    await flushPromises()
+    expect(rings()).toEqual(['bob'])
+    voice.now.participants = heard('me')
+    await flushPromises()
+    expect(rings()).toEqual(['me', 'me']) // in your panel and in the list
+    voice.now.participants = []
+    await flushPromises()
+    expect(rings()).toEqual([])
   })
 
   it('keeps the colour of Do Not Disturb in a call', async () => {

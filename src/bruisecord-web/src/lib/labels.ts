@@ -9,6 +9,10 @@ export const micLabel = (voice: Voice): string =>
 export const deafenLabel = (voice: Voice): string =>
   voice.serverDeafened ? 'Deafened by a moderator' : voice.deafened ? 'Undeafen' : 'Deafen'
 
+/** A green ring around the icon of someone in your call, for as long as their microphone is heard. */
+export const speakingRing = (voice: Voice, userId: string): string =>
+  voice.participants.some((p) => p.identity === userId && p.speaking) ? 'ring-2 ring-status-online' : ''
+
 /** The colour of the dot. The API sends 'Online', 'DoNotDisturb', ... */
 export function presenceClass(presence: string): string {
   switch (presence.toLowerCase()) {

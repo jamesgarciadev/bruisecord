@@ -136,6 +136,12 @@ configs:
       turn:
         enabled: true
         udp_port: 3478
+      # Who gets the green ring: also a quiet microphone that leaks, and quickly. By default only from -35 dB,
+      # heard 40% of the time, and told every 400 ms.
+      audio:
+        active_level: 45
+        min_percentile: 30
+        update_interval: 200
       keys:
         ${LiveKit__ApiKey:?}: ${LiveKit__ApiSecret:?}
       # Tells the API at once when someone leaves a call (bible 6.3).
