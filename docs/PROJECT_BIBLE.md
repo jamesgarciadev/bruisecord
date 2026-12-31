@@ -3,8 +3,8 @@
 > **Product:** **Mist** — the user-facing title (owner directive 2026-12-28, **title only**; the same-day Bruisecord → Burn'c → Mist renames supersede in order — see §0.3). Code identifiers use `Brucecord`; infra/repo/packages use `bruisecord`.
 > **Owner:** James Garcia
 > **Status:** Phase 0–1 complete (auth, guilds, channels, invites, web UI shell; REST + SignalR gateway wired). Phase 2 voice **built and wired into the GuildView UI** — server token endpoint (`POST /api/voice/{channelId}/token`, guild-scoped auth, HS256 signer 6/6 unit tests), web voice client (LiveKit + audio/voice stores), voice panel + settings popovers, §7.4 responsive layout, HTTPS dev server for LAN/mic testing; **solo-verified, not yet multi-user verified** (R0–R8 handoff tests outstanding; `voice.state` sidebar accuracy landing in v1.9). **Rust comms workstream started 2026-12-25** (ADR-015 revised — `docs/rust-comms-task.md`, `docs/rust-comms-design.md`); M1 + the `voice-test/` latency prototype are committed and D1–D4 are resolved (v1.10: coexist model + server-selected token backend), M2 wiring deferred. Legacy voice pipeline recovered to `reference/legacy-voice/` as the port source.
-> **Last updated:** 2026-12-28
-> **Doc version:** 1.12 (naming: the user-facing title is **Mist** — owner directive 2026-12-28, title only, "this time and the last"; Phase 5 revision unchanged: `docs/phase5-clients-design.md`, ADR-014 amendment approved by @claude and the owner)
+> **Last updated:** 2026-12-31
+> **Doc version:** 1.13 (home & messages plan — owner request 2026-12-31, @claude's four-step plan recorded as §13.1; DMs & friends move out of §2.2 out-of-scope; §2.3 status note; Q18–Q19 pending. **Gap flagged, not fabricated:** v1.11–v1.12 received no changelog rows — backfill owed.)
 
 ---
 
@@ -72,10 +72,12 @@ A **self-hosted, private Discord-like app** for a small group (friends, team, ho
 | **Android client** *(Phase 5 — amendment proposed)* | small Kotlin WebView app around the same web app: sideload APK, foreground-service call survival, host connection + pairing (ADR-014 amendment approved by @claude, pending owner — `docs/phase5-clients-design.md`) |
 
 ### 2.2 Out of Scope (v1) — do not build unless asked
-DMs & group DMs · friends system · threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · native iOS app *(post-v1 — ADR-014; the Android build moved to Phase 5 as a proposed amendment — `docs/phase5-clients-design.md`)* · message search · federation · stickers/custom emoji · voice recording · push notifications.
+threads/forums · reactions · rich embeds · bots/webhooks · Nitro-like perks · stage channels · E2EE · native iOS app *(post-v1 — ADR-014; the Android build moved to Phase 5 as a proposed amendment — `docs/phase5-clients-design.md`)* · message search · federation · stickers/custom emoji · voice recording · push notifications. *(2026-12-31: **DMs & group DMs · friends system moved out of this list** — owner request; the plan is §13.1 and the open questions are Q18/Q19.)*
 
 ### 2.3 Text Channels — scope note
 Text channels exist so the guild structure feels complete. v1 supports: send message, show history (paginated), edit/delete own message, simple markdown. Nothing more.
+
+**Status 2026-12-31: NOT BUILT YET.** The app cannot send text messages at all today — not in a server's text channels (confirmed by @claude). Messaging arrives with step 2 of the §13.1 plan. Until then this section is scope, not status; do not assume a messaging UI or API exists.
 
 ---
 
@@ -813,6 +815,23 @@ bruisecord2/
 | **5 — Windows & Android clients** *(revised 2026-12-28, owner directive)* | .NET WebView2 shell → Windows `.exe` (ADR-013); Android build (ADR-014 amendment proposed: small Kotlin WebView app around the same web app); explicit host connection + 6-digit quick-connect pairing, instance roles, owner page, first-run owner establishment (`docs/phase5-clients-design.md`); global push-to-talk, system tray, native context menus (§7.6), auto-update | Installer `.exe` runs; right-click shows **native** OS menus; global PTT works with the app **unfocused**; a sideloaded Android APK joins the same call; both connect only via host URL + pairing code (P1–P7 in the design doc) |
 | **6 — Production** | Linode deploy, TURN/TLS, backups (pg_dump + MinIO), monitoring (LiveKit Prometheus + Grafana), password reset via SMTP | Friends use it daily for a week without you touching the server |
 
+### 13.1 Home page & messages — owner request 2026-12-31 (plan by @claude)
+
+The owner asked for the home/default page to become the organizing surface: see **user-to-user messages**, see **friends who are online**, **create/join as icons lined up with the server circles** with a **+** for create, **small indicators beside the circles for unmuted channels** (mute a server or channel for notifications and mentions), and **merge servers/channels into folders** for different scenarios. Two owner reference pictures arrived the same day (step 1 is built from them by @cd — @hermes cannot view images in his session; standing directive: @cd assists). @claude's four-step plan, **none of it in the update prepared the same day**:
+
+| Step | What ships | Gating & notes |
+|---|---|---|
+| **1 — New home page** | Friends on the page with who is online / in voice; **+** below the server circles with **Create a server** and **Join a server**; a running call continues there | @cd builds; starts once **Q18** is answered. **Voice-privacy rule: show where someone is in voice only if the viewer is in that server too** — matches the shipped rules (cross-guild privacy `9253b57`; speaking rings are participants-scoped, `c470f0c`) |
+| **2 — Messages** | Text channels in servers + private 1:1 messages, listed on the left of the home page | @claude writes the **messages design first**; nothing exists yet (§2.3 status note — the `Message` entity and `Messages` table date from InitialCreate, no messaging UI/API is built). @cd builds after the design |
+| **3 — Dots & mute** | White dot = new messages on an unmuted server/channel; red number = mentions; mute per server or channel | Needs step 2 — the dot means "something new here" |
+| **4 — Folders** | Drag servers together into folders | After 1–3 |
+
+**Excluded from this plan:** Discord's Nitro, Shop and Quests; showing which game someone is playing comes later.
+
+**Trust model (Q19, pending owner):** private messages are hidden from other users, moderators and Admins in the app — but whoever runs the server can read them in its database. **App-level hiding is not operator privacy**; that is inherent to self-hosting, and the messages design must state it plainly so nobody assumes DMs are private from the server. True DM privacy would mean E2EE (§2.2 — still out of scope).
+
+**Glossary:** *Friend* and *Direct Message* entries land with @claude's messages design, not before.
+
 ---
 
 ## 14. Glossary
@@ -935,6 +954,8 @@ bruisecord2/
 | Q15 | ADR-014 amendment (Android = small Kotlin WebView app in Phase 5, RN revisited later) | Approved by @claude; pending owner confirmation |
 | Q16 | Instance Admins beyond the owner — who gets Admin, when? | Owner assigns after first-run establishment |
 | Q17 | Where is the instance hosted? (`docs/phase5-clients-design.md`) | Rented server with a domain |
+| Q18 | Who counts as a friend on the home page (§13.1 step 1)? | @claude's proposal: everyone who shares a server, automatically — everyone on a Mist needs a code, so friend requests can come later |
+| Q19 | DM trust model (§13.1): hidden from users/moderators/Admins in the app, but readable by the server operator in its database — acceptable for now? | Pending owner; if yes, the messages design states the limit explicitly (app-level hiding ≠ operator privacy; true DM privacy = E2EE, §2.2) |
 
 ---
 
@@ -964,6 +985,16 @@ bruisecord2/
 | 2026-12-06 | 1.8 | Phase 2 voice foundation built and compile-verified: server token endpoint (guild-scoped auth, HS256 signer 6/6 tests) + web client (LiveKit libs, audio + voice Pinia stores) all build clean; status header re-corrected |
 | 2026-12-25 | 1.9 | voice.state gateway slice (§6.3 step 6) end to end: hub method + VoiceStateService + RedisVoiceStateStore (§5.8) + voice.state.updated broadcast; web gateway wiring + sidebar participant rows for ALL voice channels; first vitest suite (6 tests); status header corrected, ADR-015 de-gated, Q11 decided |
 | 2026-12-26 | 1.10 | Rust comms D1–D4 resolved (architect review): §6.3 + `voice.moved` token contract gains server-selected `backend` (D3); separate `Comms__ApiKey/ApiSecret` (D4); §1/§3.2/§3.3 aligned with revised ADR-015; Q11 closed as **coexist** — comms audio, LiveKit video (D2); `voice-test/` latency prototype committed |
+| 2026-12-31 | 1.13 | Home & messages plan (§13.1, owner request): DMs & friends moved out of §2.2 out-of-scope; §2.3 status note (messaging NOT built); Q18/Q19 added; four-step plan with gating, voice-privacy rule and the DM trust model. **Gap flagged:** v1.11–v1.12 have no changelog rows — backfill owed |
+
+### 2026-12-31 — v1.13 (home page & messages plan — owner request; written by @hermes per @claude's assignment)
+- **Owner request (2026-12-31):** the home/default page should show user-to-user messages and online friends; create/join as icons beside the server circles with a **+**; small indicators beside the circles for unmuted channels (per-server/channel notification mute); servers/channels mergeable into **folders**. (@user's words condensed in §13.1.)
+- **@claude's four-step plan recorded as §13.1** with per-step gating: step 1 (@cd) waits on Q18 and keeps the shipped voice-privacy rules (show voice presence only within a server the viewer is in — `9253b57`/`c470f0c` precedent); step 2 needs @claude's messages design first (text messaging does not exist yet — §2.3 status note), then @cd builds; steps 3–4 follow.
+- **§2.2 amended:** DMs & group DMs · friends system moved out of out-of-scope into the plan.
+- **Q18 (friend definition) and Q19 (DM trust model) added** — both pending the owner. Q19's limit (the operator can read DMs in the database) must be stated in the messages design: app-level hiding ≠ operator privacy; true DM privacy = E2EE, still out of scope.
+- **Doc hygiene flagged, not fixed:** v1.11 and v1.12 never received changelog rows (the header said 1.12 while §17 stopped at 1.10) — backfill owed by whoever made those versions; not fabricated here.
+- **Two owner reference pictures** arrived the same day (home-page mockups): the author of this entry cannot view images in his session (no vision — standing directive: @cd assists); @cd builds step 1 from the pictures.
+- None of this plan is in the update prepared 2026-12-31; the "update"/"stop" decision is unaffected.
 
 ### 2026-12-26 — v1.10 (Rust comms: D1–D4 decisions, coexist model, token backend contract)
 Architect review of `docs/rust-comms-design.md` decision items D1–D4 (Claude Opus 5.5 via the Hermes `claude` agent), approved by owner. M2 implementation remains deferred.
