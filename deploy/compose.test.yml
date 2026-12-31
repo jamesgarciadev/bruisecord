@@ -83,6 +83,10 @@ configs:
         udp_port: 17882
         use_external_ip: false
         node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+      audio: # as in compose.yml
+        active_level: 45
+        min_percentile: 30
+        update_interval: 200
       turn:
         enabled: true
         udp_port: 3478
