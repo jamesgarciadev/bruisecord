@@ -65,6 +65,7 @@ function describe(e: AuditLogEntryDto): string {
   const { actor, target, channel, before, after, from, to, outcome } = e.changes
   if (e.action === 'member.role_update') return `${actor} changed ${target}'s role from ${before} to ${after}`
   if (e.action === 'member.voice_disconnect') return `${actor} disconnected ${target} from ${channel ?? 'voice'}`
+  if (e.action === 'message.delete') return `${actor} deleted a message by ${target} in #${channel}`
   if (e.action === 'member.room_mute') return `${actor} muted ${target} in ${channel}`
   if (e.action === 'member.room_unmute') return `${actor} lifted the room mute of ${target} in ${channel}`
   if (e.action === 'member.voice_move') {

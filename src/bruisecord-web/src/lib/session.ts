@@ -4,6 +4,7 @@ import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useFriendsStore } from '@/stores/friends'
 import { useGuildsStore } from '@/stores/guilds'
+import { useMessagesStore } from '@/stores/messages'
 import { useVoiceStore } from '@/stores/voice'
 
 /** A call and the live connection last as long as the login, whichever page is open. This ends them. */
@@ -11,6 +12,7 @@ export function watchSession(router: Router): void {
   const auth = useAuthStore()
   const friends = useFriendsStore()
   const guilds = useGuildsStore()
+  const messages = useMessagesStore()
   const voice = useVoiceStore()
 
   // Signed out, by us or by the server. Sync: the leave is still reported over the connection that is about to close.
@@ -20,6 +22,7 @@ export function watchSession(router: Router): void {
       voice.leave()
       guilds.stop()
       friends.clear()
+      messages.clear()
     },
     { flush: 'sync' },
   )

@@ -17,6 +17,7 @@ import {
 } from '@/lib/api'
 import { connectGateway, onGatewayEvent, type GatewayEvents } from '@/lib/gateway'
 import { useAuthStore } from '@/stores/auth'
+import { useMessagesStore } from '@/stores/messages'
 import { useNoticesStore } from '@/stores/notices'
 
 export interface GuildWorkspace {
@@ -121,6 +122,7 @@ export const useGuildsStore = defineStore('guilds', () => {
 
   function hydrate(ready: ReadyDto): void {
     lost.value = false // comes with every connection, also after a drop
+    useMessagesStore().connected()
     peopleVersion.value++
     guilds.value = ready.guilds
     loaded.value = true
@@ -205,6 +207,11 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('channel.deleted', ({ id, guildId }) => {
       channels.value = channels.value.filter((c) => !(c.id === id && c.guildId === guildId))
     })
+    const messages = useMessagesStore()
+    on('message.created', messages.notice)
+    on('message.updated', messages.notice)
+    on('message.deleted', messages.notice)
+    on('conversation.reset', (e) => messages.reset(e.conversationId))
     on('guild.member.added', upsertMember)
     on('guild.member.updated', upsertMember)
     on('guild.member.removed', (m) => {

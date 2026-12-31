@@ -50,7 +50,19 @@ export interface ChannelDto {
   position: number; userLimit: number | null; bitrate: number; isLocked: boolean
   videoEnabled: boolean; streamingEnabled: boolean; soundboardEnabled: boolean
   requirePushToTalk: boolean; slowModeSeconds: number; isReadOnly: boolean
+  /** Where its messages are; text channels only. */
+  conversationId: string | null
 }
+
+/** docs/messages-design.md, 2.3. `seq`: its place, never changes. `rev`: the conversation's number at its last change. */
+export interface MessageDto {
+  id: string; conversationId: string; seq: number; rev: number; nonce: string
+  author: { id: string; username: string; displayName: string | null; avatarKey: string | null }
+  content: string; createdAt: string; editedAt: string | null; isDeleted: boolean
+}
+/** Newest first. */
+export interface MessagePageDto { rev: number; more: boolean; messages: MessageDto[] }
+export interface MessageChangesDto { reset: boolean; rev: number; messages: MessageDto[] }
 
 export interface MemberDto {
   guildId: string; userId: string; username: string; displayName: string | null; nickname: string | null
@@ -225,6 +237,18 @@ export const api = {
   removeDevice: (id: string) => request<void>('DELETE', `/api/instance/devices/${id}`),
 
   friends: () => request<FriendDto[]>('GET', '/api/friends'),
+
+  // ---- messages ----
+  messages: (conversationId: string, before?: number) =>
+    request<MessagePageDto>('GET', `/api/conversations/${conversationId}/messages${before === undefined ? '' : `?before=${before}`}`),
+  messageChanges: (conversationId: string, since: number) =>
+    request<MessageChangesDto>('GET', `/api/conversations/${conversationId}/changes?since=${since}`),
+  sendMessage: (conversationId: string, nonce: string, content: string) =>
+    request<MessageDto>('POST', `/api/conversations/${conversationId}/messages`, { nonce, content }),
+  editMessage: (conversationId: string, id: string, content: string) =>
+    request<MessageDto>('PATCH', `/api/conversations/${conversationId}/messages/${id}`, { content }),
+  deleteMessage: (conversationId: string, id: string) =>
+    request<void>('DELETE', `/api/conversations/${conversationId}/messages/${id}`),
 
   // ---- guilds ----
   listGuilds: () => request<GuildDto[]>('GET', '/api/guilds'),

@@ -8,6 +8,7 @@ import type { FriendDto } from '@/lib/api'
 import { watchSession } from '@/lib/session'
 import { useAuthStore } from '@/stores/auth'
 import { useInviteStore } from '@/stores/invite'
+import { useMessagesStore } from '@/stores/messages'
 import HomeView from '@/views/HomeView.vue'
 
 const h = vi.hoisted(() => ({ handlers: new Map<string, (p: unknown) => void>() }))
@@ -187,12 +188,14 @@ describe('no list', () => {
     answers = []
     friends = [friend('secret')]
     const { w, names } = await open({ ready: false })
+    useMessagesStore().talk('c').draft = 'secret'
     useAuthStore().user = null
     useAuthStore().user = { id: 'other', username: 'other', status: 'Online' } as never
     answers.splice(0).forEach((go) => go())
     await flushPromises()
     expect(names()).toEqual([])
     expect(w.text()).not.toContain('secret')
+    expect(useMessagesStore().talks).toEqual({})
   })
 })
 

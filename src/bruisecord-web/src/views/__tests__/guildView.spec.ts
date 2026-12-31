@@ -109,6 +109,39 @@ describe('a link to a server that is gone', () => {
   })
 })
 
+it('shows messages of a text channel as they come, and catches up after a new connection', async () => {
+  useAuthStore().user = { id: 'me', username: 'me', status: 'Online' } as never
+  const message = (seq: number, content: string) => ({
+    id: `m${seq}`, conversationId: 't1', seq, rev: seq, nonce: `n${seq}`, content, createdAt: '2026-12-31T10:00:00Z', editedAt: null, isDeleted: false,
+    author: { id: 'ann', username: 'ann', displayName: null, avatarKey: null },
+  })
+  const rows = [message(1, 'first')]
+  vi.stubGlobal('fetch', async (url: string) => ({
+    ok: true, status: 200, statusText: '',
+    text: async () => JSON.stringify(url.includes('/conversations/t1/') ? { rev: rows.length, more: false, reset: false, messages: rows } : []),
+  }))
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/guild/:guildId', name: 'guild', component: GuildView }] })
+  await router.push('/guild/g1')
+  const w = mount(GuildView, { shallow: true, global: { plugins: [router], stubs: { AppShell: { template: '<div><slot /></div>' }, ConversationView: false, MessageText: false } } })
+  await flushPromises()
+  const ready = async () => {
+    send('ready', {
+      guilds: [{ id: 'g1', name: 'g1', iconKey: null, ownerId: 'x' }], presences: [], lockIns: [], voiceStates: [],
+      channels: [{ id: 't1', guildId: 'g1', type: 'text', name: 'general', position: 0, parentId: null, conversationId: 't1', isReadOnly: false }],
+    })
+    await flushPromises()
+  }
+  await ready()
+  expect(w.text()).toContain('first')
+  rows.push(message(2, 'second'))
+  send('message.created', rows[1])
+  await flushPromises()
+  expect(w.text()).toContain('second')
+  rows.push(message(3, 'missed'))
+  await ready()
+  expect(w.text()).toContain('missed')
+})
+
 describe('who is online and who is in voice', () => {
   const member = (userId: string, presence = 'Online') => ({
     guildId: 'g1', userId, username: userId, displayName: userId, nickname: null, role: 'Member', presence, avatarKey: null, joinedAt: '',

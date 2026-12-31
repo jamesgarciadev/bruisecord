@@ -39,6 +39,7 @@ import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
+import ConversationView from '@/components/messages/ConversationView.vue'
 import ModLog from '@/components/moderation/ModLog.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
 import CallBars from '@/components/voice/CallBars.vue'
@@ -89,6 +90,11 @@ const activeChannel = computed(() => {
   const text = guilds.workspace.channels.filter((c) => c.type === 'text')
   return text[0] ?? null
 })
+
+const nameOf = (userId: string): string | undefined => {
+  const member = guilds.workspace?.members.find((m) => m.userId === userId)
+  return member && guilds.displayName(member)
+}
 
 // ---- permissions (roles arrive with the lazy member list) -------------------
 
@@ -719,10 +725,23 @@ watch(
         </button>
       </div>
     </div>
+    <template v-else-if="activeChannel?.conversationId">
+      <header class="hidden h-12 shrink-0 items-center border-b border-black/20 px-4 lg:flex">
+        <h1 class="truncate font-semibold text-header"># {{ activeChannel.name }}</h1>
+      </header>
+      <ConversationView
+        :key="activeChannel.conversationId"
+        :conversation-id="activeChannel.conversationId"
+        :title="`#${activeChannel.name}`"
+        :closed="activeChannel.isReadOnly && !canSeeModLog ? 'Only moderators can write in this channel.' : ''"
+        :moderator="canSeeModLog"
+        :name-of="nameOf"
+      />
+    </template>
     <div v-else class="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-muted">
       <div v-if="guilds.workspace">
         <h1 class="text-xl font-semibold text-body">{{ guilds.workspace.guild.name }}</h1>
-        <p class="mt-1 text-sm">Messages arrive in Phase 2 — pick a text channel to see the slot.</p>
+        <p class="mt-1 text-sm">This server has no text channel yet.</p>
         <p v-if="!guilds.connected" class="mt-2 text-xs text-danger">Gateway disconnected…</p>
       </div>
       <div v-else>

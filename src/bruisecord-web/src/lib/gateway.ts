@@ -27,6 +27,11 @@ export type GatewayEvents = {
   'channel.deleted': { id: string; guildId: string }
   'presence.updated': { userId: string; presence: string; customStatusText: string | null }
   'voice.state.updated': import('@/lib/api').VoiceStateDto
+  'message.created': import('@/lib/api').MessageDto
+  'message.updated': import('@/lib/api').MessageDto
+  'message.deleted': import('@/lib/api').MessageDto
+  /** Messages were removed for good, with an account. */
+  'conversation.reset': { conversationId: string }
   /** Only sent to those who are Moderator or higher at that moment. */
   'audit.entry.created': import('@/lib/api').AuditLogEntryDto
   /** All Lock In groups in that channel, each time one of them changes. */

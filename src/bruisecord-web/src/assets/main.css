@@ -23,6 +23,7 @@
   --color-header: var(--header-primary);
   --color-brand: var(--brand);
   --color-danger: var(--danger);
+  --color-link: var(--link);
   --color-speaking: var(--speaking-ring);
   --color-status-online: var(--status-online);
   --color-status-idle: var(--status-idle);
@@ -57,6 +58,7 @@
   --status-dnd: #f23f43;
   --status-offline: #80848e;
   --danger: #da373c;
+  --link: #00a8fc;
   --speaking-ring: #23a55a;
   /* Role + per-server accent colors (reference-derived hues, our palette). */
   --role-admin: #ff7076;
