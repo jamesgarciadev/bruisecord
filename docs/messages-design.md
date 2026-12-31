@@ -102,6 +102,7 @@ Tested with `docs/models/messages_model.py`, see section 8.
 7. **Removing rows for real** (a deleted account) raises `Rev` and sets `ResetRev` to it.
 8. **Reading** only moves forward: the server keeps the highest `LastReadSeq`.
 9. **`FromSeq`** is applied to pages, to changes and to notices. Missing one of the three leaks old messages.
+10. **Who is in a group** has the same problem as messages: notices go out after the lock is released, so an older one can arrive last. `conversation.updated` and `conversation.removed` therefore carry the conversation's `Rev`. The client ignores one that isn't newer than the last it has, and remembers the `Rev` of a removal too. Otherwise a late "updated" brings back a group that you left, or a late "removed" hides one that you were just added to again.
 
 A message being sent shows at once in grey. If it fails it stays, with **Try again** and **Remove**. Text that was typed but not sent survives changing channels.
 
@@ -225,7 +226,7 @@ Our own signature doesn't remove Windows' warning for unknown apps. That takes a
 ## 9. Tests that must exist before a piece is done
 
 - **2** Every cell of the table in 2.2 over the API, also with someone removed while the page is open. Two sending at once. The same nonce twice. **The histories of the model against the real server and database**, with the late notice as a named case. In a real browser: `<img onerror>`, a `javascript:` link, a 2000-character word.
-- **3** A third person, a moderator, an Admin and the app's Owner get 404 on every route, and no notice. Both start the same private conversation at once: there is one. The eleventh person is refused, also with two added at once. Someone added sees no older message by page, change or notice, also when an older one is edited. Leaving and coming back.
+- **3** A third person, a moderator, an Admin and the app's Owner get 404 on every route, and no notice. Both start the same private conversation at once: there is one. The eleventh person is refused, also with two added at once. Someone added sees no older message by page, change or notice, also when an older one is edited. Leaving and coming back. A late `conversation.updated` after a removal, and a late `conversation.removed` after being added again, change nothing.
 - **4** Someone outside the conversation gets no pass, and an old pass is refused on arrival. Removal, disabling and a password reset end the call. Answer on one device stops the ring on the other. Server rooms: the whole moderation suite passes unchanged.
 - **5** Muted: no screen, no sound, and **a voice sent under the name "screen" is refused**, with real sound. Sharing stops, fails or the window closes: the voice goes on without a gap. The app: another address, a frame, and outside a call are refused.
 - **6** Read on one device, gone on the other. Muted, unmuted, removed from the server.
