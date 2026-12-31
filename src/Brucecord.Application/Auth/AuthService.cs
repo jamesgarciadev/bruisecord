@@ -141,7 +141,7 @@ public partial class AuthService(
             await repo.SaveChangesAsync(ct);
             throw new AuthException(403, "This account has been disabled.");
         }
-        return await IssueTokensAsync(user, ct, familyId: stored.FamilyId, rotateFrom: stored);
+        return await devices.TogetherAsync(() => IssueTokensAsync(user, ct, familyId: stored.FamilyId, rotateFrom: stored), ct);
     }
 
     /// <summary>
@@ -158,16 +158,21 @@ public partial class AuthService(
             throw new AuthException(400, "New password must be different from the current one.");
         ValidatePassword(req.NewPassword);
 
-        user.PasswordHash = hasher.Hash(req.NewPassword);
-
-        Guid? exceptFamily = null;
-        if (!string.IsNullOrEmpty(presentedRefreshRaw))
+        var hash = hasher.Hash(req.NewPassword);
+        await devices.TogetherAsync(async () =>
         {
-            var stored = await repo.FindRefreshTokenByHashAsync(HashToken(presentedRefreshRaw), ct);
-            exceptFamily = stored?.FamilyId;
-        }
-        await repo.RevokeOtherFamiliesAsync(userId, exceptFamily, DateTime.UtcNow, ct);
-        await repo.SaveChangesAsync(ct);
+            await LockUnchangedAsync(user, ct);
+            user.PasswordHash = hash;
+            Guid? exceptFamily = null;
+            if (!string.IsNullOrEmpty(presentedRefreshRaw))
+            {
+                var stored = await repo.FindRefreshTokenByHashAsync(HashToken(presentedRefreshRaw), ct);
+                exceptFamily = stored?.FamilyId;
+            }
+            await repo.SaveChangesAsync(ct);
+            await repo.RevokeOtherFamiliesAsync(userId, exceptFamily, DateTime.UtcNow, ct);
+            return true;
+        }, ct);
     }
 
     /// <summary>
@@ -180,10 +185,12 @@ public partial class AuthService(
     {
         var user = await FindForResetAsync(username, ct);
         ValidatePassword(password);
+        var hash = hasher.Hash(password);
         return await devices.TogetherAsync(async () =>
         {
+            await repo.LockAsync(user.Id, ct); // a login being made right now is finished first, and then ended below
             var now = DateTime.UtcNow;
-            user.PasswordHash = hasher.Hash(password);
+            user.PasswordHash = hash;
             user.LoginsEndedAt = now;
             user.LoginsEndPending = true;
             await repo.SaveChangesAsync(ct);
@@ -216,8 +223,12 @@ public partial class AuthService(
     {
         var stored = await repo.FindRefreshTokenByHashAsync(HashToken(presentedRaw), ct);
         if (stored is null) return;
-        await repo.RevokeFamilyAsync(stored.FamilyId, DateTime.UtcNow, ct);
-        await repo.SaveChangesAsync(ct);
+        await devices.TogetherAsync(async () =>
+        {
+            await repo.LockAsync(stored.UserId, ct); // a refresh that is just being made is finished first, and then ended too
+            await repo.RevokeFamilyAsync(stored.FamilyId, DateTime.UtcNow, ct);
+            return true;
+        }, ct);
     }
 
     public async Task<PublicUser?> GetMeAsync(Guid userId, CancellationToken ct = default)
@@ -228,8 +239,23 @@ public partial class AuthService(
 
     // --- internals ---
 
+    /// <summary>
+    /// Checking a password takes a moment, in which it can be reset. So right before acting on it: is the account still as
+    /// it was? From here to the end of the transaction it stays that way.
+    /// </summary>
+    private async Task LockUnchangedAsync(User user, CancellationToken ct)
+    {
+        var saved = await repo.LockAsync(user.Id, ct);
+        if (saved is null || saved.DisabledAt is not null || saved.PasswordHash != user.PasswordHash || saved.LoginsEndedAt != user.LoginsEndedAt)
+            throw new AuthException(401, "This account was just changed. Log in again.");
+    }
+
     private async Task<AuthResult> IssueTokensAsync(User user, CancellationToken ct, Guid? familyId = null, RefreshToken? rotateFrom = null)
     {
+        await LockUnchangedAsync(user, ct);
+        // Revoked meanwhile is fine if another tab just refreshed it, but not if the whole login was ended.
+        if (rotateFrom is not null && !await repo.IsFamilyOpenAsync(rotateFrom.FamilyId, ct))
+            throw new AuthException(401, "This login was ended.");
         var (accessToken, expiresAt) = tokens.Create(user);
 
         if (rotateFrom is not null) rotateFrom.RevokedAt = DateTime.UtcNow;

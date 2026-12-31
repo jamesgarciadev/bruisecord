@@ -40,8 +40,8 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         RefuseOwner(user);
 
         user.DisabledAt = DateTime.UtcNow;
+        await repo.SaveChangesAsync(ct); // first: this waits for a login that is just being made, and refuses later ones
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
-        await repo.SaveChangesAsync(ct);
         connections.Close([], userId);
         await voice.RecheckAsync(userId); // ends their call
     }

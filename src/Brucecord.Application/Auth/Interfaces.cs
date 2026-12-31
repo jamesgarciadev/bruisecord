@@ -27,6 +27,12 @@ public interface IAuthRepository
     Task<RefreshToken?> FindRefreshTokenByHashAsync(string hash, CancellationToken ct = default);
     Task RevokeFamilyAsync(Guid familyId, DateTime utcNow, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
+    /// <summary>
+    /// The account as it is saved right now, or null if it is gone. Until the end of the transaction nobody else can make a
+    /// login for it or change its password, so whatever was decided on this holds.
+    /// </summary>
+    Task<User?> LockAsync(Guid userId, CancellationToken ct = default);
+    Task<bool> IsFamilyOpenAsync(Guid familyId, CancellationToken ct = default);
 
     // --- Account lifecycle (disable / delete) ---
     Task<List<Guild>> ListOwnedGuildsAsync(Guid userId, CancellationToken ct = default);

@@ -50,6 +50,13 @@ public class EfAuthRepository(BrucecordDbContext db) : IAuthRepository
 
     public Task<int> SaveChangesAsync(CancellationToken ct = default) => db.SaveChangesAsync(ct);
 
+    // NO KEY UPDATE: rows that merely point at the account can still be added, so two logins can't block each other for good.
+    public Task<User?> LockAsync(Guid userId, CancellationToken ct = default) =>
+        db.Users.FromSql($"SELECT * FROM \"Users\" WHERE \"Id\" = {userId} FOR NO KEY UPDATE").AsNoTracking().SingleOrDefaultAsync(ct);
+
+    public Task<bool> IsFamilyOpenAsync(Guid familyId, CancellationToken ct = default) =>
+        db.RefreshTokens.AnyAsync(t => t.FamilyId == familyId && t.RevokedAt == null, ct);
+
     // --- Account lifecycle (disable / delete) ---
 
     public async Task<List<Guild>> ListOwnedGuildsAsync(Guid userId, CancellationToken ct = default) =>

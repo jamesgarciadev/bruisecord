@@ -39,6 +39,10 @@ public class PairingWorld : ModerationWorld
             s.AddSingleton<IStartupFilter, Addresses>();
             s.RemoveAll<IDeviceRepository>();
             s.AddScoped(sp => HookedDevices.Around(ActivatorUtilities.CreateInstance<EfDeviceRepository>(sp)));
+            s.RemoveAll<IAuthRepository>();
+            s.AddScoped(sp => HookedAuth.Around(ActivatorUtilities.CreateInstance<EfAuthRepository>(sp)));
+            s.RemoveAll<IPasswordHasher>();
+            s.AddSingleton<IPasswordHasher, HookedHasher>();
         });
     }
 
@@ -80,6 +84,49 @@ public class HookedDevices : DispatchProxy
         var device = await found;
         await then(device);
         return device;
+    }
+}
+
+/// <summary>Something can happen once, right after a password was checked.</summary>
+public class HookedHasher : IPasswordHasher
+{
+    public static Func<Task>? AfterVerify;
+    private readonly Pbkdf2PasswordHasher _real = new();
+    public string Hash(string password) => _real.Hash(password);
+
+    public bool Verify(string password, string storedHash)
+    {
+        var ok = _real.Verify(password, storedHash);
+        if (Interlocked.Exchange(ref AfterVerify, null) is { } then) Task.Run(then).GetAwaiter().GetResult();
+        return ok;
+    }
+}
+
+/// <summary>The same, right after an account was looked up by its ID: the last step before a refreshed login is made.</summary>
+public class HookedAuth : DispatchProxy
+{
+    public static Func<Task>? AfterFindById;
+    private IAuthRepository _real = null!;
+
+    public static IAuthRepository Around(IAuthRepository real)
+    {
+        var proxy = Create<IAuthRepository, HookedAuth>();
+        ((HookedAuth)(object)proxy)._real = real;
+        return proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        var result = method!.Invoke(_real, args);
+        return method.Name == nameof(IAuthRepository.FindByIdAsync) && Interlocked.Exchange(ref AfterFindById, null) is { } then
+            ? Then((Task<User?>)result!, then) : result;
+    }
+
+    private static async Task<User?> Then(Task<User?> found, Func<Task> then)
+    {
+        var user = await found;
+        await then();
+        return user;
     }
 }
 
@@ -765,6 +812,113 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         await Is(401, Login(owner, "olga"));
         await Is(200, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Fresh })); // no new code
     }
+
+    [Fact]
+    public async Task A_login_in_progress_does_not_survive_a_reset()
+    {
+        var owner = await Owner();
+        HookedHasher.AfterVerify = async () => Assert.Equal(0, (await ResetCommand($"{Fresh}\n{Fresh}\n", "olga")).Code);
+        await Is(401, Login(owner, "olga")); // the old password was right when it was checked
+        Assert.Null(HookedHasher.AfterVerify);
+        await NothingIsOpen();
+    }
+
+    [Fact]
+    public async Task A_refresh_in_progress_does_not_survive_a_reset()
+    {
+        var owner = await Owner();
+        HookedAuth.AfterFindById = async () => Assert.Equal(0, (await ResetCommand($"{Fresh}\n{Fresh}\n", "olga")).Code);
+        await Is(401, owner.PostAsync("/api/auth/refresh", null));
+        Assert.Null(HookedAuth.AfterFindById);
+        await NothingIsOpen();
+    }
+
+    [Fact]
+    public async Task Changing_the_password_with_the_old_one_does_not_undo_a_reset()
+    {
+        var owner = await Owner();
+        HookedHasher.AfterVerify = async () => Assert.Equal(0, (await ResetCommand($"{Fresh}\n{Fresh}\n", "olga")).Code);
+        await Is(401, owner.PostAsJsonAsync("/api/auth/change-password", new { currentPassword = Pass, newPassword = "Stranger-Pass-9" }));
+        await Is(401, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = "Stranger-Pass-9" }));
+        await Is(200, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Fresh }));
+    }
+
+    [Fact]
+    public async Task A_refresh_in_progress_does_not_survive_logging_out()
+    {
+        var owner = await Owner();
+        HookedAuth.AfterFindById = () => w.Db(db => db.RefreshTokens.ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, DateTime.UtcNow)));
+        await Is(401, owner.PostAsync("/api/auth/refresh", null));
+        await NothingIsOpen();
+    }
+
+    /// <summary>Two tabs of one browser that start together must not log each other out.</summary>
+    [Fact]
+    public async Task Two_refreshes_at_once_both_work()
+    {
+        var owner = await Owner();
+        var cookies = await w.Read(db => db.RefreshTokens.CountAsync(t => t.RevokedAt == null));
+        Assert.Equal(1, cookies);
+        HookedAuth.AfterFindById = async () => await Is(200, owner.PostAsync("/api/auth/refresh", null));
+        await Is(200, owner.PostAsync("/api/auth/refresh", null));
+    }
+
+    [Fact]
+    public async Task Many_logins_and_resets_at_once_never_get_stuck_and_leave_nothing_old()
+    {
+        var owner = await Owner();
+        for (var i = 0; i < 5; i++)
+        {
+            await w.Db(async db => { (await db.Users.SingleAsync()).PasswordHash = new Pbkdf2PasswordHasher().Hash(Pass); await db.SaveChangesAsync(); });
+            var tries = Enumerable.Range(0, 4).Select(_ => Visitor()).ToList();
+            foreach (var t in tries) t.DefaultRequestHeaders.Add("Cookie", _cookies[owner]);
+            var logins = tries.Select(t => t.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Pass })).ToList();
+            var reset = ResetCommand($"{Fresh}\n{Fresh}\n", "olga");
+            foreach (var r in await Task.WhenAll(logins)) Assert.Contains((int)r.StatusCode, new[] { 200, 401 });
+            Assert.Equal(0, (await reset).Code);
+            await NothingIsOpen();
+        }
+    }
+
+    /// <summary>
+    /// A login that is just being made holds the account. Ending logins has to wait for it and then include it: also its
+    /// access token, which is only refused if it is older than the end.
+    /// </summary>
+    [Theory]
+    [InlineData("reset")]
+    [InlineData("log out")]
+    [InlineData("disable")]
+    public async Task Ending_logins_waits_for_one_that_is_just_being_made(string how)
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        var id = await IdOf("fred");
+        var family = await w.Read(db => db.RefreshTokens.Where(t => t.UserId == id && t.RevokedAt == null).Select(t => t.FamilyId).SingleAsync());
+        Task ending = Task.CompletedTask;
+        var made = DateTime.MinValue;
+        await w.Db(async db =>
+        {
+            await using var step = await db.Database.BeginTransactionAsync();
+            await new EfAuthRepository(db).LockAsync(id);
+            ending = Task.Run<Task>(async () =>
+            {
+                if (how == "reset") Assert.Equal(0, (await ResetCommand($"{Fresh}\n{Fresh}\n", "fred")).Code);
+                else if (how == "log out") await Is(204, fred.PostAsync("/api/auth/logout", null));
+                else await Is(204, Change(owner, "fred", new { disabled = true }));
+            }).Unwrap();
+            await Task.Delay(1500);
+            Assert.False(ending.IsCompleted);
+            made = DateTime.UtcNow;
+            db.RefreshTokens.Add(new RefreshToken { UserId = id, TokenHash = Guid.NewGuid().ToString(), FamilyId = family, ExpiresAt = made.AddDays(1) });
+            await db.SaveChangesAsync();
+            await step.CommitAsync();
+        });
+        await ending;
+        Assert.Equal(0, await w.Read(db => db.RefreshTokens.CountAsync(t => t.UserId == id && t.RevokedAt == null)));
+        if (how == "reset") Assert.True(await w.Read(db => db.Users.Where(u => u.Id == id).Select(u => u.LoginsEndedAt).SingleAsync()) >= made);
+    }
+
+    private async Task NothingIsOpen() => Assert.Equal(0, await w.Read(db => db.RefreshTokens.CountAsync(t => t.RevokedAt == null)));
 
     [Fact]
     public async Task After_a_reset_a_new_login_works_everywhere()
