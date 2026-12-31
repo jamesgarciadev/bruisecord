@@ -43,6 +43,8 @@ export const useGuildsStore = defineStore('guilds', () => {
   const lockInInvited = ref<GatewayEvents['lockin.invited'] | null>(null)
   const activeGuildId = ref<string | null>(null)
   const connected = ref(false)
+  /** The connection to the server dropped and isn't back yet (lib/access.ts). */
+  const lost = ref(false)
   /** The server list of this connection has arrived. */
   const loaded = ref(false)
 
@@ -99,6 +101,12 @@ export const useGuildsStore = defineStore('guilds', () => {
     return Object.values(voiceStates.value).filter((v) => v.channelId === channelId)
   }
 
+  /** In a voice channel of this guild. Calls elsewhere are nobody's business here. */
+  function isInVoice(userId: string, guildId: string): boolean {
+    const id = voiceStates.value[userId]?.channelId
+    return !!id && channels.value.some((c) => c.id === id && c.guildId === guildId)
+  }
+
   /** Display name for a voice-state row; 'Unknown member' when the guild's members aren't
    *  loaded yet (never a GUID — same rule as voice.ts D1). */
   function voiceStateName(userId: string, guildId: string): string {
@@ -109,6 +117,7 @@ export const useGuildsStore = defineStore('guilds', () => {
   // ---- hydration -------------------------------------------------------------
 
   function hydrate(ready: ReadyDto): void {
+    lost.value = false // comes with every connection, also after a drop
     guilds.value = ready.guilds
     loaded.value = true
     channels.value = ready.channels
@@ -219,6 +228,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     unsubscribe?.()
     unsubscribe = null
     connected.value = false
+    lost.value = false
   }
 
   // ---- actions ------------------------------------------------------------------
@@ -263,12 +273,14 @@ export const useGuildsStore = defineStore('guilds', () => {
     setLockIns,
     activeGuildId,
     connected,
+    lost,
     workspace,
     channelTree,
     channelsByGuild,
     membersWithPresence,
     memberCount,
     voiceStatesForChannel,
+    isInVoice,
     voiceStateName,
     hydrate,
     loaded,

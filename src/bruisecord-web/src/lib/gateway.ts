@@ -56,7 +56,10 @@ export async function connectGateway(): Promise<HubConnection> {
     .withUrl('/hubs/gateway', {
       accessTokenFactory: () => getAccessToken() ?? '',
     })
-    .withAutomaticReconnect()
+    // Keeps trying: by default it gives up after 42 seconds, and the page then stays dead until it is reloaded.
+    .withAutomaticReconnect({
+      nextRetryDelayInMilliseconds: ({ previousRetryCount: n }) => [0, 2_000, 10_000][n] ?? 30_000,
+    })
     .configureLogging(LogLevel.Warning)
     .build()
   connection = opened

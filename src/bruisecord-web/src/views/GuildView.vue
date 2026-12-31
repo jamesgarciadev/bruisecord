@@ -36,6 +36,7 @@ import {
 } from 'lucide-vue-next'
 
 import AppShell from '@/components/layout/AppShell.vue'
+import StatusLine from '@/components/StatusLine.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
@@ -100,6 +101,10 @@ const presenceClass = (presence: string): string => {
     default: return 'bg-status-offline'
   }
 }
+
+/** Our own line: what is true now, not the saved status. */
+const myStatus = computed(() =>
+  guilds.lost || voice.status === 'reconnecting' ? 'Reconnecting…' : (auth.user?.status ?? 'Offline'))
 
 function openGuild(id: string): void {
   if (id !== guildId.value) void router.push({ name: 'guild', params: { guildId: id } })
@@ -752,16 +757,17 @@ onUnmounted(() => {
             {{ initials(auth.user.displayName ?? auth.user.username) }}
           </span>
           <span
+            data-dot
             class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-rail"
-            :class="presenceClass(auth.user.status)"
-            :title="auth.user.status"
+            :class="presenceClass(guilds.lost ? 'Offline' : auth.user.status)"
+            :title="myStatus"
           />
         </span>
         <span class="min-w-0 flex-1 leading-tight">
           <span class="block truncate text-sm font-medium text-body">
             {{ auth.user.displayName ?? auth.user.username }}
           </span>
-          <span class="block truncate text-xs text-muted">{{ auth.user.status }}</span>
+          <StatusLine :status="myStatus" :in-voice="!guilds.lost && voice.status === 'connected'" />
         </span>
         <!-- Mic + device chevron -->
         <button
@@ -1028,6 +1034,7 @@ onUnmounted(() => {
           <li
             v-for="m in guilds.workspace.members"
             :key="m.userId"
+            :data-member="m.userId"
             class="group flex items-center gap-2 rounded px-2 py-1 hover:bg-hover"
             @contextmenu="openMemberMenu(m.userId, $event)"
           >
@@ -1041,7 +1048,10 @@ onUnmounted(() => {
                 :title="m.presence"
               />
             </span>
-            <span class="min-w-0 flex-1 truncate text-sm text-body">{{ guilds.displayName(m) }}</span>
+            <span class="min-w-0 flex-1 leading-tight">
+              <span class="block truncate text-sm text-body">{{ guilds.displayName(m) }}</span>
+              <StatusLine :status="m.presence" :in-voice="guilds.isInVoice(m.userId, m.guildId)" />
+            </span>
             <span
               v-if="m.role !== 'Member'"
               class="rounded bg-floating px-1 text-[10px] font-semibold text-header"

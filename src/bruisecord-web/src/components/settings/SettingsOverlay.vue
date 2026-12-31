@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-vue-next'
 
+import PasswordInput from '@/components/PasswordInput.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useVoiceStore } from '@/stores/voice'
 import { api } from '@/lib/api'
@@ -432,9 +433,8 @@ const editBtn =
                   <div v-if="pwOpen" class="space-y-2 rounded bg-black/20 px-4 py-3">
                     <div class="flex items-center gap-3">
                       <span class="w-36 shrink-0 text-xs font-medium text-muted">Current password</span>
-                      <input
+                      <PasswordInput
                         v-model="pwCurrent"
-                        type="password"
                         autocomplete="current-password"
                         class="w-64 rounded bg-black/25 px-2 py-1.5 text-sm text-body focus:outline-none focus:ring-1 focus:ring-brand"
                         @keyup.enter="submitPassword"
@@ -442,9 +442,8 @@ const editBtn =
                     </div>
                     <div class="flex items-center gap-3">
                       <span class="w-36 shrink-0 text-xs font-medium text-muted">New password</span>
-                      <input
+                      <PasswordInput
                         v-model="pwNext"
-                        type="password"
                         autocomplete="new-password"
                         class="w-64 rounded bg-black/25 px-2 py-1.5 text-sm text-body focus:outline-none focus:ring-1 focus:ring-brand"
                         @keyup.enter="submitPassword"

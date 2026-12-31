@@ -4,6 +4,7 @@ import { onAccessLost } from '@/lib/api'
 import { onGatewayDropped } from '@/lib/gateway'
 import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/device'
+import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
 
 /** Leaves the app when the server stops accepting this device or this login, also while nobody is clicking. */
@@ -11,6 +12,7 @@ export function watchAccess(router: Router): void {
   const auth = useAuthStore()
   const device = useDeviceStore()
   const notices = useNoticesStore()
+  const guilds = useGuildsStore()
 
   async function leave(name: 'connect' | 'login', why: string): Promise<void> {
     const from = router.currentRoute.value
@@ -27,6 +29,7 @@ export function watchAccess(router: Router): void {
   }
   onAccessLost((what) => void (what === 'device' ? deviceLost() : leave('login', 'You were signed out.')))
   onGatewayDropped(async () => {
+    guilds.lost = true
     await device.load()
     if (device.locked) await deviceLost()
   })

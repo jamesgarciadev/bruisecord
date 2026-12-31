@@ -3,6 +3,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import PasswordInput from '@/components/PasswordInput.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -42,9 +43,8 @@ async function submit(): Promise<void> {
         </label>
         <label class="block">
           <span class="mb-1 block text-xs font-bold tracking-wide text-muted uppercase">Password</span>
-          <input
+          <PasswordInput
             v-model="password"
-            type="password"
             autocomplete="current-password"
             required
             class="w-full rounded bg-rail px-3 py-2.5 text-body outline-none focus:ring-2 focus:ring-brand"
