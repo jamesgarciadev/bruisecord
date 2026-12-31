@@ -1,160 +1,187 @@
 <script setup lang="ts">
-// Post-login lobby: guild rail list + create-guild (Phase 1 of the bible).
-// Full workspace lives at /guild/:guildId (GuildView).
-
-import { onMounted, ref } from 'vue'
+// The home page (docs/messages-design.md, section 1): your friends, and who is in a voice channel now.
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { Menu, Users, Volume2 } from 'lucide-vue-next'
 
+import AddServerDialog from '@/components/AddServerDialog.vue'
 import AppShell from '@/components/layout/AppShell.vue'
+import ServerRail from '@/components/ServerRail.vue'
+import StatusLine from '@/components/StatusLine.vue'
 import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import CallBars from '@/components/voice/CallBars.vue'
 import CallPanel from '@/components/voice/CallPanel.vue'
+import { presenceClass, speakingRing } from '@/lib/labels'
+import { initials } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
+import { useFriendsStore } from '@/stores/friends'
 import { useGuildsStore } from '@/stores/guilds'
 import { useVoiceStore } from '@/stores/voice'
 
 const router = useRouter()
 const auth = useAuthStore()
-const settingsOpen = ref(false)
+const friends = useFriendsStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
 
-const newName = ref('')
-const inviteInput = ref('')
-const creating = ref(false)
-const createError = ref<string | null>(null)
+// On a phone the columns at the sides are drawers.
+const navOpen = ref(false)
+const activeOpen = ref(false)
+const adding = ref(false)
+/** The settings, open at this page; null when closed. */
+const settings = ref<string | null>(null)
+const mayMakeCodes = computed(() => auth.user?.instanceRole === 'Owner' || auth.user?.instanceRole === 'Admin')
 
-onMounted(async () => {
-  await guilds.start()
+const tabs = ['Online', 'All'] as const
+const tab = ref<(typeof tabs)[number]>('Online')
+const search = ref('')
+const inTab = computed(() => friends.friends.filter((f) => tab.value === 'All' || f.presence !== 'Offline'))
+const shown = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return inTab.value.filter((f) => `${f.name}\n${f.username}`.toLowerCase().includes(q))
 })
 
-function signOut(): void {
-  voice.leave() // now, not when the server has answered
-  void auth.logout().then(() => router.push('/login'))
-}
+onMounted(() => {
+  void friends.load()
+  void guilds.start()
+})
+// Several changes can come at once, and the friends are asked for once.
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => guilds.peopleVersion,
+  () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void friends.load(), 300)
+  },
+)
+onUnmounted(() => clearTimeout(timer))
 
-async function create(): Promise<void> {
-  const name = newName.value.trim()
-  if (!name) return
-  creating.value = true
-  createError.value = null
-  try {
-    const guild = await guilds.createGuild(name)
-    newName.value = ''
-    void router.push({ name: 'guild', params: { guildId: guild.id } })
-  } catch (err) {
-    createError.value = (err as { message?: string })?.message ?? 'Could not create the server.'
-  } finally {
-    creating.value = false
-  }
-}
-
-/** Join by invite: accepts a bare code or a full /invite/… link. */
-function joinByInvite(): void {
-  const raw = inviteInput.value.trim()
-  if (!raw) return
-  const code = raw.includes('/invite/') ? raw.split('/invite/').pop()! : raw
-  inviteInput.value = ''
-  void router.push(`/invite/${encodeURIComponent(code)}`)
-}
-
-const initials = (name: string): string =>
-  name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || '?'
+const drawerButton = 'rounded p-2 text-muted transition-colors hover:bg-hover hover:text-body'
+const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90'
 </script>
 
 <template>
-  <AppShell>
-    <template #user-panel>
-      <UserPanel @settings="settingsOpen = true" />
+  <AppShell v-model:nav-open="navOpen" v-model:members-open="activeOpen" aside-label="Active Now">
+    <template #rail>
+      <ServerRail />
     </template>
-
+    <template #sidebar-header>Mist</template>
+    <template #channels>
+      <button
+        type="button"
+        class="flex w-full items-center gap-2.5 rounded bg-active px-2 py-2 text-left text-sm font-medium text-body"
+        aria-current="page"
+        @click="navOpen = false"
+      >
+        <Users :size="18" /> Friends
+      </button>
+    </template>
     <template #voice-panel>
       <CallPanel />
     </template>
+    <template #user-panel>
+      <UserPanel @settings="settings = 'voice'" />
+    </template>
 
-    <div class="flex min-h-0 flex-1 overflow-y-auto p-6">
-      <div class="m-auto w-full max-w-lg">
-        <div class="flex items-center justify-between">
-          <h1 class="text-2xl font-bold text-header">Mist</h1>
-          <div v-if="auth.user" class="flex items-center gap-4 text-sm text-muted">
-            <!-- also here: a new owner has no server yet, but needs to connect friends -->
-            <button class="hover:text-body" title="User settings" @click="settingsOpen = true">Settings</button>
-            <button class="hover:text-body" @click="signOut()">
-              Sign out ({{ auth.user.displayName ?? auth.user.username }})
-            </button>
-          </div>
-        </div>
-
-        <!-- Your servers -->
-        <section class="mt-6">
-          <h2 class="text-xs font-semibold uppercase tracking-wide text-muted">Your servers</h2>
-          <ul class="mt-2 space-y-2">
-            <li v-for="g in guilds.guilds" :key="g.id">
-              <button
-                class="flex w-full items-center gap-3 rounded bg-composer px-3 py-2.5 text-left transition-colors hover:bg-hover"
-                @click="router.push({ name: 'guild', params: { guildId: g.id } })"
-              >
-                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand font-semibold text-white">
-                  {{ initials(g.name) }}
-                </span>
-                <span class="min-w-0 flex-1 truncate font-medium text-body">{{ g.name }}</span>
-                <span class="text-sm text-muted">Open →</span>
-              </button>
-            </li>
-          </ul>
-          <p v-if="!guilds.guilds.length" class="mt-2 text-sm text-muted">
-            No servers yet — create your first one below.
-          </p>
-        </section>
-
-        <!-- Create a server -->
-        <section class="mt-8 rounded-lg bg-floating p-4">
-          <h2 class="text-sm font-semibold text-body">Create a server</h2>
-          <form class="mt-3 flex gap-2" @submit.prevent="create">
-            <input
-              v-model="newName"
-              type="text"
-              required
-              minlength="2"
-              maxlength="100"
-              placeholder="Server name"
-              class="min-w-0 flex-1 rounded bg-composer px-3 py-2 text-body placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <button
-              type="submit"
-              class="rounded bg-brand px-4 py-2 font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-              :disabled="creating"
-            >
-              {{ creating ? 'Creating…' : 'Create' }}
-            </button>
-          </form>
-          <p v-if="createError" class="mt-2 text-sm text-danger">{{ createError }}</p>
-        </section>
-
-        <!-- Join a server (invite code or link) -->
-        <section class="mt-8 rounded-lg bg-floating p-4">
-          <h2 class="text-sm font-semibold text-body">Join a server</h2>
-          <p class="mt-1 text-xs text-muted">Have an invite? Paste the code or the full invite link.</p>
-          <form class="mt-3 flex gap-2" @submit.prevent="joinByInvite">
-            <input
-              v-model="inviteInput"
-              type="text"
-              required
-              placeholder="Invite code or link"
-              class="min-w-0 flex-1 rounded bg-composer px-3 py-2 text-body placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <button
-              type="submit"
-              class="rounded bg-brand px-4 py-2 font-medium text-white transition-opacity hover:opacity-90"
-            >
-              Join
-            </button>
-          </form>
-        </section>
+    <header class="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-black/20 px-2 py-1.5 md:px-4">
+      <button type="button" :class="[drawerButton, 'md:hidden']" aria-label="Open navigation menu" :aria-expanded="navOpen" @click="navOpen = !navOpen">
+        <Menu :size="20" />
+      </button>
+      <h1 class="mr-2 font-semibold text-header">Friends</h1>
+      <div class="flex gap-1" role="tablist" aria-label="Which friends">
+        <button
+          v-for="t in tabs"
+          :key="t"
+          type="button"
+          role="tab"
+          class="rounded px-2.5 py-1 text-sm font-medium"
+          :class="t === tab ? 'bg-active text-header' : 'text-muted hover:bg-hover hover:text-body'"
+          :aria-selected="t === tab"
+          @click="tab = t"
+        >
+          {{ t }}
+        </button>
       </div>
+      <button type="button" :class="[drawerButton, 'ml-auto lg:hidden']" aria-label="Show who is active now" :aria-expanded="activeOpen" @click="activeOpen = !activeOpen">
+        <Volume2 :size="20" />
+      </button>
+    </header>
+
+    <div class="discord-scroll min-h-0 flex-1 overflow-y-auto p-4">
+      <template v-if="friends.friends.length">
+        <input
+          v-model="search"
+          type="search"
+          class="w-full rounded bg-rail px-3 py-2 text-sm text-body placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-brand"
+          placeholder="Search"
+          aria-label="Search your friends"
+        />
+        <h2 class="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">{{ tab }} — {{ shown.length }}</h2>
+        <ul class="mt-2">
+          <li v-for="f in shown" :key="f.id" :data-friend="f.id" class="flex items-center gap-3 rounded border-t border-black/20 px-2 py-2.5 hover:bg-hover">
+            <span class="relative shrink-0">
+              <span class="flex h-9 w-9 items-center justify-center rounded-full bg-composer text-xs font-bold" :class="speakingRing(voice, f.id)">
+                {{ initials(f.name) }}
+              </span>
+              <span class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-main" :class="presenceClass(f.presence)" />
+            </span>
+            <span class="min-w-0 flex-1 leading-tight">
+              <span class="block truncate text-sm font-medium text-body">
+                {{ f.name }} <span v-if="f.name !== f.username" class="font-normal text-muted">{{ f.username }}</span>
+              </span>
+              <StatusLine :status="f.presence" :in-voice="f.room !== null" />
+            </span>
+          </li>
+        </ul>
+        <p v-if="!shown.length" class="py-8 text-center text-sm text-muted">
+          {{ search.trim() ? 'Nobody found.' : 'Nobody is online right now.' }}
+        </p>
+      </template>
+      <div v-else-if="friends.failed" class="py-12 text-center text-sm text-muted">
+        <p>Couldn't load your friends.</p>
+        <button type="button" class="mt-4" :class="button" @click="friends.load()">Try again</button>
+      </div>
+      <div v-else-if="friends.loaded" class="mx-auto max-w-md py-12 text-center text-sm text-muted">
+        <h2 class="text-lg font-semibold text-body">No friends yet</h2>
+        <p class="mt-1">Everyone who shares a server with you shows up here. Create a server and invite people, or join one.</p>
+        <div class="mt-5 flex flex-wrap justify-center gap-2">
+          <button type="button" :class="button" @click="adding = true">Create or join a server</button>
+          <button v-if="mayMakeCodes" type="button" class="rounded bg-composer px-4 py-2 text-sm font-medium text-body hover:bg-hover" @click="settings = 'connect-code'">
+            Connect a friend
+          </button>
+        </div>
+      </div>
+      <p v-else class="py-12 text-center text-sm text-muted">Loading your friends…</p>
     </div>
     <CallBars />
-    <SettingsOverlay v-if="settingsOpen" @close="settingsOpen = false" />
+
+    <template #members>
+      <div data-active-now>
+        <h2 class="mb-3 font-semibold text-header">Active Now</h2>
+        <button
+          v-for="room in friends.activeNow"
+          :key="room.channelId"
+          type="button"
+          class="mb-2 block w-full rounded-lg bg-floating p-3 text-left hover:bg-hover"
+          :title="`Open ${room.guildName}`"
+          @click="router.push({ name: 'guild', params: { guildId: room.guildId } })"
+        >
+          <span class="flex items-center gap-1.5 text-sm font-medium text-body">
+            <Volume2 :size="15" class="shrink-0 text-status-online" /> <span class="truncate">{{ room.channelName }}</span>
+          </span>
+          <span class="block truncate text-xs text-muted">{{ room.guildName }}</span>
+          <span v-for="p in room.people" :key="p.id" class="mt-2 flex items-center gap-2 text-sm text-body">
+            <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-composer text-[10px] font-bold" :class="speakingRing(voice, p.id)">
+              {{ initials(p.name) }}
+            </span>
+            <span class="truncate">{{ p.name }}</span>
+          </span>
+        </button>
+        <p v-if="!friends.activeNow.length" class="text-sm">Nobody is in a voice channel right now.</p>
+      </div>
+    </template>
+    <AddServerDialog v-if="adding" @close="adding = false" />
+    <SettingsOverlay v-if="settings" :page="settings" @close="settings = null" />
   </AppShell>
 </template>

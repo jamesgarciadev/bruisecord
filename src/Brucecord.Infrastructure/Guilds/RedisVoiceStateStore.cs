@@ -53,13 +53,9 @@ public class RedisVoiceStateStore(IConnectionMultiplexer redis) : IVoiceStateSto
             var stale = new List<RedisValue>();
             for (var i = 0; i < members.Length; i++)
             {
-                if (values[i].IsNull)
-                {
-                    stale.Add(members[i]); // user key expired — prune the index entry
-                    continue;
-                }
-                var state = JsonSerializer.Deserialize<VoiceStateDto>((string)values[i]!, Json);
-                if (state is not null) results.Add(state);
+                var state = values[i].IsNull ? null : JsonSerializer.Deserialize<VoiceStateDto>((string)values[i]!, Json);
+                if (state?.GuildId == guildId) results.Add(state);
+                else stale.Add(members[i]); // expired, or in a call of another guild by now
             }
             if (stale.Count > 0)
                 await db.SetRemoveAsync(GuildIndex(guildId), stale.ToArray());

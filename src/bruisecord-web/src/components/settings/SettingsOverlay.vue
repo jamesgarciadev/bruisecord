@@ -35,6 +35,7 @@ import ConnectCodePane from '@/components/settings/ConnectCodePane.vue'
 import PeoplePane from '@/components/settings/PeoplePane.vue'
 import VoiceSettingsPane from '@/components/settings/VoiceSettingsPane.vue'
 
+const props = defineProps<{ page?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const auth = useAuthStore()
 const voice = useVoiceStore()
@@ -75,7 +76,7 @@ const sections: Entry[] = [
 
 const ACCOUNT_CHILDREN = ['account-info', 'password', 'account-status']
 // Land on Voice & Video — the experience pane is the point of this app.
-const active = ref('voice')
+const active = ref(props.page ?? 'voice')
 const isAccountPage = computed(() => active.value === 'account' || ACCOUNT_CHILDREN.includes(active.value))
 
 const pageTitle = computed(() => {

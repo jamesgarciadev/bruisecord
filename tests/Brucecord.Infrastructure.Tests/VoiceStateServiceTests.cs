@@ -366,6 +366,7 @@ public class FakeGuildsRepository : IGuildsRepository
     public Task<GuildMember?> FindMembershipAsync(Guid guildId, Guid userId, CancellationToken ct = default) => Task.FromResult(Member);
     public Task<List<GuildMember>> ListMembersAsync(Guid guildId, CancellationToken ct = default) => Task.FromResult(new List<GuildMember>());
     public Task<List<GuildMember>> ListMembersForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default) => Task.FromResult(new List<GuildMember>());
+    public Task<List<User>> ListFriendsAsync(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<int> CountMembersAsync(Guid guildId, CancellationToken ct = default) => Task.FromResult(0);
     public Task AddMembershipAsync(GuildMember member, CancellationToken ct = default) => Task.CompletedTask;
     public void RemoveMembership(GuildMember member) { }

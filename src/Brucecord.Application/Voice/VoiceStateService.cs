@@ -82,6 +82,9 @@ public class VoiceStateService(
             roomMute);
 
         await store.UpsertAsync(state, ct);
+        // The other server isn't told about this channel, only that they left theirs.
+        if (existing is not null && existing.GuildId != channel.GuildId)
+            await realtime.VoiceStateUpdatedAsync(existing.GuildId, existing with { ChannelId = null });
         await realtime.VoiceStateUpdatedAsync(channel.GuildId, state);
         return state;
     }

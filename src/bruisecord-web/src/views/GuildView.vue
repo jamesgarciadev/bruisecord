@@ -33,6 +33,7 @@ import {
 } from 'lucide-vue-next'
 
 import AppShell from '@/components/layout/AppShell.vue'
+import ServerRail from '@/components/ServerRail.vue'
 import StatusLine from '@/components/StatusLine.vue'
 import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
@@ -88,10 +89,6 @@ const activeChannel = computed(() => {
   const text = guilds.workspace.channels.filter((c) => c.type === 'text')
   return text[0] ?? null
 })
-
-function openGuild(id: string): void {
-  if (id !== guildId.value) void router.push({ name: 'guild', params: { guildId: id } })
-}
 
 // ---- permissions (roles arrive with the lazy member list) -------------------
 
@@ -380,24 +377,7 @@ watch(
   <AppShell v-model:nav-open="navOpen" v-model:members-open="membersOpen">
     <!-- Guild rail -->
     <template #rail>
-      <RouterLink
-        to="/"
-        class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-header transition-all duration-200 hover:rounded-2xl"
-        title="Home"
-      >
-        B
-      </RouterLink>
-      <div class="h-px w-8 shrink-0 bg-black/30" />
-      <button
-        v-for="g in guilds.guilds"
-        :key="g.id"
-        class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-composer font-semibold text-body transition-all duration-200 hover:rounded-2xl hover:bg-brand"
-        :class="{ 'rounded-2xl bg-brand text-header': g.id === guildId }"
-        :title="g.name"
-        @click="openGuild(g.id)"
-      >
-        {{ initials(g.name) }}
-      </button>
+      <ServerRail />
     </template>
 
     <!-- Channel sidebar -->
@@ -526,7 +506,7 @@ watch(
     </template>
     <template #channels>
       <p v-if="!guilds.guilds.length" class="px-2 text-sm">
-        No servers yet — create one from the home screen.
+        No servers yet. Create or join one with the + on the left.
       </p>
       <template v-else-if="guilds.workspace">
         <button
@@ -747,7 +727,7 @@ watch(
       </div>
       <div v-else>
         <h1 class="text-xl font-semibold text-body">No server selected</h1>
-        <p class="mt-1 text-sm">Pick a server from the rail, or create one on the home screen.</p>
+        <p class="mt-1 text-sm">Pick a server on the left, or add one with the +.</p>
       </div>
     </div>
 

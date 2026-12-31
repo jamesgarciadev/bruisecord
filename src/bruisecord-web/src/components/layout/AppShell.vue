@@ -12,6 +12,9 @@
 const navOpen = defineModel<boolean>('navOpen', { default: false })
 const membersOpen = defineModel<boolean>('membersOpen', { default: false })
 
+/** What the right column is called: "Members" in a server. */
+withDefaults(defineProps<{ asideLabel?: string }>(), { asideLabel: 'Members' })
+
 function closeDrawers(): void {
   navOpen.value = false
   membersOpen.value = false
@@ -69,7 +72,7 @@ function closeDrawers(): void {
     >
       <aside
         class="discord-scroll h-full w-[280px] max-w-[85vw] overflow-y-auto bg-sidebar p-4 text-muted lg:w-[240px]"
-        aria-label="Members"
+        :aria-label="asideLabel"
       >
         <slot name="members" />
       </aside>

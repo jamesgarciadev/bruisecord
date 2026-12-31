@@ -58,6 +58,11 @@ export interface MemberDto {
   serverMuted: boolean; serverDeafened: boolean
 }
 
+/** GET /api/friends: everyone who shares a server with you. */
+export interface FriendDto {
+  id: string; username: string; displayName: string | null; avatarKey: string | null; presence: string
+}
+
 /** A moderation log entry (§10.7). `changes` keeps the names as they were at the time. */
 export interface AuditLogEntryDto {
   guildId: string
@@ -218,6 +223,8 @@ export const api = {
   changeAccount: (id: string, change: { role?: 'Admin' | 'Member'; disabled?: boolean }) =>
     request<void>('PATCH', `/api/instance/accounts/${id}`, change),
   removeDevice: (id: string) => request<void>('DELETE', `/api/instance/devices/${id}`),
+
+  friends: () => request<FriendDto[]>('GET', '/api/friends'),
 
   // ---- guilds ----
   listGuilds: () => request<GuildDto[]>('GET', '/api/guilds'),

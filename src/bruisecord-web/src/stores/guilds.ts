@@ -48,6 +48,9 @@ export const useGuildsStore = defineStore('guilds', () => {
   /** The server list of this connection has arrived. */
   const loaded = ref(false)
 
+  /** Goes up when people or servers came or went, so our friends may have changed (stores/friends.ts). */
+  const peopleVersion = ref(0)
+
   let unsubscribe: (() => void) | null = null
   let connection: unknown
 
@@ -118,6 +121,7 @@ export const useGuildsStore = defineStore('guilds', () => {
 
   function hydrate(ready: ReadyDto): void {
     lost.value = false // comes with every connection, also after a drop
+    peopleVersion.value++
     guilds.value = ready.guilds
     loaded.value = true
     channels.value = ready.channels
@@ -140,6 +144,7 @@ export const useGuildsStore = defineStore('guilds', () => {
 
   /** We are no longer in this guild, or it no longer exists. */
   function dropGuild(id: string): void {
+    peopleVersion.value++
     guilds.value = guilds.value.filter((g) => g.id !== id)
     channels.value = channels.value.filter((c) => c.guildId !== id)
     delete members.value[id]
@@ -148,6 +153,7 @@ export const useGuildsStore = defineStore('guilds', () => {
   }
 
   function upsertMember(member: MemberDto): void {
+    peopleVersion.value++
     const list = members.value[member.guildId]
     if (!list) return // not loaded yet; loading it will include them
     const idx = list.findIndex((m) => m.userId === member.userId)
@@ -156,6 +162,7 @@ export const useGuildsStore = defineStore('guilds', () => {
   }
 
   function removeMember(guildId: string, userId: string): void {
+    peopleVersion.value++
     const list = members.value[guildId]
     if (list) members.value[guildId] = list.filter((m) => m.userId !== userId)
   }
@@ -186,6 +193,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('guild.joined', ({ guild, channels }) => {
       if (!guilds.value.some((x) => x.id === guild.id)) guilds.value.push(guild)
       channels.forEach(upsertChannel)
+      peopleVersion.value++
     })
     on('guild.updated', (g) => {
       const idx = guilds.value.findIndex((x) => x.id === g.id)
@@ -277,6 +285,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     activeGuildId,
     connected,
     lost,
+    peopleVersion,
     workspace,
     channelTree,
     channelsByGuild,

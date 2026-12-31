@@ -193,7 +193,7 @@ async function flow(olga, fred) {
   await olga.click(exact('a', 'Create an account'))
   await olga.sees('sign-up: says what the owner can see', `${at('/register')} && ${says('internet addresses you connect from')} && !${says('Invite code')}`)
   await olga.register()
-  await olga.sees('sign-up: she is in', `${at('/')} && ${says('No servers yet')}`)
+  await olga.sees('sign-up: she is in', `${at('/')} && ${says('No friends yet')}`)
 
   // ---- making codes, before there is any server ----
   await olga.settings('Connect a friend')
@@ -214,6 +214,7 @@ async function flow(olga, fred) {
   await olga.closeSettings()
 
   // ---- a server to be invited to ----
+  await olga.click(titled('Add a server'))
   await olga.type('input[placeholder="Server name"]', 'Pairing check')
   await olga.click(exact('button', 'Create'))
   await olga.sees('Olga makes a server', `location.pathname.startsWith('/guild/')`)

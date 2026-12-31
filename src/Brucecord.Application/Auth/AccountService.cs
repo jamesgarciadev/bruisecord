@@ -44,6 +44,14 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         connections.Close([], userId);
         await voice.RecheckAsync(userId); // ends their call
+        await TellGuildsAsync(userId, ct);
+    }
+
+    /// <summary>They stop or start being someone's friend.</summary>
+    private async Task TellGuildsAsync(Guid userId, CancellationToken ct)
+    {
+        foreach (var m in await repo.ListMembershipsForUserAsync(userId, ct))
+            await gateway.MemberUpdatedAsync(m.GuildId, m.ToDto("Offline"));
     }
 
     /// <summary>By the Owner of the server. Doing it again changes nothing.</summary>
@@ -58,6 +66,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         }
         user.DisabledAt = null;
         await repo.SaveChangesAsync(ct);
+        await TellGuildsAsync(userId, ct);
     }
 
     /// <summary>Getting the server back takes logging in as its Owner, so that account has to stay usable.</summary>

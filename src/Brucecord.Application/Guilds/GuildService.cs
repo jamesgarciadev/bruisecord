@@ -94,6 +94,15 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
             .ToList();
     }
 
+    /// <summary>Not stored anywhere: it follows from the memberships (docs/messages-design.md, section 1).</summary>
+    public async Task<List<FriendDto>> ListFriendsAsync(Guid userId, CancellationToken ct = default)
+    {
+        var friends = await repo.ListFriendsAsync(userId, ct);
+        var presences = await presence.GetManyAsync(friends.Select(f => f.Id).ToList(), ct);
+        return friends.Select(f => new FriendDto(f.Id, f.Username, f.DisplayName, f.AvatarKey,
+            PresenceService.Compute(presences.GetValueOrDefault(f.Id)))).ToList();
+    }
+
     // --- helpers ---
 
     public async Task<GuildMember?> RequireMembershipAsync(Guid userId, Guid guildId, CancellationToken ct = default) =>

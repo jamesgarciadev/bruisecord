@@ -95,10 +95,9 @@ public class GatewayHub(
     {
         var uid = UserId;
         await presence.SetIdleAsync(uid, idle);
-        var guildIds = await guilds.GetGuildIdsAsync(uid);
-        foreach (var gid in guildIds)
-            await Clients.Group($"guild:{gid}").SendAsync("presence.updated",
-                new PresenceDto(uid, idle ? "Idle" : "Online", null));
+        // What it is now, not what was asked for: idle changes nothing for Do Not Disturb and Invisible.
+        var now = (await presence.GetManyAsync([uid])).GetValueOrDefault(uid);
+        await AnnouncePresenceAsync(uid, PresenceService.Compute(now), now?.CustomStatusText);
     }
 
     /// <summary>heartbeat {} — client every 15 s; connection liveness is SignalR's job, this just acks.</summary>

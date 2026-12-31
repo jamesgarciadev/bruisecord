@@ -32,6 +32,11 @@ public class EfGuildsRepository(BrucecordDbContext db) : IGuildsRepository
     public Task<List<GuildMember>> ListMembersForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default) =>
         db.GuildMembers.Include(m => m.User).Where(m => guildIds.Contains(m.GuildId)).ToListAsync(ct);
 
+    public Task<List<User>> ListFriendsAsync(Guid userId, CancellationToken ct = default) =>
+        db.Users.AsNoTracking()
+            .Where(u => u.Id != userId && u.DisabledAt == null && u.GuildMemberships.Any(m => m.Guild.Members.Any(o => o.UserId == userId)))
+            .ToListAsync(ct);
+
     public Task<int> CountMembersAsync(Guid guildId, CancellationToken ct = default) =>
         db.GuildMembers.CountAsync(m => m.GuildId == guildId, ct);
 

@@ -262,7 +262,7 @@ public sealed class TestGateway : IAsyncDisposable
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
         "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
-        "lockin.updated", "lockin.invited",
+        "lockin.updated", "lockin.invited", "presence.updated",
     ];
 
     private readonly HubConnection _hub;
@@ -283,6 +283,8 @@ public sealed class TestGateway : IAsyncDisposable
         }
         throw new Xunit.Sdk.XunitException($"no {name}; got {string.Join(", ", Events.Select(e => e.Name))}");
     }
+
+    public Task Tell(string method, params object?[] args) => _hub.InvokeCoreAsync(method, args);
 
     public ValueTask DisposeAsync() => _hub.DisposeAsync();
 }

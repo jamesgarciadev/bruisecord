@@ -201,13 +201,14 @@ public class RealPagesTests(Xunit.Abstractions.ITestOutputHelper output)
                 await Type(page, "input[type=date]", "1990-01-01");
                 await MistBrowserTests.Js(page, "void document.querySelector('input[type=checkbox]').click()");
                 await Click(page, "button[type=submit]");
-                await Sees(page, "signed in", Says("No servers yet"));
+                await Sees(page, "signed in", Says("No friends yet"));
 
                 await Click(page, "button[title='User settings']");
                 await Click(page, "nav button", "People & devices");
                 await Sees(page, "listed as a Windows device", $"/Mist on Windows · this device\\s+windows ·/.test(document.querySelector('[data-account=olga]')?.innerText)");
                 await Click(page, "button[title='Close settings (Esc)']");
 
+                await Click(page, "button[title='Add a server']");
                 await Type(page, "input[placeholder='Server name']", "App check");
                 await Click(page, "button", "Create");
                 await Sees(page, "in the new server", "location.pathname.startsWith('/guild/')");

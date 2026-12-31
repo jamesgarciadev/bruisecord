@@ -2705,7 +2705,7 @@ describe('a call goes on while changing pages', () => {
   it('home and back is the same call, with its controls in view', async () => {
     const before = [...h.log]
     await go('/')
-    expect(page.text()).toContain('Create a server') // really the home page
+    expect(page.find('[data-active-now]').exists()).toBe(true) // really the home page
     expect(page.text()).toContain('Voice Connected')
     expect(page.text()).toContain('Lounge — Crib')
     expect(page.find('[data-call-bar]').exists()).toBe(true) // on a phone the side panel is hidden
@@ -2751,7 +2751,8 @@ describe('a call goes on while changing pages', () => {
   it('ends at once when signing out on the home page, also if the server never answers', async () => {
     await go('/')
     vi.stubGlobal('fetch', () => new Promise(() => undefined))
-    await page.findAll('button').find((b) => b.text().startsWith('Sign out'))!.trigger('click')
+    await page.get('button[title="User settings"]').trigger('click')
+    await page.findAll('button').find((b) => b.text() === 'Sign Out')!.trigger('click')
     await tick()
     expect(now()).toEqual(ENDED)
   })

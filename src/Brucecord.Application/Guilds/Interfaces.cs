@@ -15,6 +15,8 @@ public interface IGuildsRepository
     Task<GuildMember?> FindMembershipAsync(Guid guildId, Guid userId, CancellationToken ct = default);
     Task<List<GuildMember>> ListMembersAsync(Guid guildId, CancellationToken ct = default);          // includes User
     Task<List<GuildMember>> ListMembersForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default);
+    /// <summary>Everyone who shares a guild with this user, without disabled accounts.</summary>
+    Task<List<User>> ListFriendsAsync(Guid userId, CancellationToken ct = default);
     Task<int> CountMembersAsync(Guid guildId, CancellationToken ct = default);
     Task AddMembershipAsync(GuildMember member, CancellationToken ct = default);
     void RemoveMembership(GuildMember member);
