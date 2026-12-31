@@ -12,6 +12,13 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // The home page too, with one conversation instead of the friends.
+      path: '/messages/:conversationId',
+      name: 'conversation',
+      component: HomeView,
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/LoginView.vue'),
@@ -41,7 +48,6 @@ const router = createRouter({
       component: () => import('@/views/ConnectView.vue'),
       // always reachable: also for a second account, and to set up a server that doesn't ask for codes yet
     },
-    // Phase 2+: /settings, per-channel message routes
   ],
 })
 

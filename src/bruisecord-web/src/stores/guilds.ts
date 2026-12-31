@@ -11,12 +11,14 @@ import {
   type GuildDto,
   type LockInGroupDto,
   type MemberDto,
+  type MessageDto,
   type PresenceDto,
   type ReadyDto,
   type VoiceStateDto,
 } from '@/lib/api'
 import { connectGateway, onGatewayEvent, type GatewayEvents } from '@/lib/gateway'
 import { useAuthStore } from '@/stores/auth'
+import { useConversationsStore } from '@/stores/conversations'
 import { useMessagesStore } from '@/stores/messages'
 import { useNoticesStore } from '@/stores/notices'
 
@@ -123,6 +125,7 @@ export const useGuildsStore = defineStore('guilds', () => {
   function hydrate(ready: ReadyDto): void {
     lost.value = false // comes with every connection, also after a drop
     useMessagesStore().connected()
+    void useConversationsStore().load()
     peopleVersion.value++
     guilds.value = ready.guilds
     loaded.value = true
@@ -208,10 +211,21 @@ export const useGuildsStore = defineStore('guilds', () => {
       channels.value = channels.value.filter((c) => !(c.id === id && c.guildId === guildId))
     })
     const messages = useMessagesStore()
-    on('message.created', messages.notice)
-    on('message.updated', messages.notice)
-    on('message.deleted', messages.notice)
-    on('conversation.reset', (e) => messages.reset(e.conversationId))
+    const conversations = useConversationsStore()
+    const inChannel = (id: string): boolean => channels.value.some((c) => c.conversationId === id)
+    const heard = (m: MessageDto): void => {
+      messages.notice(m)
+      if (!inChannel(m.conversationId)) conversations.heard(m)
+    }
+    on('message.created', heard)
+    on('message.updated', heard)
+    on('message.deleted', heard)
+    on('conversation.updated', conversations.updated)
+    on('conversation.removed', (e) => conversations.removed(e.conversationId, e.rev))
+    on('conversation.reset', ({ conversationId: id }) => {
+      messages.reset(id)
+      if (!inChannel(id)) void conversations.load() // its newest message may be gone
+    })
     on('guild.member.added', upsertMember)
     on('guild.member.updated', upsertMember)
     on('guild.member.removed', (m) => {

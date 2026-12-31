@@ -32,6 +32,9 @@ export type GatewayEvents = {
   'message.deleted': import('@/lib/api').MessageDto
   /** Messages were removed for good, with an account. */
   'conversation.reset': { conversationId: string }
+  /** A private conversation or group is new to us, or its people or name changed. */
+  'conversation.updated': import('@/lib/api').ConversationDto
+  'conversation.removed': { conversationId: string; rev: number }
   /** Only sent to those who are Moderator or higher at that moment. */
   'audit.entry.created': import('@/lib/api').AuditLogEntryDto
   /** All Lock In groups in that channel, each time one of them changes. */

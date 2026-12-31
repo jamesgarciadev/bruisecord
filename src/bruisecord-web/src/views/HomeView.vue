@@ -1,9 +1,13 @@
 <script setup lang="ts">
 // The home page (docs/messages-design.md, section 1): your friends, and who is in a voice channel now.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { Menu, Users, Volume2 } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { Menu, MessageSquare, Users, Volume2 } from 'lucide-vue-next'
 
+import ConversationList from '@/components/conversations/ConversationList.vue'
+import ConversationPage from '@/components/conversations/ConversationPage.vue'
+import PeopleList from '@/components/conversations/PeopleList.vue'
+import PickFriendsDialog from '@/components/conversations/PickFriendsDialog.vue'
 import AddServerDialog from '@/components/AddServerDialog.vue'
 import AppShell from '@/components/layout/AppShell.vue'
 import ServerRail from '@/components/ServerRail.vue'
@@ -15,13 +19,18 @@ import CallPanel from '@/components/voice/CallPanel.vue'
 import { presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
+import type { ConversationDto } from '@/lib/api'
+import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
 import { useGuildsStore } from '@/stores/guilds'
+import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const friends = useFriendsStore()
+const conversations = useConversationsStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
 
@@ -32,6 +41,26 @@ const adding = ref(false)
 /** The settings, open at this page; null when closed. */
 const settings = ref<string | null>(null)
 const mayMakeCodes = computed(() => auth.user?.instanceRole === 'Owner' || auth.user?.instanceRole === 'Admin')
+
+/** The conversation that is open instead of the friends. */
+const openId = computed(() => (route.name === 'conversation' ? String(route.params.conversationId) : null))
+const openNow = computed(() => (openId.value ? conversations.find(openId.value) : null))
+/** Choosing friends: for a new group, or from this conversation. */
+const picking = ref<{ from: ConversationDto | null } | null>(null)
+watch(openId, () => (picking.value = null))
+
+async function write(userId: string): Promise<void> {
+  try {
+    const id = await conversations.openPrivate(userId)
+    void router.push({ name: 'conversation', params: { conversationId: id } })
+  } catch (e) {
+    useNoticesStore().show(e instanceof Error ? e.message : "That didn't work. Please try again.")
+  }
+}
+function toFriends(): void {
+  navOpen.value = false
+  void router.push({ name: 'home' })
+}
 
 const tabs = ['Online', 'All'] as const
 const tab = ref<(typeof tabs)[number]>('Online')
@@ -62,7 +91,7 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
 </script>
 
 <template>
-  <AppShell v-model:nav-open="navOpen" v-model:members-open="activeOpen" aside-label="Active Now">
+  <AppShell v-model:nav-open="navOpen" v-model:members-open="activeOpen" :aside-label="openNow ? 'People' : 'Active Now'">
     <template #rail>
       <ServerRail />
     </template>
@@ -70,12 +99,14 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
     <template #channels>
       <button
         type="button"
-        class="flex w-full items-center gap-2.5 rounded bg-active px-2 py-2 text-left text-sm font-medium text-body"
-        aria-current="page"
-        @click="navOpen = false"
+        class="flex w-full items-center gap-2.5 rounded px-2 py-2 text-left text-sm font-medium"
+        :class="openId ? 'text-muted hover:bg-hover hover:text-body' : 'bg-active text-body'"
+        :aria-current="openId ? undefined : 'page'"
+        @click="toFriends()"
       >
         <Users :size="18" /> Friends
       </button>
+      <ConversationList @opened="navOpen = false" @create="picking = { from: null }" />
     </template>
     <template #voice-panel>
       <CallPanel />
@@ -84,6 +115,15 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
       <UserPanel @settings="settings = 'voice'" />
     </template>
 
+    <ConversationPage
+      v-if="openId"
+      :key="openId"
+      :conversation-id="openId"
+      @menu="navOpen = !navOpen"
+      @people="activeOpen = !activeOpen"
+      @add="picking = { from: openNow }"
+    />
+    <template v-else>
     <header class="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-black/20 px-2 py-1.5 md:px-4">
       <button type="button" :class="[drawerButton, 'md:hidden']" aria-label="Open navigation menu" :aria-expanded="navOpen" @click="navOpen = !navOpen">
         <Menu :size="20" />
@@ -132,6 +172,9 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
               </span>
               <StatusLine :status="f.presence" :in-voice="f.room !== null" />
             </span>
+            <button type="button" class="rounded-full bg-rail p-2 text-muted hover:text-body" :title="`Message ${f.name}`" :aria-label="`Message ${f.name}`" @click="write(f.id)">
+              <MessageSquare :size="18" />
+            </button>
           </li>
         </ul>
         <p v-if="!shown.length" class="py-8 text-center text-sm text-muted">
@@ -154,10 +197,12 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
       </div>
       <p v-else class="py-12 text-center text-sm text-muted">Loading your friends…</p>
     </div>
+    </template>
     <CallBars />
 
     <template #members>
-      <div data-active-now>
+      <PeopleList v-if="openNow" :conversation="openNow" />
+      <div v-else data-active-now>
         <h2 class="mb-3 font-semibold text-header">Active Now</h2>
         <button
           v-for="room in friends.activeNow"
@@ -181,6 +226,7 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
         <p v-if="!friends.activeNow.length" class="text-sm">Nobody is in a voice channel right now.</p>
       </div>
     </template>
+    <PickFriendsDialog v-if="picking" :from="picking.from" @close="picking = null" />
     <AddServerDialog v-if="adding" @close="adding = false" />
     <SettingsOverlay v-if="settings" :page="settings" @close="settings = null" />
   </AppShell>

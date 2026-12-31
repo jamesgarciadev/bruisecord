@@ -28,6 +28,7 @@ beforeEach(() => {
   calls = []
   reply = () => ({ status: 200, body: { group: null, skipped: [] } })
   vi.stubGlobal('fetch', async (path: string, init: { method: string; body?: string }) => {
+    if (path === '/api/conversations') return { ok: true, status: 200, statusText: '', text: async () => '[]' } // asked for with every connection
     const call = { method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined }
     calls.push(call)
     const { status, body } = await reply(call)

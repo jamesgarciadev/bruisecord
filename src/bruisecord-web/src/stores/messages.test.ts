@@ -36,7 +36,7 @@ class Server {
     const seq = ++this.seq
     return this.row({
       id: `m${seq}`, conversationId: '', seq, rev: 0, nonce, content, createdAt: '2026-12-31T10:00:00Z', editedAt: null, isDeleted: false,
-      author: { id: who, username: who, displayName: null, avatarKey: null },
+      author: { id: who, username: who, displayName: null, avatarKey: null }, event: null, target: null,
     }, {})
   }
   private find = (id: string) => [...this.rows.values()].find((m) => m.id === id && !m.isDeleted)

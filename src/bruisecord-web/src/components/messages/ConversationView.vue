@@ -4,7 +4,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ArrowDown, Pencil, SendHorizontal, Trash2 } from 'lucide-vue-next'
 
 import MessageText from '@/components/messages/MessageText.vue'
-import type { MessageDto } from '@/lib/api'
+import type { MessageDto, PersonDto } from '@/lib/api'
+import { eventText, personName } from '@/lib/conversations'
 import { parse } from '@/lib/messageText'
 import { initials } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
@@ -26,14 +27,15 @@ const auth = useAuthStore()
 const messages = useMessagesStore()
 const talk = computed(() => messages.talk(props.conversationId))
 
-interface Line extends MessageDto { name: string; head: boolean }
+interface Line extends MessageDto { name: string; head: boolean; line: string | null }
+const nameOf = (p: PersonDto): string => props.nameOf?.(p.id) ?? personName(p)
 const lines = computed<Line[]>(() => {
   let last: MessageDto | undefined
   return [...talk.value.rows.values()].sort((a, b) => a.seq - b.seq).map((m) => {
     // One heading for several in a row.
-    const head = last?.author.id !== m.author.id || Date.parse(m.createdAt) - Date.parse(last.createdAt) > 5 * 60_000
+    const head = !last || last.event !== null || last.author.id !== m.author.id || Date.parse(m.createdAt) - Date.parse(last.createdAt) > 5 * 60_000
     last = m
-    return { ...m, head, name: props.nameOf?.(m.author.id) ?? (m.author.displayName || m.author.username) }
+    return { ...m, head, name: nameOf(m.author), line: eventText(m, nameOf) }
   })
 })
 const more = computed(() => talk.value.low !== null && talk.value.low > 0)
@@ -156,6 +158,10 @@ const tool = 'rounded p-1.5 text-muted hover:bg-hover hover:text-body'
             class="group relative flex gap-3 px-4 py-0.5 hover:bg-hover"
             :class="m.head ? 'mt-3' : ''"
           >
+            <p v-if="m.line" class="mt-1 pl-12 text-xs text-muted [overflow-wrap:anywhere]">
+              {{ m.line }} <time class="ml-1" :datetime="m.createdAt">{{ when(m.createdAt) }}</time>
+            </p>
+            <template v-else>
             <span v-if="m.head" class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-composer text-xs font-bold" aria-hidden="true">
               {{ initials(m.name) }}
             </span>
@@ -197,6 +203,7 @@ const tool = 'rounded p-1.5 text-muted hover:bg-hover hover:text-body'
                 <Trash2 :size="15" />
               </button>
             </div>
+            </template>
           </li>
           <li v-for="u in talk.unsent" :key="u.nonce" data-unsent class="mt-1 pl-16 pr-4 text-sm">
             <span class="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{{ u.text }}</span>

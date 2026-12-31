@@ -4,11 +4,13 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-import type { FriendDto } from '@/lib/api'
+import type { ConversationDto, FriendDto, MessageDto } from '@/lib/api'
 import { watchSession } from '@/lib/session'
 import { useAuthStore } from '@/stores/auth'
+import { useConversationsStore } from '@/stores/conversations'
 import { useInviteStore } from '@/stores/invite'
 import { useMessagesStore } from '@/stores/messages'
+import { useNoticesStore } from '@/stores/notices'
 import HomeView from '@/views/HomeView.vue'
 
 const h = vi.hoisted(() => ({ handlers: new Map<string, (p: unknown) => void>() }))
@@ -34,6 +36,8 @@ const send = (name: string, payload: unknown) => h.handlers.get(name)!(payload)
 let friends: FriendDto[] | null
 let answers: Array<() => void> | null
 let created: unknown[]
+let talks: ConversationDto[]
+let asked: Array<[string, string, unknown]>
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -41,12 +45,24 @@ beforeEach(() => {
   friends = []
   answers = null
   created = []
+  talks = []
+  asked = []
+  vi.stubGlobal('confirm', () => true)
   vi.stubGlobal('fetch', async (path: string, init: { method: string; body?: string }) => {
     const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: '', text: async () => JSON.stringify(body) })
     if (path === '/api/friends') {
       const now = friends
       if (answers) await new Promise<void>((r) => answers!.push(r))
       return now ? reply(200, now) : reply(500, { detail: 'down' })
+    }
+    if (path.startsWith('/api/conversations')) {
+      const [, , , id, what] = path.split('?')[0]!.split('/')
+      if (init.method !== 'GET') asked.push([init.method, path, init.body && JSON.parse(init.body)])
+      if (what === 'messages' || what === 'changes') return reply(200, { rev: 0, more: false, reset: false, messages: [] })
+      if (!id) return reply(200, talks.filter((c) => c.kind === 'group' || c.last))
+      if (init.method === 'DELETE') return { ok: true, status: 204, statusText: '', text: async () => '' }
+      const c = talks.find((t) => t.id === (id === 'private' ? 'p' : id === 'groups' ? 'new' : id))
+      return c ? reply(200, c) : reply(404, { detail: 'Not found.' })
     }
     if (path === '/api/guilds' && init.method === 'POST') {
       const body = JSON.parse(init.body!) as { name: string }
@@ -62,18 +78,28 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function open({ role = 'Member', ready = true, voiceStates = [] as unknown[], guilds = ['g1', 'g2'] } = {}) {
+const person = (id: string) => ({ id, username: id, displayName: null, avatarKey: null })
+const talk = (id: string, people: string[], over: Partial<ConversationDto> = {}): ConversationDto => ({
+  id, rev: 1, kind: 'group', name: null, creatorId: people[0]!, people: people.map(person), createdAt: '2026-12-31T10:00:00Z', last: null, ...over,
+})
+const said = (id: string, who: string, content: string, minute = 0): MessageDto => ({
+  id: `${id}${minute}`, conversationId: id, seq: minute + 1, rev: minute + 1, nonce: `${id}${minute}`, author: person(who), content,
+  createdAt: `2026-12-31T11:0${minute}:00Z`, editedAt: null, isDeleted: false, event: null, target: null,
+})
+
+async function open({ at = '/', role = 'Member', ready = true, voiceStates = [] as unknown[], guilds = ['g1', 'g2'] } = {}) {
   useAuthStore().user = { id: 'me', username: 'me', status: 'Online', instanceRole: role } as never
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: HomeView, meta: { requiresAuth: true } },
+      { path: '/messages/:conversationId', name: 'conversation', component: HomeView, meta: { requiresAuth: true } },
       { path: '/guild/:guildId', name: 'guild', component: { template: '<i/>' }, meta: { requiresAuth: true } },
       { path: '/login', name: 'login', component: { template: '<i/>' } },
     ],
   })
   watchSession(router)
-  await router.push('/')
+  await router.push(at)
   const w = mount(HomeView, { global: { plugins: [router], stubs: { VoiceSettingsPane: true } }, attachTo: document.body })
   await flushPromises()
   if (ready) {
@@ -147,10 +173,17 @@ describe('friends', () => {
     expect(w.get('[data-active-now]').text()).not.toContain('cat')
   })
 
-  it('has no message or call button yet', async () => {
+  it('can be written to, but not called yet', async () => {
     friends = [friend('ann')]
-    const { w } = await open()
-    expect(w.get('[data-friend=ann]').findAll('button')).toHaveLength(0)
+    talks = [talk('p', ['ann', 'me'], { kind: 'private', rev: 0, creatorId: null })]
+    const { w, router } = await open()
+    expect(w.get('[data-friend=ann]').findAll('button').map((b) => b.attributes('title'))).toEqual(['Message ann'])
+    await w.get('[data-friend=ann] button').trigger('click')
+    await flushPromises()
+    expect(asked).toEqual([['POST', '/api/conversations/private/ann', undefined]])
+    expect(router.currentRoute.value.path).toBe('/messages/p')
+    expect(w.get('h1').text()).toBe('ann')
+    expect(w.find('textarea[name=message]').exists()).toBe(true)
   })
 })
 
@@ -189,6 +222,7 @@ describe('no list', () => {
     friends = [friend('secret')]
     const { w, names } = await open({ ready: false })
     useMessagesStore().talk('c').draft = 'secret'
+    useConversationsStore().updated(talk('secret', ['secret', 'me']))
     useAuthStore().user = null
     useAuthStore().user = { id: 'other', username: 'other', status: 'Online' } as never
     answers.splice(0).forEach((go) => go())
@@ -196,6 +230,7 @@ describe('no list', () => {
     expect(names()).toEqual([])
     expect(w.text()).not.toContain('secret')
     expect(useMessagesStore().talks).toEqual({})
+    expect(useConversationsStore().list).toEqual([])
   })
 })
 
@@ -214,6 +249,120 @@ describe('Active Now', () => {
   it('says so when it is quiet', async () => {
     const { w } = await open()
     expect(w.get('[data-active-now]').text()).toContain('Nobody is in a voice channel')
+  })
+})
+
+describe('private conversations and groups', () => {
+  const rows = (w: { findAll: (s: string) => Array<{ attributes: (n: string) => string | undefined }> }) => w.findAll('[data-conversation]').map((c) => c.attributes('data-conversation'))
+
+  it('lists them newest first, and follows new messages', async () => {
+    talks = [talk('p', ['ann', 'me'], { kind: 'private', last: said('p', 'ann', 'hello', 2) }), talk('g', ['me', 'bob', 'cat'], { last: said('g', 'me', 'mine', 1) })]
+    const { w } = await open()
+    expect(rows(w)).toEqual(['p', 'g'])
+    expect(w.get('[data-conversation=p]').text()).toMatch(/ann.*hello/s)
+    expect(w.get('[data-conversation=g]').text()).toMatch(/bob, cat.*You: mine/s)
+    send('message.created', said('g', 'bob', 'newest', 5))
+    await flushPromises()
+    expect(rows(w)).toEqual(['g', 'p'])
+    expect(w.get('[data-conversation=g]').text()).toContain('newest')
+  })
+
+  it('says at the top of each who can read it', async () => {
+    talks = [talk('p', ['ann', 'me'], { kind: 'private' }), talk('g', ['me', 'bob'])]
+    for (const id of ['p', 'g']) {
+      const { w } = await open({ at: `/messages/${id}` })
+      expect(w.get('[data-who-can-read]').text()).toContain('Whoever runs this server can also read it')
+      w.unmount()
+    }
+  })
+
+  it('does not offer to write to someone who is no friend any more', async () => {
+    friends = [friend('bob')]
+    talks = [talk('p', ['ann', 'me'], { kind: 'private', last: said('p', 'ann', 'x') }), talk('g', ['me', 'ann'])]
+    const { w, router } = await open({ at: '/messages/p' })
+    expect(w.find('textarea').exists()).toBe(false)
+    expect(w.text()).toContain("You can't write to each other now")
+    await router.push('/messages/g') // in a group you needn't all be friends
+    await flushPromises()
+    expect(w.find('textarea').exists()).toBe(true)
+  })
+
+  it('goes home when you are removed, and says so; a late notice does not bring it back', async () => {
+    talks = [talk('g', ['ann', 'me'], { name: 'Film', rev: 3 })]
+    const { w, router } = await open({ at: '/messages/g' })
+    talks = []
+    send('conversation.removed', { conversationId: 'g', rev: 5 })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(useNoticesStore().text).toContain('Film')
+    send('conversation.updated', talk('g', ['ann', 'me'], { rev: 4 }))
+    await flushPromises()
+    expect(rows(w)).toEqual([])
+  })
+
+  it('goes home from an address that is not yours', async () => {
+    const { router } = await open({ at: '/messages/nope' })
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(useNoticesStore().text).toContain('not available')
+  })
+
+  it('leaves without a message about being removed', async () => {
+    talks = [talk('g', ['ann', 'me'])]
+    const { w, router } = await open({ at: '/messages/g' })
+    await w.get('button[title="Leave group"]').trigger('click')
+    expect(asked).toEqual([['DELETE', '/api/conversations/g/members/me', undefined]])
+    send('conversation.removed', { conversationId: 'g', rev: 5 })
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(useNoticesStore().text).toBe('')
+  })
+
+  it('lets only whoever made it remove people; everyone can rename it', async () => {
+    talks = [talk('mine', ['me', 'ann']), talk('hers', ['ann', 'me', 'bob'])]
+    const { w, router } = await open({ at: '/messages/hers' })
+    expect(w.findAll('[data-person] button')).toHaveLength(0)
+    await w.get('button[title="Rename group"]').trigger('click')
+    await w.get('input[name=group-name]').setValue('Film')
+    await w.get('input[name=group-name]').trigger('submit')
+    await router.push('/messages/mine')
+    await flushPromises()
+    await w.get('[data-person=ann] button').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-person=me] button')).toHaveLength(0)
+    expect(asked).toEqual([['PATCH', '/api/conversations/hers', { name: 'Film' }], ['DELETE', '/api/conversations/mine/members/ann', undefined]])
+  })
+
+  const pick = async (...ids: string[]) => {
+    for (const id of ids) {
+      document.querySelector<HTMLInputElement>(`input[type=checkbox][value="${id}"]`)!.click()
+      await flushPromises()
+    }
+  }
+
+  it('makes a new group from a private conversation, which stays private', async () => {
+    friends = ['ann', 'bob', 'cat'].map((id) => friend(id))
+    talks = [talk('p', ['ann', 'me'], { kind: 'private' }), talk('new', ['me', 'ann', 'bob'])]
+    const { w, router, press } = await open({ at: '/messages/p' })
+    await w.get('button[title="Add friends"]').trigger('click')
+    expect(document.body.textContent).toContain('Your private messages stay between you two')
+    expect(document.querySelector('input[type=checkbox][value=ann]')).toBeNull()
+    await pick('bob')
+    await press('Create group')
+    expect(asked).toEqual([['POST', '/api/conversations/groups', { userIds: ['ann', 'bob'], name: '' }]])
+    expect(router.currentRoute.value.path).toBe('/messages/new')
+  })
+
+  it('adds friends to a group, at most ten people', async () => {
+    friends = 'abcdefghijkl'.split('').map((id) => friend(id))
+    talks = [talk('g', ['me', 'a', 'b', 'c', 'd', 'e', 'f', 'g'])]
+    const { w, press } = await open({ at: '/messages/g' })
+    await w.get('button[title="Add friends"]').trigger('click')
+    expect(document.body.textContent).toContain('They only see messages from now on')
+    await pick('h', 'i')
+    expect(document.querySelector<HTMLInputElement>('input[type=checkbox][value=j]')!.disabled).toBe(true)
+    await press('Add')
+    expect(asked.map((a) => a[1])).toEqual(['/api/conversations/g/members/h', '/api/conversations/g/members/i'])
+    expect(document.querySelector('[role=dialog]')).toBeNull()
   })
 })
 

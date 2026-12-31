@@ -113,7 +113,7 @@ it('shows messages of a text channel as they come, and catches up after a new co
   useAuthStore().user = { id: 'me', username: 'me', status: 'Online' } as never
   const message = (seq: number, content: string) => ({
     id: `m${seq}`, conversationId: 't1', seq, rev: seq, nonce: `n${seq}`, content, createdAt: '2026-12-31T10:00:00Z', editedAt: null, isDeleted: false,
-    author: { id: 'ann', username: 'ann', displayName: null, avatarKey: null },
+    author: { id: 'ann', username: 'ann', displayName: null, avatarKey: null }, event: null, target: null,
   })
   const rows = [message(1, 'first')]
   vi.stubGlobal('fetch', async (url: string) => ({

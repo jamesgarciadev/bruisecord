@@ -57,7 +57,7 @@ describe('text from someone else', () => {
 describe('the messages', () => {
   const message = (seq: number, who: string, content: string, over: Partial<MessageDto> = {}): MessageDto => ({
     id: `m${seq}`, conversationId: 'c', seq, rev: seq, nonce: `n${seq}`, content, createdAt: '2026-12-31T10:00:00Z', editedAt: null, isDeleted: false,
-    author: { id: who, username: who, displayName: null, avatarKey: null }, ...over,
+    author: { id: who, username: who, displayName: null, avatarKey: null }, event: null, target: null, ...over,
   })
   let rows: MessageDto[]
   let calls: Array<[string, unknown]>
@@ -166,6 +166,22 @@ describe('the messages', () => {
     expect(line(1).findAll('button')).toHaveLength(0)
     expect(w.find('textarea').exists()).toBe(false)
     expect(w.text()).toContain('Only moderators can write')
+  })
+
+  it('says what happened in a group, with nothing to change or delete', async () => {
+    const person = (id: string) => ({ id, username: id, displayName: null, avatarKey: null })
+    rows = [
+      message(1, 'me', '', { event: 'added', target: person('<b>bob</b>') }), message(2, 'me', '', { event: 'removed', target: null }),
+      message(3, 'ann', 'Film', { event: 'renamed' }), message(4, 'ann', '', { event: 'renamed' }), message(5, 'ann', '', { event: 'left' }), message(6, 'me', 'hi'),
+    ]
+    const { line } = await open({ moderator: true })
+    expect(line(1).text()).toContain('me added <b>bob</b>')
+    expect(line(2).text()).toContain('me removed someone')
+    expect(line(3).text()).toContain('ann named the group Film')
+    expect(line(4).text()).toContain("ann removed the group's name")
+    expect(line(5).text()).toContain('ann left')
+    for (const n of [1, 2, 3, 4, 5]) expect(line(n).findAll('button')).toHaveLength(0)
+    expect(line(6).text()).toMatch(/me.*hi/s) // a heading of its own
   })
 
   it('uses the names of the server, and still names someone who left', async () => {

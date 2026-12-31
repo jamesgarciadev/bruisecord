@@ -57,8 +57,22 @@ export interface ChannelDto {
 /** docs/messages-design.md, 2.3. `seq`: its place, never changes. `rev`: the conversation's number at its last change. */
 export interface MessageDto {
   id: string; conversationId: string; seq: number; rev: number; nonce: string
-  author: { id: string; username: string; displayName: string | null; avatarKey: string | null }
+  author: PersonDto
   content: string; createdAt: string; editedAt: string | null; isDeleted: boolean
+  /** added, removed, left or renamed: a line that nobody typed. */
+  event: string | null
+  /** Who was added or removed; null once that account is deleted. */
+  target: PersonDto | null
+}
+export interface PersonDto { id: string; username: string; displayName: string | null; avatarKey: string | null }
+/** A private conversation or a group. `rev`: how new this is; notices can arrive in the wrong order. */
+export interface ConversationDto {
+  id: string; rev: number; kind: 'private' | 'group'; name: string | null
+  /** Who can remove people; groups only. */
+  creatorId: string | null
+  people: PersonDto[]; createdAt: string
+  /** Only in the list. */
+  last: MessageDto | null
 }
 /** Newest first. */
 export interface MessagePageDto { rev: number; more: boolean; messages: MessageDto[] }
@@ -237,6 +251,15 @@ export const api = {
   removeDevice: (id: string) => request<void>('DELETE', `/api/instance/devices/${id}`),
 
   friends: () => request<FriendDto[]>('GET', '/api/friends'),
+
+  // ---- private conversations and groups ----
+  conversations: () => request<ConversationDto[]>('GET', '/api/conversations'),
+  conversation: (id: string) => request<ConversationDto>('GET', `/api/conversations/${encodeURIComponent(id)}`),
+  openPrivate: (userId: string) => request<ConversationDto>('POST', `/api/conversations/private/${userId}`),
+  createGroup: (userIds: string[], name: string) => request<ConversationDto>('POST', '/api/conversations/groups', { userIds, name }),
+  renameGroup: (id: string, name: string) => request<ConversationDto>('PATCH', `/api/conversations/${id}`, { name }),
+  addToGroup: (id: string, userId: string) => request<ConversationDto>('PUT', `/api/conversations/${id}/members/${userId}`),
+  removeFromGroup: (id: string, userId: string) => request<void>('DELETE', `/api/conversations/${id}/members/${userId}`),
 
   // ---- messages ----
   messages: (conversationId: string, before?: number) =>

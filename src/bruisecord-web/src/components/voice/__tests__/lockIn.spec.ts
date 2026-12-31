@@ -155,6 +155,7 @@ describe('Shared Lock In', () => {
   beforeEach(() => {
     sent = []
     vi.stubGlobal('fetch', async (path: string, init: { method: string; body?: string }) => {
+      if (path === '/api/conversations') return { ok: true, status: 200, statusText: '', text: async () => '[]' } // asked for with every connection
       sent.push(`${init.method} ${path.replace('/api/channels/A/lock-in', '') || '/'} ${init.body ?? ''}`.trim())
       return { ok: true, status: 200, statusText: '', text: async () => '{"group":null,"skipped":[]}' }
     })
