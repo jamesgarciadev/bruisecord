@@ -111,6 +111,9 @@ async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> 
   return inTime
 }
 
+/** From here on our own ring shows: -50 dB, below a quiet voice and above a quiet room. */
+const OWN_VOICE_RMS = 0.003
+
 export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
@@ -171,6 +174,8 @@ export const useVoiceStore = defineStore('voice', () => {
   const soundLocked = ref(false) // browser blocked autoplay; banner offers a tap-to-unlock
   const audioState = ref('no remote audio yet') // live diagnostic: how many remote <audio> els are playing
   const activeSpeakers = ref<Set<string>>(new Set()) // sids currently transmitting audio
+  /** Is our own voice being sent? Measured here, not by the server, which ignores quiet microphones. Null: can't tell. */
+  const ownVoice = ref<boolean | null>(null)
   const roomVersion = ref(0) // bumped on membership / track-mute changes so participant views re-render
 
   // ---- non-reactive LiveKit handles ----
@@ -222,7 +227,9 @@ export const useVoiceStore = defineStore('voice', () => {
         identity: p.identity,
         name: displayNameFor(p.identity, isYou),
         isYou,
-        speaking: activeSpeakers.value.has(p.sid),
+        speaking: isYou
+          ? !micMuted.value && !serverMuted.value && (ownVoice.value ?? activeSpeakers.value.has(p.sid))
+          : activeSpeakers.value.has(p.sid),
         // Someone muted by a moderator has no mic track at all.
         micMuted: micIsMuted(p) || p.permissions?.canPublish === false,
         moderatorMuted: p.permissions?.canPublish === false,
@@ -350,6 +357,7 @@ export const useVoiceStore = defineStore('voice', () => {
     }
     audioEls.clear()
     activeSpeakers.value = new Set()
+    ownVoice.value = null
     updateAudioState()
   }
 
@@ -769,6 +777,20 @@ export const useVoiceStore = defineStore('voice', () => {
       }, 30_000)
     }
   })
+
+  // Our own ring, ten times a second. It stays on briefly between words, but not once nothing is sent at all.
+  let ownMeter: ReturnType<typeof setInterval> | null = null
+  let lastHeard = 0
+  watch(inRoom, (inside) => {
+    if (ownMeter) clearInterval(ownMeter)
+    ownMeter = inside ? setInterval(measureOwnVoice, 100) : null
+  })
+  function measureOwnVoice(): void {
+    const mic = current?.mic
+    const level = mic ? mic.level() : 0
+    if (level !== null && level >= OWN_VOICE_RMS) lastHeard = Date.now()
+    ownVoice.value = level === null ? null : level > 0 && Date.now() - lastHeard < 300
+  }
 
   // ---- mute / deafen buttons (bible §6.4) ----
   // Both work at any time. Outside a call, or while still connecting, they just change the

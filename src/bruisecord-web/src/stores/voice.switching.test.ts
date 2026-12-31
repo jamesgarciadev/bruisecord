@@ -64,11 +64,15 @@ const h = vi.hoisted(() => {
 
   interface FakeTrack {
     stopped: boolean
+    enabled: boolean
+    /** How loud it is right now, if it comes out of a graph; otherwise it is a microphone. */
+    level?: () => number
     stop: () => void
   }
   const makeTrack = (): FakeTrack => {
     const t: FakeTrack = {
       stopped: false,
+      enabled: true,
       stop: () => {
         t.stopped = true
       },
@@ -80,6 +84,9 @@ const h = vi.hoisted(() => {
   class FakeLocalAudioTrack {
     isMuted = false
     source = 'unknown'
+    get mediaStreamTrack(): FakeTrack {
+      return this.media
+    }
     constructor(
       public media: FakeTrack,
       public deviceId?: string,
@@ -87,9 +94,11 @@ const h = vi.hoisted(() => {
     mute = async (): Promise<void> => {
       if (flags.trackMuteFails) throw new Error('mute failed')
       this.isMuted = true
+      this.media.enabled = false
     }
     unmute = async (): Promise<void> => {
       this.isMuted = false
+      this.media.enabled = true
     }
     stop = (): void => this.media.stop()
   }
@@ -306,6 +315,12 @@ let gainNodes: Array<{ gain: FakeParam }> = []
 let boosted: Array<{ who: unknown; gain: { value: number } }> = []
 const ctxFlags = { state: 'running', sink: 'ok' as 'ok' | 'fails' | 'missing' }
 let contexts: FakeAudioContext[] = []
+/** How loud the user talks into any microphone (RMS). */
+let talking = 0
+interface FakeNode { inputs?: Array<() => number>; gain?: { value: number }; analyser?: true }
+const loudness = (n: FakeNode): number => (n.inputs ?? []).reduce((sum, f) => sum + f(), 0) * (n.gain?.value ?? 1)
+const loudnessOf = (t: { stopped: boolean; enabled: boolean; level?: () => number }): number =>
+  t.stopped || !t.enabled ? 0 : (t.level?.() ?? talking)
 
 /** An AudioParam that follows its schedule on the audio clock, with no timer involved. */
 class FakeParam {
@@ -362,27 +377,49 @@ class FakeAudioContext {
     if (this.suspend.mock.calls.length > 0) this.become('running') // only what we suspended ourselves
   }
   close = async (): Promise<void> => undefined
-  createMediaStreamSource = (stream: { tracks?: unknown[] }) => {
+  createAnalyser = () => {
+    const node = {
+      analyser: true as const,
+      fftSize: 2048,
+      inputs: [] as Array<() => number>,
+      getFloatTimeDomainData: (buf: Float32Array) => void buf.fill(loudness({ inputs: node.inputs })),
+    }
+    return node
+  }
+  createMediaStreamSource = (stream: { tracks?: unknown[]; getTracks?: () => unknown[] }) => {
+    const heard = (stream.tracks ?? stream.getTracks?.() ?? []) as Array<Parameters<typeof loudnessOf>[0]>
+    const sound = (): number => heard.reduce((sum, t) => sum + loudnessOf(t), 0)
+    const targets: FakeNode[] = []
     const entry = { who: stream.tracks?.[0], gain: { value: 0 } }
     return {
-      connect: (node: { gain: { value: number } }) => {
-        if (entry.who === undefined) return // our own mic
+      connect: (node: FakeNode & { gain: { value: number } }) => {
+        node.inputs?.push(sound)
+        targets.push(node)
+        if (entry.who === undefined || node.analyser) return // our own mic
         entry.gain = node.gain
         boosted.push(entry)
       },
       disconnect: () => {
+        for (const n of targets) n.inputs = n.inputs?.filter((f) => f !== sound)
         boosted = boosted.filter((b) => b !== entry)
       },
     }
   }
   createGain = () => {
-    const node = { gain: new FakeParam(), connect: () => undefined, disconnect: () => undefined }
+    const node = {
+      gain: new FakeParam(),
+      inputs: [] as Array<() => number>,
+      connect: (to: FakeNode) => void to.inputs?.push(() => loudness(node)),
+      disconnect: () => undefined,
+    }
     gainNodes.push(node)
     return node
   }
   createMediaStreamDestination = () => {
     const track = h.makeTrack()
-    return { stream: { getAudioTracks: () => [track] } }
+    const inputs: Array<() => number> = []
+    track.level = () => loudness({ inputs })
+    return { inputs, stream: { getAudioTracks: () => [track] } }
   }
 }
 
@@ -424,6 +461,7 @@ beforeEach(() => {
   gainNodes = []
   boosted = []
   contexts = []
+  talking = 0
   ctxFlags.state = 'running'
   ctxFlags.sink = 'ok'
   h.gum.mockImplementation(
@@ -2364,6 +2402,25 @@ describe('push-to-talk in the Windows app', () => {
     expect(h.lastReport).toMatchObject({ muted: false })
   })
 
+  it('shows your ring only while the key is held', async () => {
+    const voice = await withKey()
+    const ring = (): boolean => voice.participants[0]!.speaking
+    talking = 0.05
+    await seconds(0.2)
+    expect(ring()).toBe(false)
+    held(true)
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+    held(false)
+    await seconds(0.1) // no lingering, as between words
+    expect(ring()).toBe(false)
+    held(true)
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+    await seconds(1.1) // the app lost track of the key
+    expect(ring()).toBe(false)
+  })
+
   it('goes silent within a second when "held" stops coming, without a timer', async () => {
     await withKey()
     held(true)
@@ -2501,6 +2558,111 @@ describe('push-to-talk in the Windows app', () => {
     await tick()
     expect(prompts).toHaveLength(0)
     expect(room('A').micLive).toBe(true)
+  })
+})
+
+describe('your own ring shows that Mist is sending your voice', () => {
+  const ring = (): boolean => useVoiceStore().participants.find((p) => p.isYou)?.speaking ?? false
+  const serverSays = (...who: unknown[]): void => room('A').emit('activeSpeakersChanged', who)
+  async function inCall(): Promise<void> {
+    void useVoiceStore().join('A')
+    await tick()
+  }
+
+  it('lights up at once for a quiet voice the server ignores, and not for silence', async () => {
+    await inCall()
+    talking = 0.0005 // a quiet room
+    await seconds(0.5)
+    expect(ring()).toBe(false)
+    talking = 0.006
+    await seconds(0.1)
+    expect(ring()).toBe(true)
+    talking = 0
+    await seconds(1)
+    expect(ring()).toBe(false)
+  })
+
+  it('does not flicker between words', async () => {
+    await inCall()
+    talking = 0.05
+    await seconds(0.2)
+    talking = 0.0005
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+    await seconds(0.3)
+    expect(ring()).toBe(false)
+  })
+
+  it('never shows while muted, whatever the server still says', async () => {
+    await inCall()
+    talking = 0.05
+    await seconds(0.2)
+    void useVoiceStore().toggleMic()
+    expect(ring()).toBe(false) // at once
+    serverSays(room('A').localParticipant)
+    await seconds(1)
+    expect(ring()).toBe(false)
+  })
+
+  it('never shows while a moderator has you muted', async () => {
+    await inCall()
+    talking = 0.05
+    await seconds(0.2)
+    room('A').restrict(false)
+    expect(ring()).toBe(false)
+    await seconds(1)
+    expect(ring()).toBe(false)
+  })
+
+  it('counts the input gain, up and down to nothing', async () => {
+    useAudioStore().setInputGain(2)
+    await inCall()
+    prompt(0).accept()
+    await tick()
+    talking = 0.002 // too quiet by itself
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+    useAudioStore().setInputGain(0)
+    await seconds(0.2)
+    expect(ring()).toBe(false)
+  })
+
+  it('follows the new microphone after switching during a call', async () => {
+    await inCall()
+    useAudioStore().inputDeviceId = 'other'
+    await tick()
+    talking = 0.05
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+  })
+
+  it('follows the track when the SDK replaces it, for example after the device ended', async () => {
+    await inCall()
+    talking = 0.05
+    await seconds(0.2)
+    const track = room('A').pub!.track
+    track.media.stop()
+    track.media = h.makeTrack()
+    await seconds(0.5)
+    expect(ring()).toBe(true)
+  })
+
+  it('leaves everyone else to the server', async () => {
+    await inCall()
+    const other = { sid: 'r', identity: 'user-2', permissions: { canPublish: true }, getTrackPublication: () => undefined }
+    room('A').remoteParticipants.set('user-2', other)
+    room('A').emit('participantConnected')
+    serverSays(other)
+    await tick()
+    expect(useVoiceStore().participants.map((p) => p.speaking)).toEqual([false, true])
+  })
+
+  it('falls back to the server where the browser cannot measure', async () => {
+    ctxFlags.state = 'suspended'
+    await inCall()
+    serverSays(room('A').localParticipant)
+    await seconds(0.2)
+    expect(ring()).toBe(true)
   })
 })
 

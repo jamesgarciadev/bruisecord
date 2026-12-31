@@ -29,6 +29,11 @@ export interface MicHandle {
    * pipeline has no gate, so it must be restarted to be silenced.
    */
   talk(seconds: number): boolean
+  /**
+   * How loud the sound that is really being sent is (RMS): after mute, push-to-talk and gain, so exactly 0 when
+   * nobody can hear it. Null if this browser can't measure it now.
+   */
+  level(): number | null
   /** Stop capture and unpublish. Idempotent; safe after the room has disconnected. */
   stop(): Promise<void>
 }
@@ -196,6 +201,41 @@ async function captureViaGain(
   }
 }
 
+/** Listens to the track that is published, without playing it. */
+function measure(track: LocalTrack, ctx: AudioContext | null | undefined): { level(): number | null; stop(): void } {
+  let analyser: AnalyserNode | null = null
+  let src: MediaStreamAudioSourceNode | null = null
+  let of: MediaStreamTrack | null = null
+  let samples = new Float32Array(0)
+  const stop = (): void => {
+    src?.disconnect()
+    src = null
+    of = null
+  }
+  return {
+    stop,
+    level() {
+      if (ctx?.state !== 'running') return null
+      try {
+        const now = track.mediaStreamTrack
+        if (now !== of) {
+          stop() // the SDK replaced it
+          analyser ??= ctx.createAnalyser()
+          src = ctx.createMediaStreamSource(new MediaStream([now]))
+          src.connect(analyser)
+          of = now
+        }
+        if (!analyser) return null
+        if (samples.length !== analyser.fftSize) samples = new Float32Array(analyser.fftSize)
+        analyser.getFloatTimeDomainData(samples)
+      } catch {
+        return null // only the ring needs it; never disturb the call
+      }
+      return Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
+    },
+  }
+}
+
 /** Capture, mute, then publish. Null if `signal` aborted; throws on failure, device released. */
 async function openMic(
   lp: LocalParticipant,
@@ -205,7 +245,12 @@ async function openMic(
   const { signal } = opts
   const capture = await (opts.gain === 1 && !opts.gated ? captureViaSdk : captureViaGain)(lp, opts, deviceId)
   if (!capture) return null
-  const { track, release, setGain, talk } = capture
+  const { track, setGain, talk } = capture
+  const meter = measure(track, opts.audioContext)
+  const release = (): void => {
+    meter.stop()
+    capture.release()
+  }
   const stop = async (): Promise<void> => {
     signal?.removeEventListener('abort', release)
     release() // first: the device is off even if unpublishing stalls
@@ -228,7 +273,7 @@ async function openMic(
     await stop()
     return null
   }
-  return { setGain, talk, stop }
+  return { setGain, talk, level: meter.level, stop }
 }
 
 /**

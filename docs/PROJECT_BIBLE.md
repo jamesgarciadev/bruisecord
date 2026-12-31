@@ -313,7 +313,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 
 **Join tokens** last 2 minutes and carry the person's current permissions. LiveKit can't revoke one, so every `participant_joined` webhook is re-checked against the database, and a server-side sweep repeats that for everyone every 30 s.
 
-**Speaking indicator** — green ring on every avatar of someone in your call (channel list, call view, member list, your own panel), driven by LiveKit `ActiveSpeakersChanged`, also your own. The server's `audio` settings make it show quiet, leaking microphones too (`deploy/compose.yml`). Calls elsewhere show no ring.
+**Speaking indicator** — green ring on every avatar of someone in your call (channel list, call view, member list, your own panel), driven by LiveKit `ActiveSpeakersChanged`. Your own is measured in the page from the sound that is really sent, so after mute, push-to-talk and input gain; it means "Mist is sending your voice". For the others, the server's `audio` settings make it show quiet, leaking microphones too (`deploy/compose.yml`). Calls elsewhere show no ring.
 
 **Connection panel** (above user panel) shows: `Voice Connected` (green) / `Connecting…` / `RTC Connecting` / `Reconnecting`, channel + guild name, ping (ms) from `RTCStatsReport` round-trip time, and buttons: camera, screen share, soundboard, disconnect.
 

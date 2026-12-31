@@ -127,7 +127,7 @@ describe('voice store — §6.3 gateway reporting', () => {
 
   it('stops the mic and reports muted when the SDK mute call fails', async () => {
     const stop = vi.fn<() => Promise<void>>(async () => undefined)
-    m.startMic.mockResolvedValueOnce({ setGain: () => undefined, talk: () => true, stop })
+    m.startMic.mockResolvedValueOnce({ setGain: () => undefined, talk: () => true, level: () => 0, stop })
     const voice = await joinedVoice()
     m.voiceStateUpdate.mockClear()
     m.setMicrophoneEnabled.mockRejectedValueOnce(new Error('sdk failure'))
