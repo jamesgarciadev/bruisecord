@@ -6,6 +6,7 @@ using Brucecord.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Brucecord.Api.Tests;
 
@@ -344,6 +345,22 @@ public class MessageTests(ModerationWorld w)
         foreach (var c in channels.Where(c => c.GetProperty("type").GetString() == "text")) await Page(g.Owner, c.GetProperty("conversationId").GetGuid());
         await Is(204, w.Client(g.Owner).DeleteAsync($"/api/channels/{channel}"));
         Assert.Equal(0, await w.Read(db => db.Conversations.CountAsync(c => c.Id == channel)) + await w.Read(db => db.Messages.CountAsync(m => m.ConversationId == channel)));
+    }
+
+    [Fact]
+    public async Task A_channel_made_by_an_older_version_gets_its_place_at_the_next_start_and_the_others_keep_theirs()
+    {
+        var (g, channel) = await Setup();
+        await Sent(g.Owner, channel, "stays");
+        var made = await w.NewChannel(g, "text");
+        await w.Db(db => db.Conversations.Where(c => c.Id == made).ExecuteDeleteAsync()); // as the older version leaves it
+        await Is(404, Post(g.Owner, made, "x"));
+        for (var i = 0; i < 2; i++)
+            using (var scope = w.Api.Services.CreateScope())
+                await MissingConversations.AddAsync(scope.ServiceProvider, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        await Is(200, Post(g.Owner, made, "x"));
+        Assert.Equal(["stays"], Texts(await Page(g.Owner, channel)));
+        Assert.Equal(0, await w.Read(db => db.Conversations.CountAsync(c => c.ChannelId == g.VoiceChannelId)));
     }
 
     [Fact]

@@ -52,6 +52,9 @@ public interface IMessageRepository
     Task<List<Message>> ListBeforeAsync(Guid conversationId, long? before, int limit);
     Task<List<Message>> ListChangedSinceAsync(Guid conversationId, long rev, int limit);
 
+    /// <summary>For text channels that have none. How many it added.</summary>
+    Task<int> AddMissingAsync();
+
     /// <summary>Removes everything this account wrote. In a transaction, before the account itself.</summary>
     Task<List<PurgedConversation>> PurgeAsync(Guid userId);
 }

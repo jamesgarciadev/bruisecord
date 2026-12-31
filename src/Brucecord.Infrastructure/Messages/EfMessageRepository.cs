@@ -60,6 +60,13 @@ public class EfMessageRepository(BrucecordDbContext db) : IMessageRepository
             .Where(m => m.ConversationId == conversationId && m.Rev > rev)
             .OrderBy(m => m.Rev).Take(limit).ToListAsync();
 
+    public Task<int> AddMissingAsync() => db.Database.ExecuteSqlAsync($"""
+        INSERT INTO "Conversations" ("Id", "Kind", "ChannelId", "LastSeq", "Rev", "ResetRev", "CreatedAt", "UpdatedAt")
+        SELECT c."Id", {(int)ConversationKind.Channel}, c."Id", 0, 0, 0, now(), now() FROM "Channels" c
+        WHERE c."Type" = {(int)ChannelType.Text} AND NOT EXISTS (SELECT 1 FROM "Conversations" x WHERE x."ChannelId" = c."Id")
+        ON CONFLICT DO NOTHING
+        """);
+
     public async Task<List<PurgedConversation>> PurgeAsync(Guid userId)
     {
         // Waits for their message that is just being sent, and lets no other one start.
