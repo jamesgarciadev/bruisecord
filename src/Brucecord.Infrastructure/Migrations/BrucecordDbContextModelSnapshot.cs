@@ -168,11 +168,22 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Kind")
                         .HasColumnType("integer");
 
                     b.Property<long>("LastSeq")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PairKey")
+                        .HasMaxLength(73)
+                        .HasColumnType("character varying(73)");
 
                     b.Property<long>("ResetRev")
                         .HasColumnType("bigint");
@@ -188,7 +199,34 @@ namespace Brucecord.Infrastructure.Migrations
                     b.HasIndex("ChannelId")
                         .IsUnique();
 
+                    b.HasIndex("PairKey")
+                        .IsUnique();
+
                     b.ToTable("Conversations");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.ConversationMember", b =>
+                {
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("FromRev")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("FromSeq")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("JoinedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ConversationId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ConversationMembers");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Device", b =>
@@ -391,6 +429,9 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Property<DateTime?>("EditedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("Event")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -403,12 +444,17 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Property<long>("Seq")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("TargetId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
                     b.HasIndex("AuthorId");
+
+                    b.HasIndex("TargetId");
 
                     b.HasIndex("ConversationId", "Rev");
 
@@ -667,6 +713,23 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Navigation("Channel");
                 });
 
+            modelBuilder.Entity("Brucecord.Domain.ConversationMember", b =>
+                {
+                    b.HasOne("Brucecord.Domain.Conversation", null)
+                        .WithMany("People")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Brucecord.Domain.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Brucecord.Domain.Device", b =>
                 {
                     b.HasOne("Brucecord.Domain.User", "PairedBy")
@@ -759,9 +822,16 @@ namespace Brucecord.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Brucecord.Domain.User", "Target")
+                        .WithMany()
+                        .HasForeignKey("TargetId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Author");
 
                     b.Navigation("Conversation");
+
+                    b.Navigation("Target");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.RefreshToken", b =>
@@ -823,6 +893,11 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Navigation("Children");
 
                     b.Navigation("Conversation");
+                });
+
+            modelBuilder.Entity("Brucecord.Domain.Conversation", b =>
+                {
+                    b.Navigation("People");
                 });
 
             modelBuilder.Entity("Brucecord.Domain.Guild", b =>

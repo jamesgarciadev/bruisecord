@@ -30,8 +30,15 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections
     public Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation) =>
         hub.Clients.Group($"user:{userId}").SendAsync("lockin.invited", invitation);
 
-    public Task MessageAsync(Guid guildId, string notice, MessageDto message) => Guild(guildId).SendAsync(notice, message);
-    public Task ConversationResetAsync(Guid guildId, Guid conversationId) => Guild(guildId).SendAsync("conversation.reset", new { conversationId });
+    private IClientProxy Users(IReadOnlyCollection<Guid> ids) => hub.Clients.Groups(ids.Select(id => $"user:{id}"));
+    private IClientProxy To(Audience to) => to.GuildId is { } guildId ? Guild(guildId) : Users(to.UserIds);
+
+    public Task MessageAsync(Audience to, string notice, MessageDto message) => To(to).SendAsync(notice, message);
+    public Task ConversationResetAsync(Audience to, Guid conversationId) => To(to).SendAsync("conversation.reset", new { conversationId });
+    public Task ConversationUpdatedAsync(IReadOnlyCollection<Guid> userIds, ConversationDto conversation) =>
+        Users(userIds).SendAsync("conversation.updated", conversation);
+    public Task ConversationRemovedAsync(IReadOnlyCollection<Guid> userIds, Guid conversationId, long rev) =>
+        Users(userIds).SendAsync("conversation.removed", new { conversationId, rev });
 
     public Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry) =>
         hub.Clients.Groups(userIds.Select(id => $"user:{id}")).SendAsync("audit.entry.created", entry);

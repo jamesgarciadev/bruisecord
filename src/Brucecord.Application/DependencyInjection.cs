@@ -41,6 +41,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<MessagePace>();
         services.AddScoped<MessageService>();
+        services.AddScoped<ConversationService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();
         return services;

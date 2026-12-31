@@ -95,9 +95,24 @@ public class Conversation : BaseEntity
     public ConversationKind Kind { get; set; }
     public Guid? ChannelId { get; set; }
     public Channel? Channel { get; set; }
+    public string? PairKey { get; set; }                 // private only: both account IDs, so that two people have one
+    public string? Name { get; set; }                    // group only
+    public Guid? CreatorId { get; set; }                 // group only; no foreign key, so changing it can't wait for another account
+    public ICollection<ConversationMember> People { get; set; } = new List<ConversationMember>(); // not for channels
     public long LastSeq { get; set; }
     public long Rev { get; set; }                        // up by one with every new, edited or deleted message
     public long ResetRev { get; set; }                   // whoever has less has to load again
+}
+
+/// <summary>Someone in a private conversation or a group. In a channel, the members of the server count.</summary>
+public class ConversationMember
+{
+    public Guid ConversationId { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public long FromSeq { get; set; }                    // sees only messages above this
+    public long FromRev { get; set; }                    // whoever has less was in it before, and has to load again
+    public DateTime JoinedAt { get; set; }
 }
 
 public class Message : BaseEntity
@@ -110,6 +125,9 @@ public class Message : BaseEntity
     public Guid AuthorId { get; set; }
     public User Author { get; set; } = null!;
     public string Content { get; set; } = null!;         // 1–2000; empty once deleted
+    public MessageEvent Event { get; set; }              // then Content is empty, or the new name of the group
+    public Guid? TargetId { get; set; }                  // who was added or removed
+    public User? Target { get; set; }
     public DateTime? EditedAt { get; set; }
     public bool IsDeleted { get; set; }
 }

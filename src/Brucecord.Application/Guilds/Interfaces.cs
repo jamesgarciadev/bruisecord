@@ -80,9 +80,13 @@ public interface IRealtimeGateway
     Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation);
 
     /// <param name="notice">message.created, message.updated or message.deleted</param>
-    Task MessageAsync(Guid guildId, string notice, MessageDto message);
+    Task MessageAsync(Audience to, string notice, MessageDto message);
     /// <summary>Messages were removed for good; whoever shows this conversation has to load it again.</summary>
-    Task ConversationResetAsync(Guid guildId, Guid conversationId);
+    Task ConversationResetAsync(Audience to, Guid conversationId);
+    /// <summary>A private conversation or group is new to them, or its people or name changed.</summary>
+    Task ConversationUpdatedAsync(IReadOnlyCollection<Guid> userIds, ConversationDto conversation);
+    /// <summary>They are no longer in it, or it is gone.</summary>
+    Task ConversationRemovedAsync(IReadOnlyCollection<Guid> userIds, Guid conversationId, long rev);
 
     /// <summary>To every connection of these users: a group would keep someone who was demoted.</summary>
     Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry);

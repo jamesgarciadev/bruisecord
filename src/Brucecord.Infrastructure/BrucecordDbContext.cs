@@ -13,6 +13,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<Channel> Channels => Set<Channel>();
     public DbSet<Invite> Invites => Set<Invite>();
     public DbSet<Conversation> Conversations => Set<Conversation>();
+    public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -111,11 +112,24 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
             e.HasIndex(m => new { m.ConversationId, m.Seq }).IsUnique();
             e.HasIndex(m => new { m.ConversationId, m.AuthorId, m.Nonce }).IsUnique();
             e.HasIndex(m => new { m.ConversationId, m.Rev });
+            e.HasOne(m => m.Target).WithMany().HasForeignKey(m => m.TargetId).OnDelete(DeleteBehavior.SetNull);
         });
 
         mb.Entity<Conversation>(e =>
+        {
             e.HasOne(c => c.Channel).WithOne(c => c.Conversation).HasForeignKey<Conversation>(c => c.ChannelId)
-             .OnDelete(DeleteBehavior.Cascade));
+             .OnDelete(DeleteBehavior.Cascade);
+            e.Property(c => c.PairKey).HasMaxLength(73);
+            e.HasIndex(c => c.PairKey).IsUnique();
+            e.Property(c => c.Name).HasMaxLength(100);
+        });
+
+        mb.Entity<ConversationMember>(e =>
+        {
+            e.HasKey(m => new { m.ConversationId, m.UserId });
+            e.HasOne<Conversation>().WithMany(c => c.People).HasForeignKey(m => m.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(m => m.User).WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         mb.Entity<SoundboardSound>(e =>
         {

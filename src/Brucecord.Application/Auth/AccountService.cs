@@ -17,7 +17,7 @@ namespace Brucecord.Application.Auth;
 ///    remove memberships, messages, invites, soundboard uploads and refresh tokens.
 /// </summary>
 public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice, IOpenConnections connections,
-    IMessageRepository messages)
+    IMessageRepository messages, ConversationService conversations)
 {
     /// <summary>Updates profile fields. Display name: trimmed; empty → null (initials fallback); 2–32 chars.</summary>
     public async Task<PublicUser> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
@@ -131,7 +131,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
             return gone;
         });
         connections.Close([], userId);
-        foreach (var c in purged) await gateway.ConversationResetAsync(c.GuildId, c.ConversationId);
+        await conversations.TellPurgedAsync(purged);
         await voice.RecheckAsync(userId); // ends their call
     }
 }

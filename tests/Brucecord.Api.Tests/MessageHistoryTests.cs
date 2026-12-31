@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Brucecord.Api.Tests;
 
 /// <summary>
-/// The random histories of docs/models/messages_model.py against the real server and database: three people in one channel,
+/// The random histories of docs/models/messages_model.py against the real server and database: three people in one channel or group,
 /// with notices lost, repeated, late and in any order, lost answers, and an account that is deleted. In the end everyone sees
 /// what is in the database. The client here follows the rules in docs/messages-design.md, 2.3; the page's own is tested in web.
 /// </summary>
@@ -22,8 +22,11 @@ public class MessageHistoryTests(ModerationWorld w)
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
-    [Fact]
-    public async Task Everyone_ends_up_with_the_same_messages()
+    /// <summary>In a group, one of them is also removed and added again, and must then see only what came after.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Everyone_ends_up_with_the_same_messages(bool group)
     {
         var told = new Told();
         await using var api = w.Api.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
@@ -34,7 +37,7 @@ public class MessageHistoryTests(ModerationWorld w)
             s.AddSingleton(Told.Gateway(told));
         }));
         var loads = 0;
-        for (var seed = 1; seed <= 60; seed++) loads += await new History(w, api, told, seed).Run();
+        for (var seed = 1; seed <= 60; seed++) loads += await new History(w, api, told, seed, group).Run();
         Assert.True(loads > 60, "the limits were never crossed"); // or this would prove little
     }
 
@@ -57,7 +60,7 @@ public class MessageHistoryTests(ModerationWorld w)
     /// <summary>Stands in for the gateway and only writes down what it was asked to tell.</summary>
     public class Told : DispatchProxy
     {
-        public readonly Queue<MessageDto?> Notices = new(); // null: load again
+        public readonly Queue<(Audience To, MessageDto? Message)> Notices = new(); // null: load again
         private Told? _into;
         public static IRealtimeGateway Gateway(Told into)
         {
@@ -68,15 +71,17 @@ public class MessageHistoryTests(ModerationWorld w)
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (method!.Name == nameof(IRealtimeGateway.MessageAsync)) _into!.Notices.Enqueue((MessageDto)args![2]!);
-            if (method.Name == nameof(IRealtimeGateway.ConversationResetAsync)) _into!.Notices.Enqueue(null);
+            if (method!.Name == nameof(IRealtimeGateway.MessageAsync)) _into!.Notices.Enqueue(((Audience)args![0]!, (MessageDto)args[2]!));
+            if (method.Name == nameof(IRealtimeGateway.ConversationResetAsync)) _into!.Notices.Enqueue(((Audience)args![0]!, null));
             return Task.CompletedTask;
         }
     }
 
-    private sealed class Client(HttpClient http, Guid channel)
+    private sealed class Client(HttpClient http, Guid channel, Guid userId = default)
     {
-        public bool Connected, Gone;
+        public readonly Guid UserId = userId;
+        /// <summary>Out: removed from the group for now.</summary>
+        public bool Connected, Gone, Out;
         public readonly List<MessageDto?> Inbox = [];
         public readonly Queue<(Guid Nonce, string Text)> Unsent = new();
         public SortedDictionary<long, MessageDto> Rows = [];
@@ -154,22 +159,30 @@ public class MessageHistoryTests(ModerationWorld w)
         }
     }
 
-    private sealed class History(ModerationWorld w, WebApplicationFactory<Program> api, Told told, int seed)
+    private sealed class History(ModerationWorld w, WebApplicationFactory<Program> api, Told told, int seed, bool group)
     {
         private readonly Random _rng = new(seed);
         private readonly List<Client> _clients = [];
         private readonly HashSet<string> _intended = [];
+        private HttpClient _owner = null!;
 
         public async Task<int> Run()
         {
             var g = await w.NewGuild(GuildRole.Moderator, GuildRole.Moderator); // so that anyone can delete anything
             var channel = await w.NewChannel(g, "text");
+            if (group)
+            {
+                var made = await w.Client(g.Owner).PostAsJsonAsync("/api/conversations/groups", new { userIds = g.Members.Select(m => m.Id) });
+                channel = (await ModerationWorld.Json(made)).GetProperty("id").GetGuid();
+            }
             foreach (var user in new[] { g.Members[0], g.Owner, g.Members[1] })
             {
                 var http = api.CreateClient();
                 http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", w.Client(user).DefaultRequestHeaders.GetValues("Authorization"));
-                _clients.Add(new Client(http, channel));
+                _clients.Add(new Client(http, channel, user.Id));
+                if (user == g.Owner) _owner = http;
             }
+            _channel = channel;
             told.Notices.Clear();
             try
             {
@@ -181,12 +194,19 @@ public class MessageHistoryTests(ModerationWorld w)
             return _clients.Sum(c => c.Loads);
         }
 
+        private Guid _channel;
         private bool Chance(double p) => _rng.NextDouble() < p;
 
         private async Task Step(Guid channel, User first)
         {
+            if (group && Chance(.06))
+            {
+                await InOrOut(channel, _clients[2]);
+                Tell();
+                return;
+            }
             var c = _clients[_rng.Next(3)];
-            if (c.Gone) return;
+            if (c.Gone || c.Out) return;
             var what = _rng.NextDouble();
             if (what < .22)
             {
@@ -200,7 +220,7 @@ public class MessageHistoryTests(ModerationWorld w)
             {
                 var m = c.Rows.Values.ElementAt(_rng.Next(c.Rows.Count));
                 var res = Chance(.3) ? await c.Delete(m.Id) : await c.Edit(m.Id, $"e{_rng.Next()}");
-                Assert.Contains((int)res.StatusCode, new[] { 200, 204, 403, 404 });
+                Assert.Contains((int)res.StatusCode, new[] { 200, 204, 400, 403, 404 });
             }
             else if (what < .61) { c.Connected = false; c.Inbox.Clear(); }
             else if (what < .72 && !c.Connected) await c.Connect();
@@ -214,6 +234,16 @@ public class MessageHistoryTests(ModerationWorld w)
                 await scope.ServiceProvider.GetRequiredService<Brucecord.Application.Auth.AccountService>().DeleteAsync(first.Id);
             }
             Tell();
+        }
+
+        private async Task InOrOut(Guid channel, Client c)
+        {
+            var path = $"/api/conversations/{channel}/members/{c.UserId}";
+            var res = c.Out ? await _owner.PutAsync(path, null) : await _owner.DeleteAsync(path);
+            Assert.True(res.IsSuccessStatusCode, $"in or out: {(int)res.StatusCode}");
+            c.Out = !c.Out;
+            c.Connected = false; // it still has what it had, as a page that missed the news
+            c.Inbox.Clear();
         }
 
         private static async Task Hear(Client c, int at)
@@ -232,13 +262,14 @@ public class MessageHistoryTests(ModerationWorld w)
 
         private void Tell()
         {
-            while (told.Notices.TryDequeue(out var m))
-                foreach (var c in _clients.Where(c => c.Connected && !c.Gone && Chance(.85))) // some are lost
-                    for (var i = Chance(.1) ? 2 : 1; i > 0; i--) c.Inbox.Add(m);              // and some come twice
+            while (told.Notices.TryDequeue(out var notice))
+                foreach (var c in _clients.Where(c => c.Connected && !c.Gone && (!group || notice.To.UserIds.Contains(c.UserId)) && Chance(.85))) // some are lost
+                    for (var i = Chance(.1) ? 2 : 1; i > 0; i--) c.Inbox.Add(notice.Message);              // and some come twice
         }
 
         private async Task Settle()
         {
+            if (_clients[2].Out) await InOrOut(_channel, _clients[2]);
             foreach (var c in _clients.Where(c => !c.Gone))
             {
                 if (!c.Connected) await c.Connect();
@@ -257,11 +288,12 @@ public class MessageHistoryTests(ModerationWorld w)
         private async Task Check(Guid channel, User first)
         {
             var truth = await w.Read(db => db.Messages.Where(m => m.ConversationId == channel).OrderBy(m => m.Seq)
-                .Select(m => new { m.Seq, m.Rev, m.Content, m.IsDeleted }).ToListAsync());
+                .Select(m => new { m.Seq, m.Rev, m.Content, m.IsDeleted, m.Event }).ToListAsync());
+            var from = await w.Read(db => db.ConversationMembers.Where(m => m.ConversationId == channel).ToDictionaryAsync(m => m.UserId, m => m.FromSeq));
             foreach (var c in _clients.Where(c => !c.Gone))
-                Assert.Equal(truth.Select(m => (m.Seq, m.Rev, m.Content, m.IsDeleted)), c.Rows.Values.Select(m => (m.Seq, m.Rev, m.Content, m.IsDeleted)));
+                Assert.Equal(truth.Where(m => m.Seq > from.GetValueOrDefault(c.UserId)).Select(m => (m.Seq, m.Rev, m.Content, m.IsDeleted)), c.Rows.Values.Select(m => (m.Seq, m.Rev, m.Content, m.IsDeleted)));
             Assert.All(truth.Where(m => m.IsDeleted), m => Assert.Equal("", m.Content));
-            Assert.Equal(_clients[0].Gone ? _intended.Count(t => t[0] != '-') : _intended.Count, truth.Count); // none lost, none twice
+            Assert.Equal(_clients[0].Gone ? _intended.Count(t => t[0] != '-') : _intended.Count, truth.Count(m => m.Event == MessageEvent.None)); // none lost, none twice
         }
     }
 }

@@ -268,7 +268,7 @@ public sealed class TestGateway : IAsyncDisposable
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
         "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
         "lockin.updated", "lockin.invited", "presence.updated",
-        "message.created", "message.updated", "message.deleted", "conversation.reset",
+        "message.created", "message.updated", "message.deleted", "conversation.reset", "conversation.updated", "conversation.removed",
     ];
 
     private readonly HubConnection _hub;

@@ -12,6 +12,18 @@ public enum ChannelType
 public enum ConversationKind
 {
     Channel = 0,
+    Private = 1,
+    Group = 2,
+}
+
+/// <summary>A line in a conversation that nobody typed.</summary>
+public enum MessageEvent
+{
+    None = 0,
+    Added = 1,
+    Left = 2,
+    Removed = 3,
+    Renamed = 4,
 }
 
 public enum GuildRole
