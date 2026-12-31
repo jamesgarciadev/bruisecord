@@ -56,6 +56,7 @@ public interface IVoiceCalls
 /// Methods ending in <c>Locked</c> expect the caller to hold the person's <see cref="UserLocks"/> lock.
 /// </summary>
 public class VoiceEnforcer(
+    IRoomAccess access,
     IModerationRepository repo,
     IVoiceRoomAdmin server,
     IVoiceLiveStore live,
@@ -238,9 +239,9 @@ public class VoiceEnforcer(
             await TryAsync(() => RemoveLockedAsync(person.UserId, channelId, DeviceRemoved));
             return;
         }
-        var access = await repo.FindVoiceAccessAsync(channelId, person.UserId);
-        if (access?.Grants != person.Grants) await TryAsync(() => ReconcileLockedAsync(person.UserId, channelId));
-        if (access is null) return;
+        var allowed = await access.FindAsync(channelId, person.UserId);
+        if (allowed?.Grants != person.Grants) await TryAsync(() => ReconcileLockedAsync(person.UserId, channelId));
+        if (allowed is null) return;
 
         // Our list may be older than the last webhook, so only replace a record that is really wrong.
         var seen = new LiveLocation(channelId, person.Sid);
@@ -260,9 +261,9 @@ public class VoiceEnforcer(
 
     private async Task ReconcileLockedAsync(Guid userId, Guid channelId)
     {
-        var access = await repo.FindVoiceAccessAsync(channelId, userId);
-        if (access is null) await RemoveLockedAsync(userId, channelId, "kicked");
-        else await server.SetPermissionsAsync(channelId, userId, access.Grants);
+        var allowed = await access.FindAsync(channelId, userId);
+        if (allowed is null) await RemoveLockedAsync(userId, channelId, "kicked");
+        else await server.SetPermissionsAsync(channelId, userId, allowed.Grants);
     }
 
     private async Task RemoveLockedAsync(Guid userId, Guid channelId, string reason)

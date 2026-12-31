@@ -66,8 +66,7 @@ public class VoiceStateServiceTests
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
         var gateway = new RecordingRealtimeGateway();
         var store = new FakeVoiceStateStore();
-        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
-        var svc = new VoiceStateService(repo, guilds, store, gateway);
+        var svc = new VoiceStateService(new RoomDoor(new FakeRoomAccess(repo), repo), store, gateway);
         return (svc, repo, gateway, store);
     }
 
@@ -220,7 +219,7 @@ public class VoiceStateServiceTests
     [Fact]
     public async Task Update_NotAMember_Throws403()
     {
-        var (svc, _, _, _) = Build(VoiceChannel(), member: null); // RequireMembershipAsync → null
+        var (svc, _, _, _) = Build(VoiceChannel(), member: null);
 
         var ex = await Assert.ThrowsAsync<AppException>(
             () => svc.UpdateAsync(UserId, "sess-1", ChannelId, false, false, false, false));
@@ -283,6 +282,13 @@ public class VoiceStateServiceTests
 }
 
 // ---- hand-rolled fakes (no mocking library — matches the project's test convention) ----
+
+/// <summary>Answers from the one channel and member of the fake repository. The real answer is tested in RoomAccessTests.</summary>
+public class FakeRoomAccess(FakeGuildsRepository repo) : IRoomAccess
+{
+    public Task<RoomAccess?> FindAsync(Guid roomId, Guid userId, CancellationToken ct = default) => Task.FromResult(
+        repo.Channel is { Type: ChannelType.Voice } c && repo.Member is { } m ? new RoomAccess(c.GuildId, m.IsServerMuted, m.IsServerDeafened, false) : null);
+}
 
 /// <summary>In-memory <see cref="IVoiceStateStore"/>; records removals so tests can assert the leave/cleanup path.</summary>
 public class FakeVoiceStateStore : IVoiceStateStore
@@ -362,7 +368,6 @@ public class FakeGuildsRepository : IGuildsRepository
     public GuildMember? Member;
 
     public Task<User?> FindUserAsync(Guid id, CancellationToken ct = default) => Task.FromResult<User?>(null);
-    public Task<bool> IsRoomMutedAsync(Guid channelId, Guid userId, CancellationToken ct = default) => Task.FromResult(false);
     public Task<List<Guild>> ListGuildsForUserAsync(Guid userId, CancellationToken ct = default) => Task.FromResult(new List<Guild>());
     public Task<Guild?> FindGuildAsync(Guid id, CancellationToken ct = default) => Task.FromResult<Guild?>(null);
     public Task AddGuildAsync(Guild guild, CancellationToken ct = default) => Task.CompletedTask;

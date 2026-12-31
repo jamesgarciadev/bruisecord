@@ -1,6 +1,5 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
-using Brucecord.Domain;
 
 namespace Brucecord.Application.Voice;
 
@@ -11,14 +10,13 @@ namespace Brucecord.Application.Voice;
 /// nothing. A closed tab stops heart-beating and its Redis key expires, so ghosts never stick.
 /// </summary>
 public class VoiceStateService(
-    IGuildsRepository repo,
-    GuildService guilds,
+    RoomDoor door,
     IVoiceStateStore store,
     IRealtimeGateway realtime)
 {
     /// <summary>
     /// Upserts (or, for <paramref name="channelId"/> = null, removes) the caller's voice state.
-    /// Throws <see cref="AppException"/> 404 (no channel), 400 (not a voice channel), 403 (not a member).
+    /// Throws <see cref="AppException"/> 404 (no channel), 400 (not a voice channel), 403 (not a member, or disabled).
     /// Returns the stored state; on leave, the state with <c>ChannelId = null</c> (§8.2).
     /// </summary>
     public async Task<VoiceStateDto?> UpdateAsync(
@@ -34,20 +32,11 @@ public class VoiceStateService(
         if (channelId is null)
             return await LeaveAsync(userId, ct);
 
-        var channel = await repo.FindChannelAsync(channelId.Value, ct)
-            ?? throw new AppException(404, "Channel not found.");
-
-        if (channel.Type != ChannelType.Voice)
-            throw new AppException(400, "That channel is not a voice channel.");
-
-        var member = await guilds.RequireMembershipAsync(userId, channel.GuildId, ct)
-            ?? throw new AppException(403, "You are not a member of this guild.");
-
+        var access = await door.RequireAsync(channelId.Value, userId, ct);
         var existing = await store.GetAsync(userId, ct);
 
         // §5.8: ServerMute/ServerDeaf mirror the GuildMember flags (deafened implies muted, §6.4).
-        var serverMute = member.IsServerMuted || member.IsServerDeafened;
-        var roomMute = await repo.IsRoomMutedAsync(channelId.Value, userId, ct);
+        var serverMute = access.ServerMuted || access.ServerDeafened;
 
         // Heartbeat refresh: same channel + same flags → renew TTL, track the new connection's
         // session id, keep JoinedAt, and stay quiet (no guild-wide broadcast for a no-op).
@@ -58,8 +47,8 @@ public class VoiceStateService(
             && existing.SelfVideo == selfVideo
             && existing.SelfStream == selfStream
             && existing.ServerMute == serverMute
-            && existing.ServerDeaf == member.IsServerDeafened
-            && existing.RoomMute == roomMute)
+            && existing.ServerDeaf == access.ServerDeafened
+            && existing.RoomMute == access.RoomMuted)
         {
             var refreshed = existing with { SessionId = sessionId };
             await store.UpsertAsync(refreshed, ct);
@@ -69,7 +58,7 @@ public class VoiceStateService(
         // Speaking is never stored (derived client-side from LiveKit ActiveSpeakers).
         var state = new VoiceStateDto(
             userId,
-            channel.GuildId,
+            access.GuildId,
             channelId,
             sessionId,
             selfMute,
@@ -77,15 +66,15 @@ public class VoiceStateService(
             selfVideo,
             selfStream,
             serverMute,
-            member.IsServerDeafened,
+            access.ServerDeafened,
             existing?.ChannelId == channelId ? existing.JoinedAt : DateTime.UtcNow,
-            roomMute);
+            access.RoomMuted);
 
         await store.UpsertAsync(state, ct);
         // The other server isn't told about this channel, only that they left theirs.
-        if (existing is not null && existing.GuildId != channel.GuildId)
+        if (existing is not null && existing.GuildId != access.GuildId)
             await realtime.VoiceStateUpdatedAsync(existing.GuildId, existing with { ChannelId = null });
-        await realtime.VoiceStateUpdatedAsync(channel.GuildId, state);
+        await realtime.VoiceStateUpdatedAsync(access.GuildId, state);
         return state;
     }
 

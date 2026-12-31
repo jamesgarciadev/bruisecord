@@ -7,21 +7,6 @@ namespace Brucecord.Infrastructure.Guilds;
 
 public class EfModerationRepository(BrucecordDbContext db) : IModerationRepository
 {
-    // A projection, so it reads the database and not entities this request already loaded.
-    public async Task<VoiceAccess?> FindVoiceAccessAsync(Guid channelId, Guid userId)
-    {
-        var m = await (from c in db.Channels
-                       join gm in db.GuildMembers on c.GuildId equals gm.GuildId
-                       where c.Id == channelId && c.Type == ChannelType.Voice
-                             && gm.UserId == userId && gm.User.DisabledAt == null
-                       select new
-                       {
-                           gm.IsServerMuted, gm.IsServerDeafened,
-                           IsRoomMuted = db.ChannelRestrictions.Any(r => r.ChannelId == channelId && r.UserId == userId),
-                       }).FirstOrDefaultAsync();
-        return m is null ? null : new VoiceAccess(VoiceGrants.For(m.IsServerMuted, m.IsServerDeafened, m.IsRoomMuted));
-    }
-
     public Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds) =>
         db.Channels.Where(c => c.GuildId == guildId && channelIds.Contains(c.Id)).Select(c => c.Id).ToListAsync();
 

@@ -6,9 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Brucecord.Application.Guilds;
 
-/// <summary>Someone allowed in a voice channel, and what they may do there.</summary>
-public record VoiceAccess(VoiceGrants Grants);
-
 /// <summary>`Applied` false: saved, but the voice server couldn't be reached yet. The sweep retries.</summary>
 public record MemberUpdateResult(MemberDto Member, bool Applied);
 
@@ -35,8 +32,6 @@ public record AuditQuery(Guid? Actor, string? Action, Guid? ChannelId, Guid? Bef
 /// <summary>Shares its unit of work with <see cref="IGuildsRepository"/>: that one's SaveChanges saves both.</summary>
 public interface IModerationRepository
 {
-    /// <summary>Always reads the database. Null: no such channel, not a member, or a disabled account.</summary>
-    Task<VoiceAccess?> FindVoiceAccessAsync(Guid channelId, Guid userId);
     /// <summary>Those of <paramref name="channelIds"/> that belong to this guild.</summary>
     Task<List<Guid>> OnlyChannelsOfAsync(Guid guildId, List<Guid> channelIds);
     void AddAudit(AuditLogEntry entry);

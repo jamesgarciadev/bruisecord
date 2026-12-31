@@ -48,10 +48,8 @@ public class VoiceServiceTests
     private static (VoiceService Svc, FakeVoiceTokenProvider Tokens) BuildVoice(Channel? channel, GuildMember? member)
     {
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
-        var gateway = new RecordingRealtimeGateway();
         var tokens = new FakeVoiceTokenProvider();
-        var guilds = new GuildService(repo, gateway, new PresenceService(new FakePresenceStore()), new NoVoiceCalls());
-        var svc = new VoiceService(repo, guilds, tokens, new CurrentDevice());
+        var svc = new VoiceService(new RoomDoor(new FakeRoomAccess(repo), repo), tokens, new CurrentDevice());
         return (svc, tokens);
     }
 
@@ -102,7 +100,7 @@ public class VoiceServiceTests
     [Fact]
     public async Task MintToken_NotAMember_Throws403()
     {
-        var (svc, _) = BuildVoice(VoiceChannel(), member: null); // RequireMembershipAsync → null
+        var (svc, _) = BuildVoice(VoiceChannel(), member: null);
 
         var ex = await Assert.ThrowsAsync<AppException>(() => svc.MintTokenAsync(UserId, ChannelId));
         Assert.Equal(403, ex.StatusCode);

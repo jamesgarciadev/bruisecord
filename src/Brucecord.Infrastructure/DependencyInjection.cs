@@ -58,6 +58,7 @@ public static class DependencyInjection
         services.AddScoped<IVoiceWebhookVerifier, LiveKitWebhookVerifier>();
         services.AddSingleton(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }));
         services.AddSingleton<IVoiceRoomAdmin, LiveKitRoomAdmin>();
+        services.AddScoped<IRoomAccess, EfRoomAccess>();
 
         // Guilds / channels / invites / presence (Phase 1)
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
