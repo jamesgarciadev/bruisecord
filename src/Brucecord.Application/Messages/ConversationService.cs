@@ -1,5 +1,6 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
 namespace Brucecord.Application.Messages;
@@ -8,7 +9,7 @@ namespace Brucecord.Application.Messages;
 /// Private conversations and groups: who is in them (docs/messages-design.md, 2.2). Nobody else can find out that one exists,
 /// whatever their role, so every refusal to an outsider is the same 404.
 /// </summary>
-public class ConversationService(IMessageRepository messages, IRealtimeGateway gateway, MessagePace pace)
+public class ConversationService(IMessageRepository messages, IRealtimeGateway gateway, MessagePace pace, VoiceEnforcer voice, VoiceNews news)
 {
     public const int MaxPeople = 10;
     private const int MaxName = 100;
@@ -64,15 +65,22 @@ public class ConversationService(IMessageRepository messages, IRealtimeGateway g
     }
 
     /// <summary>Anyone in the group can add their own friends. They see what is written from now on, nothing older.</summary>
-    public Task<ConversationDto> AddAsync(Guid userId, Guid id, Guid friendId) => ChangeAsync(userId, id, friendId, async group =>
+    public async Task<ConversationDto> AddAsync(Guid userId, Guid id, Guid friendId)
     {
-        if (Has(group, friendId)) return null;
-        if ((await messages.ListFriendsAmongAsync(userId, [friendId])).Count == 0) throw NotAFriend();
-        if (group.People.Count >= MaxPeople) throw Full(); // under the lock, so two at once can't pass it
-        pace.Take(userId);
-        group.People.Add(new ConversationMember { UserId = friendId, JoinedAt = DateTime.UtcNow, FromSeq = group.LastSeq, FromRev = group.Rev });
-        return new Message { Event = MessageEvent.Added, TargetId = friendId };
-    });
+        var added = false;
+        var now = await ChangeAsync(userId, id, friendId, async group =>
+        {
+            if (Has(group, friendId)) return null;
+            if ((await messages.ListFriendsAmongAsync(userId, [friendId])).Count == 0) throw NotAFriend();
+            if (group.People.Count >= MaxPeople) throw Full(); // under the lock, so two at once can't pass it
+            pace.Take(userId);
+            group.People.Add(new ConversationMember { UserId = friendId, JoinedAt = DateTime.UtcNow, FromSeq = group.LastSeq, FromRev = group.Rev });
+            added = true;
+            return new Message { Event = MessageEvent.Added, TargetId = friendId };
+        });
+        if (added) await news.ShowAsync(friendId, id);
+        return now;
+    }
 
     /// <summary>An empty name goes back to showing who is in it.</summary>
     public Task<ConversationDto> RenameAsync(Guid userId, Guid id, RenameGroupRequest req)
@@ -102,7 +110,9 @@ public class ConversationService(IMessageRepository messages, IRealtimeGateway g
                 ? new Message { Event = MessageEvent.Left }
                 : new Message { Event = MessageEvent.Removed, TargetId = memberId });
         });
-        if (left) await gateway.ConversationRemovedAsync([memberId], id, now.Rev);
+        if (!left) return;
+        await gateway.ConversationRemovedAsync([memberId], id, now.Rev);
+        await voice.RecheckInAsync(memberId, id);
     }
 
     /// <summary>When the one who made it is gone, whoever has been in it longest takes over.</summary>

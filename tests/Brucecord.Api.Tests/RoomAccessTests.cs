@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using Brucecord.Application.Common;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
@@ -27,6 +28,15 @@ public class RoomAccessTests(ModerationWorld w)
     [InlineData("text channel")]
     [InlineData("no such room")]
     [InlineData("private conversation")]
+    [InlineData("private conversation, muted in the server")]
+    [InlineData("private conversation of others")]
+    [InlineData("private conversation, no shared server left")]
+    [InlineData("private conversation, the other one disabled")]
+    [InlineData("private conversation, disabled")]
+    [InlineData("group")]
+    [InlineData("group, no shared server left")]
+    [InlineData("group of others")]
+    [InlineData("group, was removed")]
     public async Task Pass_arrival_sweep_and_voice_state_agree(string who)
     {
         w.Voice.Reset();
@@ -50,10 +60,21 @@ public class RoomAccessTests(ModerationWorld w)
             case "disabled": await w.Db(db => db.Users.Where(u => u.Id == person.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.DisabledAt, DateTime.UtcNow))); expected = null; break;
             case "text channel": room = await w.NewChannel(g, "text"); expected = null; break;
             case "no such room": room = Guid.NewGuid(); expected = null; break;
-            case "private conversation": // no calls there yet, and never by being in the same server
-                room = (await ModerationWorld.Json(await w.Client(person).PostAsync($"/api/conversations/private/{g.Owner.Id}", null))).GetProperty("id").GetGuid();
-                expected = null;
-                break;
+        }
+        if (who.StartsWith("private") || who.StartsWith("group"))
+        {
+            var made = who.StartsWith("private")
+                ? await w.Client(person).PostAsync($"/api/conversations/private/{g.Owner.Id}", null)
+                : await w.Client(g.Owner).PostAsJsonAsync("/api/conversations/groups", new { userIds = new[] { person.Id } });
+            room = (await ModerationWorld.Json(made)).GetProperty("id").GetGuid();
+            Task Disable(User user) => w.Db(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.DisabledAt, DateTime.UtcNow)));
+            if (who.EndsWith("muted in the server")) await Flags(g.Id, true, true);
+            if (who.EndsWith("no shared server left")) await w.Kick(g.Owner, g, person);
+            if (who.EndsWith("of others")) await w.Join(g.Id, user: person = await w.NewUser()); // being in the same server isn't enough
+            if (who.EndsWith("the other one disabled")) await Disable(g.Owner);
+            if (who.EndsWith("conversation, disabled")) await Disable(person);
+            if (who.EndsWith("was removed")) Assert.Equal(204, (int)(await w.Client(g.Owner).DeleteAsync($"/api/conversations/{room}/members/{person.Id}")).StatusCode);
+            expected = who is "private conversation" or "private conversation, muted in the server" or "group" or "group, no shared server left" ? Everything : null;
         }
 
         // The pass.
@@ -78,7 +99,8 @@ public class RoomAccessTests(ModerationWorld w)
         }
         await w.ReportVoiceState(person, room);
         var state = (await w.VoiceState(person))!;
-        Assert.Equal((g.Id, room), (state.GuildId, state.ChannelId!.Value));
+        var inServer = !who.StartsWith("private") && !who.StartsWith("group");
+        Assert.Equal((inServer ? new Place(g.Id, null) : new Place(null, room), room), (state.Place(), state.ChannelId!.Value));
         Assert.Equal(expected, new VoiceGrants(!state.ServerMute && !state.RoomMute, !state.ServerDeaf));
         Assert.Equal((who.StartsWith("server"), who == "room muted"), (state.ServerMute, state.RoomMute));
     }

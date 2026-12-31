@@ -228,23 +228,29 @@ public class ModerationService(
     /// <summary>Removes the member and the invites they made. Also not a ban.</summary>
     public async Task KickAsync(Guid actorId, Guid guildId, Guid targetId, string? reason, CancellationToken ct = default)
     {
-        using var _ = await locks.AcquireAsync(targetId, ct);
-        var (actor, target) = await LoadAsync(actorId, guildId, targetId, ct);
-        RequireRank(actor, target, GuildRole.Admin);
-        await moderation.RemoveInvitesByAsync(guildId, targetId, ct);
-        Log(actor, target, AuditActions.Kick, reason);
-        await RemoveAsync(target, "kicked", ct);
+        using (await locks.AcquireAsync(targetId, ct))
+        {
+            var (actor, target) = await LoadAsync(actorId, guildId, targetId, ct);
+            RequireRank(actor, target, GuildRole.Admin);
+            await moderation.RemoveInvitesByAsync(guildId, targetId, ct);
+            Log(actor, target, AuditActions.Kick, reason);
+            await RemoveAsync(target, "kicked", ct);
+        }
+        await voice.RecheckPrivateAsync([targetId]);
     }
 
     /// <summary>§6.2: the Owner must transfer ownership or delete the guild instead.</summary>
     public async Task LeaveAsync(Guid userId, Guid guildId, CancellationToken ct = default)
     {
-        using var _ = await locks.AcquireAsync(userId, ct);
-        var member = await repo.FindMembershipAsync(guildId, userId, ct)
-                     ?? throw new AppException(404, "You are not a member of this guild.");
-        if (member.Role == GuildRole.Owner)
-            throw new AppException(400, "Owner cannot leave — transfer ownership or delete the guild first.");
-        await RemoveAsync(member, "left", ct);
+        using (await locks.AcquireAsync(userId, ct))
+        {
+            var member = await repo.FindMembershipAsync(guildId, userId, ct)
+                         ?? throw new AppException(404, "You are not a member of this guild.");
+            if (member.Role == GuildRole.Owner)
+                throw new AppException(400, "Owner cannot leave — transfer ownership or delete the guild first.");
+            await RemoveAsync(member, "left", ct);
+        }
+        await voice.RecheckPrivateAsync([userId]);
     }
 
     /// <summary>§10.2: Moderator+ sees everything.</summary>

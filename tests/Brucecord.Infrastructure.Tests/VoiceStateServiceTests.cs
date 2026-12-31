@@ -66,7 +66,8 @@ public class VoiceStateServiceTests
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
         var gateway = new RecordingRealtimeGateway();
         var store = new FakeVoiceStateStore();
-        var svc = new VoiceStateService(new RoomDoor(new FakeRoomAccess(repo), repo), store, gateway);
+        var rooms = new FakeRoomAccess(repo);
+        var svc = new VoiceStateService(new RoomDoor(rooms, repo), store, new VoiceNews(rooms, store, gateway));
         return (svc, repo, gateway, store);
     }
 
@@ -194,6 +195,29 @@ public class VoiceStateServiceTests
         Assert.Null(broadcast.State.ChannelId);
     }
 
+    // ---- someone added to a group ----
+
+    /// <summary>The news that they left may go out before the older one that they are in.</summary>
+    [Fact]
+    public async Task Show_CorrectsItself_WhenSomeoneLeavesMeanwhile()
+    {
+        var (gateway, conversation) = (new RecordingRealtimeGateway(), Guid.NewGuid());
+        var store = new LeavesWhileReading();
+        store.States[UserId] = State(channelId: conversation) with { GuildId = null, ConversationId = conversation };
+        await new VoiceNews(new FakeRoomAccess(new FakeGuildsRepository()), store, gateway).ShowAsync(Guid.NewGuid(), conversation);
+        Assert.Equal([conversation, null], gateway.VoiceStateBroadcasts.Select(b => b.State.ChannelId));
+    }
+
+    private sealed class LeavesWhileReading : FakeVoiceStateStore, IVoiceStateStore
+    {
+        async Task<List<VoiceStateDto>> IVoiceStateStore.GetManyAsync(IReadOnlyCollection<Place> places, CancellationToken ct)
+        {
+            var found = await GetManyAsync(places, ct);
+            States.Clear();
+            return found;
+        }
+    }
+
     // ---- guards ----
 
     [Fact]
@@ -287,7 +311,10 @@ public class VoiceStateServiceTests
 public class FakeRoomAccess(FakeGuildsRepository repo) : IRoomAccess
 {
     public Task<RoomAccess?> FindAsync(Guid roomId, Guid userId, CancellationToken ct = default) => Task.FromResult(
-        repo.Channel is { Type: ChannelType.Voice } c && repo.Member is { } m ? new RoomAccess(c.GuildId, m.IsServerMuted, m.IsServerDeafened, false) : null);
+        repo.Channel is { Type: ChannelType.Voice } c && repo.Member is { } m ? new RoomAccess(new Place(c.GuildId, null), m.IsServerMuted, m.IsServerDeafened, false) : null);
+    public Task<List<Guid>> ListPeopleAsync(Guid conversationId) => throw new NotSupportedException();
+    public Task<List<Guid>> ListConversationsAsync(Guid userId, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<List<Guid>> ListPrivateAsync(IReadOnlyCollection<Guid> userIds) => throw new NotSupportedException();
 }
 
 /// <summary>In-memory <see cref="IVoiceStateStore"/>; records removals so tests can assert the leave/cleanup path.</summary>
@@ -305,14 +332,14 @@ public class FakeVoiceStateStore : IVoiceStateStore
     public Task<VoiceStateDto?> GetAsync(Guid userId, CancellationToken ct = default) =>
         Task.FromResult(States.TryGetValue(userId, out var s) ? s : null);
 
-    public Task<List<VoiceStateDto>> GetManyForGuildsAsync(
-        IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default) =>
-        Task.FromResult(States.Values.Where(s => guildIds.Contains(s.GuildId)).ToList());
+    public Task<List<VoiceStateDto>> GetManyAsync(
+        IReadOnlyCollection<Place> places, CancellationToken ct = default) =>
+        Task.FromResult(States.Values.Where(s => places.Contains(s.Place())).ToList());
 
-    public Task RemoveAsync(Guid userId, Guid guildId, CancellationToken ct = default)
+    public Task RemoveAsync(Guid userId, Place place, CancellationToken ct = default)
     {
         States.Remove(userId);
-        Removed.Add((userId, guildId));
+        Removed.Add((userId, place.GuildId!.Value));
         return Task.CompletedTask;
     }
 }
@@ -322,9 +349,9 @@ public class RecordingRealtimeGateway : IRealtimeGateway
 {
     public readonly List<(Guid GuildId, VoiceStateDto State)> VoiceStateBroadcasts = new();
 
-    public Task VoiceStateUpdatedAsync(Guid guildId, VoiceStateDto state)
+    public Task VoiceStateUpdatedAsync(Application.Messages.Audience to, VoiceStateDto state)
     {
-        VoiceStateBroadcasts.Add((guildId, state));
+        VoiceStateBroadcasts.Add((to.GuildId ?? Guid.Empty, state));
         return Task.CompletedTask;
     }
 
@@ -354,6 +381,7 @@ public class RecordingRealtimeGateway : IRealtimeGateway
 
 public class NoVoiceCalls : IVoiceCalls
 {
+    public Task RecheckPrivateAsync(IReadOnlyCollection<Guid> userIds) => Task.CompletedTask;
     public Task EndInChannelsAsync(Guid guildId, IReadOnlyCollection<Guid> channelIds, string reason) => Task.CompletedTask;
 }
 

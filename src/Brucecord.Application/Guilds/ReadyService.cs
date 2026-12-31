@@ -6,7 +6,7 @@ using Brucecord.Domain;
 namespace Brucecord.Application.Guilds;
 
 /// <summary>Builds the §8.2 `ready` payload for a connecting gateway client. VoiceStates comes from the Redis voice-state store (§5.8).</summary>
-public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoiceStateStore voiceStates, LockInService lockIn)
+public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoiceStateStore voiceStates, IRoomAccess rooms, LockInService lockIn)
 {
     public async Task<ReadyDto> BuildAsync(Guid userId, CancellationToken ct = default)
     {
@@ -25,9 +25,8 @@ public class ReadyService(IGuildsRepository repo, PresenceService presence, IVoi
         var userIds = members.Select(m => m.UserId).Distinct().ToList();
         if (!userIds.Contains(userId)) userIds.Add(userId);
         var presenceMap = await presence.GetManyAsync(userIds, ct);
-        var voiceStateList = guildIds.Count == 0
-            ? new List<VoiceStateDto>()
-            : await voiceStates.GetManyForGuildsAsync(guildIds, ct);
+        var voiceStateList = await voiceStates.GetManyAsync(
+            [.. guildIds.Select(id => new Place(id, null)), .. (await rooms.ListConversationsAsync(userId, ct)).Select(id => new Place(null, id))], ct);
 
         return new ReadyDto(
             AuthService.ToPublic(user),

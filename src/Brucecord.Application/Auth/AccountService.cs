@@ -46,6 +46,7 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
         connections.Close([], userId);
         await voice.RecheckAsync(userId); // ends their call
+        await voice.RecheckPrivateAsync([userId]); // and that of whoever they were talking to
         await TellGuildsAsync(userId, ct);
     }
 
@@ -133,5 +134,6 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         connections.Close([], userId);
         await conversations.TellPurgedAsync(purged);
         await voice.RecheckAsync(userId); // ends their call
+        await voice.RecheckRoomsAsync(purged.Where(p => p.Gone).Select(p => p.ConversationId).ToList()); // and that of the others
     }
 }

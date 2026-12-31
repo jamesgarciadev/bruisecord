@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Voice;
 using StackExchange.Redis;
 
 namespace Brucecord.Infrastructure.Guilds;
@@ -19,7 +20,7 @@ public class RedisVoiceStateStore(IConnectionMultiplexer redis) : IVoiceStateSto
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private static string UserKey(Guid userId) => $"voice:user:{userId}";
-    private static string GuildIndex(Guid guildId) => $"voice:guild:{guildId}";
+    private static string Index(Place place) => place.GuildId is { } guildId ? $"voice:guild:{guildId}" : $"voice:conversation:{place.ConversationId}";
 
     private IDatabase Db => redis.GetDatabase();
 
@@ -27,8 +28,8 @@ public class RedisVoiceStateStore(IConnectionMultiplexer redis) : IVoiceStateSto
     {
         var db = Db;
         await db.StringSetAsync(UserKey(state.UserId), JsonSerializer.Serialize(state, Json), Ttl);
-        await db.SetAddAsync(GuildIndex(state.GuildId), state.UserId.ToString());
-        await db.KeyExpireAsync(GuildIndex(state.GuildId), Ttl);
+        await db.SetAddAsync(Index(state.Place()), state.UserId.ToString());
+        await db.KeyExpireAsync(Index(state.Place()), Ttl);
     }
 
     public async Task<VoiceStateDto?> GetAsync(Guid userId, CancellationToken ct = default)
@@ -37,14 +38,14 @@ public class RedisVoiceStateStore(IConnectionMultiplexer redis) : IVoiceStateSto
         return json.IsNullOrEmpty ? null : JsonSerializer.Deserialize<VoiceStateDto>((string)json!, Json);
     }
 
-    public async Task<List<VoiceStateDto>> GetManyForGuildsAsync(
-        IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default)
+    public async Task<List<VoiceStateDto>> GetManyAsync(
+        IReadOnlyCollection<Place> places, CancellationToken ct = default)
     {
         var db = Db;
         var results = new List<VoiceStateDto>();
-        foreach (var guildId in guildIds)
+        foreach (var place in places)
         {
-            var members = await db.SetMembersAsync(GuildIndex(guildId));
+            var members = await db.SetMembersAsync(Index(place));
             if (members.Length == 0) continue;
 
             var keys = members.Select(m => (RedisKey)UserKey(Guid.Parse(m.ToString()))).ToArray();
@@ -54,19 +55,19 @@ public class RedisVoiceStateStore(IConnectionMultiplexer redis) : IVoiceStateSto
             for (var i = 0; i < members.Length; i++)
             {
                 var state = values[i].IsNull ? null : JsonSerializer.Deserialize<VoiceStateDto>((string)values[i]!, Json);
-                if (state?.GuildId == guildId) results.Add(state);
-                else stale.Add(members[i]); // expired, or in a call of another guild by now
+                if (state?.Place() == place) results.Add(state);
+                else stale.Add(members[i]); // expired, or in a call somewhere else by now
             }
             if (stale.Count > 0)
-                await db.SetRemoveAsync(GuildIndex(guildId), stale.ToArray());
+                await db.SetRemoveAsync(Index(place), stale.ToArray());
         }
         return results;
     }
 
-    public async Task RemoveAsync(Guid userId, Guid guildId, CancellationToken ct = default)
+    public async Task RemoveAsync(Guid userId, Place place, CancellationToken ct = default)
     {
         var db = Db;
         await db.KeyDeleteAsync(UserKey(userId));
-        await db.SetRemoveAsync(GuildIndex(guildId), userId.ToString());
+        await db.SetRemoveAsync(Index(place), userId.ToString());
     }
 }

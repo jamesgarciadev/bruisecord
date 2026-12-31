@@ -45,10 +45,15 @@ public class UserLocks
     }
 }
 
-/// <summary>Ends calls in channels that no longer exist.</summary>
+/// <summary>Ends calls that can't go on after a server or its channels changed.</summary>
 public interface IVoiceCalls
 {
     Task EndInChannelsAsync(Guid guildId, IReadOnlyCollection<Guid> channelIds, string reason);
+    /// <summary>
+    /// After anything that can end the last server two people share: checks both sides of each private call these people have.
+    /// Don't hold anyone's lock; this takes the other person's too.
+    /// </summary>
+    Task RecheckPrivateAsync(IReadOnlyCollection<Guid> userIds);
 }
 
 /// <summary>
@@ -61,6 +66,7 @@ public class VoiceEnforcer(
     IVoiceRoomAdmin server,
     IVoiceLiveStore live,
     IVoiceStateStore states,
+    VoiceNews news,
     IRealtimeGateway gateway,
     IDeviceRepository devices,
     IOptions<PairingOptions> pairing,
@@ -138,7 +144,7 @@ public class VoiceEnforcer(
         var updated = change(state);
         if (updated == state) return;
         await states.UpsertAsync(updated);
-        await gateway.VoiceStateUpdatedAsync(state.GuildId, updated);
+        await news.TellAsync(updated);
     }
 
     /// <summary>
@@ -191,7 +197,7 @@ public class VoiceEnforcer(
 
     public async Task EndInChannelsAsync(Guid guildId, IReadOnlyCollection<Guid> channelIds, string reason)
     {
-        var reported = await states.GetManyForGuildsAsync([guildId]);
+        var reported = await states.GetManyAsync([new Place(guildId, null)]);
         foreach (var channelId in channelIds)
         {
             var users = reported.Where(s => s.ChannelId == channelId).Select(s => s.UserId).ToHashSet();
@@ -210,6 +216,33 @@ public class VoiceEnforcer(
     {
         using var _ = await locks.AcquireAsync(userId);
         await ForEachCallAsync(userId, null, channelId => ReconcileLockedAsync(userId, channelId));
+    }
+
+    // ---- private conversations and groups ----
+
+    public async Task RecheckPrivateAsync(IReadOnlyCollection<Guid> userIds) => await RecheckRoomsAsync(await access.ListPrivateAsync(userIds));
+
+    /// <summary>Everyone in the calls of these conversations, also ones that were deleted.</summary>
+    public async Task RecheckRoomsAsync(IReadOnlyCollection<Guid> conversationIds)
+    {
+        if (conversationIds.Count == 0) return;
+        var open = new List<Guid>();
+        await TryAsync(async () => open = await server.ListRoomsAsync());
+        foreach (var id in conversationIds)
+        {
+            var users = (await states.GetManyAsync([new Place(null, id)])).Select(s => s.UserId).ToHashSet();
+            if (open.Contains(id)) await TryAsync(async () => users.UnionWith((await server.ListAsync(id)).Select(p => p.UserId)));
+            foreach (var userId in users) await RecheckInAsync(userId, id);
+        }
+    }
+
+    /// <summary>Ends their call in this conversation unless they may be in it.</summary>
+    public async Task RecheckInAsync(Guid userId, Guid conversationId)
+    {
+        using var _ = await locks.AcquireAsync(userId);
+        if (await access.FindAsync(conversationId, userId) is not null) return;
+        if (!await TryAsync(() => RemoveLockedAsync(userId, conversationId, "kicked")))
+            await ForgetStateAsync(userId, s => s.ConversationId == conversationId); // the sweep ends the call itself
     }
 
     // ---- sweep ----
@@ -282,8 +315,8 @@ public class VoiceEnforcer(
     private async Task ForgetStateAsync(Guid userId, Func<VoiceStateDto, bool> matches)
     {
         if (await states.GetAsync(userId) is not { } state || !matches(state)) return;
-        await states.RemoveAsync(userId, state.GuildId);
-        await gateway.VoiceStateUpdatedAsync(state.GuildId, state with { ChannelId = null });
+        await states.RemoveAsync(userId, state.Place());
+        await news.TellAsync(state with { ChannelId = null });
     }
 
     private static async Task<bool> TryAsync(Func<Task> action)

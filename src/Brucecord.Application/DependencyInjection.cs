@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<ChannelService>();
         services.AddScoped<VoiceService>();
         services.AddScoped<RoomDoor>();
+        services.AddScoped<VoiceNews>();
         services.AddScoped<VoiceStateService>();
         services.AddScoped<VoiceEnforcer>();
         services.AddScoped<IVoiceCalls>(sp => sp.GetRequiredService<VoiceEnforcer>());

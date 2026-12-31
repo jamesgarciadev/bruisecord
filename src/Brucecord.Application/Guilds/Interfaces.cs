@@ -49,8 +49,8 @@ public interface IVoiceStateStore
 {
     Task UpsertAsync(VoiceStateDto state, CancellationToken ct = default);
     Task<VoiceStateDto?> GetAsync(Guid userId, CancellationToken ct = default);
-    Task<List<VoiceStateDto>> GetManyForGuildsAsync(IReadOnlyCollection<Guid> guildIds, CancellationToken ct = default);
-    Task RemoveAsync(Guid userId, Guid guildId, CancellationToken ct = default);
+    Task<List<VoiceStateDto>> GetManyAsync(IReadOnlyCollection<Place> places, CancellationToken ct = default);
+    Task RemoveAsync(Guid userId, Place place, CancellationToken ct = default);
 }
 
 /// <summary>Server→client realtime events (§8.2). SignalR implementation in Api.</summary>
@@ -66,7 +66,8 @@ public interface IRealtimeGateway
     Task ChannelUpdatedAsync(ChannelDto channel);
     Task ChannelDeletedAsync(Guid guildId, Guid channelId);
     Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence);
-    Task VoiceStateUpdatedAsync(Guid guildId, VoiceStateDto state);
+    /// <summary>Use VoiceNews, which knows whom to tell.</summary>
+    Task VoiceStateUpdatedAsync(Audience to, VoiceStateDto state);
     Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload);
     /// <summary>To every connection of this user; see §8.2 for the reasons.</summary>
     Task VoiceDisconnectedAsync(Guid userId, Guid channelId, string reason);

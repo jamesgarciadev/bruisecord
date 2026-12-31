@@ -18,9 +18,13 @@ public record PresenceDto(Guid UserId, string Presence, string? CustomStatusText
 
 /// <summary>§5.8 VoiceState — ephemeral (Redis, ADR-006). Wire format for the §8.2
 /// `voice.state.updated` event; `ChannelId: null` means the user left voice (§6.3).</summary>
-public record VoiceStateDto(Guid UserId, Guid GuildId, Guid? ChannelId, string SessionId,
+/// <summary>In a server, or in a private conversation or group; then `ChannelId` is the conversation too, until they leave.</summary>
+public record VoiceStateDto(Guid UserId, Guid? GuildId, Guid? ChannelId, string SessionId,
     bool SelfMute, bool SelfDeaf, bool SelfVideo, bool SelfStream,
-    bool ServerMute, bool ServerDeaf, DateTime JoinedAt, bool RoomMute = false);
+    bool ServerMute, bool ServerDeaf, DateTime JoinedAt, bool RoomMute = false, Guid? ConversationId = null)
+{
+    public Voice.Place Place() => new(GuildId, ConversationId);
+}
 
 // Request DTOs
 public record CreateGuildRequest(string Name);

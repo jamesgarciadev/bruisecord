@@ -12,7 +12,7 @@ namespace Brucecord.Application.Voice;
 public class VoiceStateService(
     RoomDoor door,
     IVoiceStateStore store,
-    IRealtimeGateway realtime)
+    VoiceNews news)
 {
     /// <summary>
     /// Upserts (or, for <paramref name="channelId"/> = null, removes) the caller's voice state.
@@ -58,7 +58,7 @@ public class VoiceStateService(
         // Speaking is never stored (derived client-side from LiveKit ActiveSpeakers).
         var state = new VoiceStateDto(
             userId,
-            access.GuildId,
+            access.Place.GuildId,
             channelId,
             sessionId,
             selfMute,
@@ -68,13 +68,14 @@ public class VoiceStateService(
             serverMute,
             access.ServerDeafened,
             existing?.ChannelId == channelId ? existing.JoinedAt : DateTime.UtcNow,
-            access.RoomMuted);
+            access.RoomMuted,
+            access.Place.ConversationId);
 
         await store.UpsertAsync(state, ct);
-        // The other server isn't told about this channel, only that they left theirs.
-        if (existing is not null && existing.GuildId != access.GuildId)
-            await realtime.VoiceStateUpdatedAsync(existing.GuildId, existing with { ChannelId = null });
-        await realtime.VoiceStateUpdatedAsync(access.GuildId, state);
+        // The other place isn't told about this room, only that they left theirs.
+        if (existing is not null && existing.Place() != access.Place)
+            await news.TellAsync(existing with { ChannelId = null });
+        await news.TellAsync(state);
         return state;
     }
 
@@ -84,9 +85,9 @@ public class VoiceStateService(
         var existing = await store.GetAsync(userId, ct);
         if (existing is null) return null;
 
-        await store.RemoveAsync(userId, existing.GuildId, ct);
+        await store.RemoveAsync(userId, existing.Place(), ct);
         var left = existing with { ChannelId = null };
-        await realtime.VoiceStateUpdatedAsync(existing.GuildId, left);
+        await news.TellAsync(left);
         return left;
     }
 
@@ -103,7 +104,7 @@ public class VoiceStateService(
         var existing = await store.GetAsync(userId, ct);
         if (existing is null || existing.ChannelId != channelId) return;
 
-        await store.RemoveAsync(userId, existing.GuildId, ct);
-        await realtime.VoiceStateUpdatedAsync(existing.GuildId, existing with { ChannelId = null });
+        await store.RemoveAsync(userId, existing.Place(), ct);
+        await news.TellAsync(existing with { ChannelId = null });
     }
 }

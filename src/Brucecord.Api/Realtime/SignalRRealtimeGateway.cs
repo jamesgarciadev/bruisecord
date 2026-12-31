@@ -58,5 +58,5 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections
 
     public Task PresenceUpdatedAsync(Guid guildId, PresenceDto presence) => Guild(guildId).SendAsync("presence.updated", presence);
 
-    public Task VoiceStateUpdatedAsync(Guid guildId, VoiceStateDto state) => Guild(guildId).SendAsync("voice.state.updated", state);
+    public Task VoiceStateUpdatedAsync(Audience to, VoiceStateDto state) => To(to).SendAsync("voice.state.updated", state);
 }

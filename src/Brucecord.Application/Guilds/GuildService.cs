@@ -73,10 +73,12 @@ public class GuildService(IGuildsRepository repo, IRealtimeGateway gateway, Pres
         await RequireRoleAsync(actorId, guildId, GuildRole.Owner, ct);
         var guild = await repo.FindGuildAsync(guildId, ct) ?? throw new AppException(404, "Guild not found.");
         var channels = (await repo.ListChannelsForGuildAsync(guildId, ct)).Select(c => c.Id).ToList();
+        var members = (await repo.ListMembersAsync(guildId, ct)).Select(m => m.UserId).ToList();
         repo.RemoveGuild(guild);
         await repo.SaveChangesAsync(ct);
         await gateway.GuildDeletedAsync(guildId);
         await voice.EndInChannelsAsync(guildId, channels, "channel_deleted");
+        await voice.RecheckPrivateAsync(members);
     }
 
     // --- members ---
