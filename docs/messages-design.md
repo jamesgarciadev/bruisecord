@@ -44,7 +44,7 @@ Text channels, private messages and groups are **one feature with one set of rul
 
 ### 2.1 What is stored
 
-The `Messages` table exists since the first migration and nothing ever wrote to it (0 rows on the owner's Mist, 2026-12-31), so it can be changed freely. The migration stops if it finds rows.
+The `Messages` table exists since the first migration and nothing ever wrote to it (0 rows on the owner's Mist, 2026-12-31), so it can be changed freely. The migration stops if it finds rows. Undoing it deletes all messages, so going back means running the old version on the updated database first, and a backup only if that fails. The old version makes text channels without a conversation; the server adds missing ones when it starts.
 
 | Table | Fields |
 |---|---|
@@ -123,7 +123,7 @@ This replaces `/channels/{id}/messages` in the bible, §9. `ChannelDto` gets a `
 
 - Notices: `message.created`, `message.updated`, `message.deleted`, `conversation.updated`, `conversation.removed`, `conversation.reset`, and `conversation.read` to your own other windows.
 - Channels use the existing `guild:{id}` group. Private ones and groups go to `user:{id}` of each member, looked up for every notice, so that someone removed gets nothing more.
-- Limit: 10 messages in 10 seconds per account, over all conversations. The answer says how long to wait.
+- Limit: 10 messages in 10 seconds per account, over all conversations. Edits count too, because everyone is told of them. The answer says how long to wait.
 - Message text is never written to a log.
 
 ### 2.5 Showing text safely
@@ -143,7 +143,7 @@ A message is written by someone else and shown inside an app that has the microp
 - One call per person, as now: answering leaves the other call, and the button says so.
 - A call can start only as in "Send, call" above. When two people of a private conversation no longer share a server, a running call ends.
 - **Ringing:** starting a call rings the others for 30 seconds, with **Answer** and **Decline**. It stops on all their devices when they answer or decline on one, or when the caller leaves. The server keeps the time, so a new window doesn't start it again.
-- No sound on Do Not Disturb or when already in a call; the window still shows. With Mist closed to the icon near the clock, the app shows a Windows notification, and a click opens Mist.
+- No sound on Do Not Disturb or when already in a call; it still shows inside Mist. With Mist closed to the icon near the clock, the app shows a Windows notification, and a click opens Mist. On Do Not Disturb there is no notification either; the line in the conversation says who called.
 - At most one ring per caller and conversation in 30 seconds. Declining is shown to the caller only.
 - After 30 seconds the call goes on for whoever is in. The conversation gets one line: who called and when, and later how long. It ends when the last person leaves.
 - Who is in a friend call is told only to its conversation.
