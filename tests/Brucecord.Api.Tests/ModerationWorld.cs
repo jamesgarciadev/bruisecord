@@ -41,14 +41,19 @@ public class ModerationWorld : IAsyncLifetime
     /// <summary>The real limits, five times faster.</summary>
     public static readonly VoiceMoveTimings Timings = new(new VoiceMoveTimings().Leave / 5, new VoiceMoveTimings().Arrive / 5, TimeSpan.FromMilliseconds(40));
 
+    // Made once: a second server from the same factory (WithWebHostBuilder) runs the setup below again, and has to accept
+    // the logins of the first. A developer's own appsettings.Local.json hides it when it doesn't.
+    private readonly string _loginKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+    private readonly string _voiceKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     public async Task InitializeAsync()
     {
         await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync());
         Api = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
-            b.UseSetting("Jwt:SigningKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+            b.UseSetting("Jwt:SigningKey", _loginKey);
             b.UseSetting("LiveKit:ApiKey", "test");
-            b.UseSetting("LiveKit:ApiSecret", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+            b.UseSetting("LiveKit:ApiSecret", _voiceKey);
             b.UseSetting("ConnectionStrings:Postgres", _postgres.GetConnectionString());
             b.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
             Configure(b);
