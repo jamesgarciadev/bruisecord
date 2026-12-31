@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
 import GuildView from '@/views/GuildView.vue'
+import HomeView from '@/views/HomeView.vue'
 
 const h = vi.hoisted(() => ({ handlers: new Map<string, (p: unknown) => void>(), connection: {} }))
 vi.mock('@/lib/gateway', () => ({
@@ -130,7 +131,7 @@ describe('who is online and who is in voice', () => {
     })
     await router.push('/guild/g1')
     const AppShell = { template: '<div><div id="me"><slot name="user-panel" /></div><div id="members"><slot name="members" /></div></div>' }
-    const w = mount(GuildView, { shallow: true, global: { plugins: [router], stubs: { AppShell, StatusLine: false } } })
+    const w = mount(GuildView, { shallow: true, global: { plugins: [router], stubs: { AppShell, StatusLine: false, UserPanel: false } } })
     await flushPromises()
     send('ready', {
       guilds: ['g1', 'g2'].map((id) => ({ id, name: id, iconKey: null, ownerId: 'x' })),
@@ -173,6 +174,20 @@ describe('who is online and who is in voice', () => {
     send('ready', { guilds: [{ id: 'g1', name: 'g1' }], channels: [], presences: [], voiceStates: [], lockIns: [] })
     await flushPromises()
     expect(me()).toBe('Online')
+  })
+
+  it('shows your panel on the home page too, with the settings', async () => {
+    useAuthStore().user = { id: 'me', username: 'james', displayName: 'James', status: 'Online' } as never
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', name: 'home', component: HomeView }] })
+    await router.push('/')
+    const w = mount(HomeView, { shallow: true, global: { plugins: [router], stubs: { AppShell: false, StatusLine: false, UserPanel: false } } })
+    await flushPromises()
+    expect(w.text()).not.toContain('Not signed in')
+    const panel = w.get('[data-user-panel]')
+    expect(panel.text()).toContain('James')
+    expect(panel.get('[data-status]').text()).toBe('Online')
+    await panel.get('button[title="User settings"]').trigger('click')
+    expect(w.findComponent({ name: 'SettingsOverlay' }).exists()).toBe(true)
   })
 
   it('keeps the colour of Do Not Disturb in a call', async () => {

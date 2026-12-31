@@ -6,6 +6,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/layout/AppShell.vue'
+import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -57,6 +58,10 @@ const initials = (name: string): string =>
 
 <template>
   <AppShell>
+    <template #user-panel>
+      <UserPanel @settings="settingsOpen = true" />
+    </template>
+
     <div class="flex flex-1 items-center justify-center p-6">
       <div class="w-full max-w-lg">
         <div class="flex items-center justify-between">

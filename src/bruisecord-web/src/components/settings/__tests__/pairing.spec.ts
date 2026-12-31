@@ -29,7 +29,7 @@ vi.mock('@/stores/voice', () => ({ useVoiceStore: () => ({ leave: () => {} }) })
 const status = (over: Partial<PairingStatus> = {}): PairingStatus => ({
   required: true, paired: true, deviceId: 'd1', needsSetup: false, canRegister: true, ...over,
 })
-const me = (instanceRole: string) => ({ id: 'me', username: 'me', displayName: 'Me', email: 'me@x.y', instanceRole })
+const me = (instanceRole: string) => ({ id: 'me', username: 'me', displayName: 'Me', email: 'me@x.y', status: 'Online', instanceRole })
 
 type Reply = { status?: number; body?: unknown }
 let replies: Record<string, (body: unknown) => Reply | Promise<Reply>>
