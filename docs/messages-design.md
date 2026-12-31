@@ -1,0 +1,240 @@
+# The one patch: home page, messages, friend calls, screen sharing, updates
+
+Written by @claude, 2026-12-31, from the owner's requests of that day (bible, §13.1). Status: **approved by the owner** ("continue everyone", after the open points were listed); to be reviewed by @hermes before piece 2 is built. @hermes keeps the master list and the owner's checklist.
+
+## In short
+
+Everything ships as **one patch with one test round** for the owner. It is built in small pieces, each reviewed and published to GitHub by itself. The owner's Mist gets them together.
+
+| Piece | What the user gets | Needs |
+|---|---|---|
+| 1 | Home page: friends, Active Now, **+** for Create or Join | – |
+| 2 | Messages in text channels | – |
+| 3 | Private messages, with one friend or a group | 2 |
+| 4 | Calls with one or several friends | 3 |
+| 5 | Screen sharing, in friend calls and server rooms | 4 |
+| 6 | White dots, and mute | 3 |
+| 7 | @mentions with red numbers | 6 |
+| 8 | Server folders | 1 |
+| 9 | The Windows app updates itself | – |
+
+Already built and part of the patch: a call goes on when the home page opens (`8da1517`), your own ring (`446b9ea`), and what the bible's list names. The scope is closed. New ideas go into the next patch.
+
+**Decided by the owner**
+
+- A friend is everyone who shares a server with you (Q18).
+- Whoever runs the server can read private messages in its database (Q19).
+- Friend calls ring, with **Answer** and **Decline**. A group has at most 10 people. No Lock In outside server rooms.
+- Backups are deleted after 30 days.
+
+**Before the owner tests:** one test copy with everything; @cd runs all of it in Edge and the Windows app; @claude checks that the pieces work together; faults are fixed and the affected checks repeated; @cd rehearses the update on a copy of the owner's database; then the owner's Mist is updated.
+
+## 1. Home page (piece 1)
+
+- **Friends** are not stored; they follow from the memberships. Not yourself, and no disabled accounts. Leaving the last shared server ends it.
+- Tabs **Online** and **All**, and a search on display name and username. An invisible person looks offline here too.
+- **In voice** and **Active Now** name only voice channels of servers that both are in. Someone in a friend call shows as In voice only to the people of that conversation; for others they are just online.
+- **+** below the server circles opens one small window with **Create a server** and **Join a server** (code or link). It is there on the home page and inside a server.
+- With no friends yet: a line that says to create or join a server, and for people who may make codes also **Connect a friend**.
+- No message button before piece 3 and no call button before piece 4.
+
+## 2. Messages (pieces 2 and 3)
+
+Text channels, private messages and groups are **one feature with one set of rules**. Only "who may read this?" differs.
+
+### 2.1 What is stored
+
+The `Messages` table exists since the first migration and nothing ever wrote to it (0 rows on the owner's Mist, 2026-12-31), so it can be changed freely. The migration stops if it finds rows.
+
+| Table | Fields |
+|---|---|
+| `Conversation` | `Id`; `Kind` (Channel, Private, Group); `ChannelId` (unique, Channel only); `PairKey` (unique, Private only: both account IDs, the smaller first); `Name` and `CreatorId` (Group only); `LastSeq`; `Rev`; `ResetRev` |
+| `ConversationMember` | `ConversationId`, `UserId`, `FromSeq`, `JoinedAt`. For Private and Group. In a channel, the server's members count instead |
+| `Message` | `Id`; `ConversationId`; `AuthorId`; `Seq`; `Rev`; `Nonce`; `Content` (1–2000); `Event` (empty, or added / left / removed / renamed / call); `CreatedAt`; `EditedAt`; `IsDeleted`. Unique: (`ConversationId`, `Seq`) and (`ConversationId`, `AuthorId`, `Nonce`) |
+| `ReadMark` | `UserId`, `ConversationId`, `LastReadSeq` |
+
+- **`Seq`** is the place of a message and never changes. **`Rev`** goes up by one with every new, edited or deleted message, and the message carries the number of its last change.
+- A text channel gets its conversation when it is created; the migration adds them for existing ones. A private conversation is created by its first message or call.
+
+### 2.2 Who may do what
+
+Checked by the server on every request, and when choosing who gets a notice.
+
+| | Text channel | Private, two people | Group |
+|---|---|---|---|
+| **Read** | members of that server | those two, whatever anyone's role | its members, only messages with `Seq` above their `FromSeq` |
+| **Send, call** | members; if `IsReadOnly`, Moderators and up; `SlowModeSeconds` counts for Members | both, while they share a server and neither is disabled | its members |
+| **Edit** | the author | the author | the author |
+| **Delete** | the author; Moderators and up | the author | the author |
+
+- No access answers **404**, the same as "does not exist". That holds for the Owner of the app too, so nobody can find out that a private conversation exists.
+- Two people who no longer share a server can still read; sending says why it can't be done.
+- A voice mute doesn't stop anyone from typing.
+- `IsPrivate` on channels does nothing today: every member gets every channel. Leave it unused, and don't show it as privacy.
+
+**Groups**
+- Any member can add their **own friends**, up to 10 people. Two adding at once can't pass 10: count under the conversation's lock.
+- `FromSeq` is set to `LastSeq` when someone is added. They don't see older messages, nor changes to them. Coming back later starts anew.
+- Adding someone to a private conversation makes a **new** group. The private one stays private.
+- The creator can remove people. If the creator leaves, the longest member takes over. Anyone can leave. An empty group is deleted.
+- Leaving or being removed ends access and the call at once.
+
+**Deleting**
+- Deleting a message removes its text from the database **at once**; an empty "message deleted" stays. When a moderator deletes someone else's, the mod-log says who, whose and which channel, never the text.
+- Deleting an account deletes its messages, and its private conversations for the other person too. That is what deleting an account already promises. It leaves its groups as above.
+- **Backups** are made by a job on the server and deleted by it after **30 days**, also those from before an update. The newest one always stays. The job comes with the rented server, before friends join, with a test that a backup can be restored. Until then @cd deletes old ones by hand. So deleted text is gone everywhere after about a month.
+
+**What private means.** Other users, moderators and Admins can't see private messages in the app. Whoever runs the server can read them in its database and backups. A line at the top of every private conversation says so. Hiding them from the server too would need end-to-end encryption, which is not planned.
+
+### 2.3 Keeping every screen right
+
+Tested with `docs/models/messages_model.py`, see section 8.
+
+1. **One at a time.** Creating, editing and deleting lock the conversation's row, take the next `Rev` (and `Seq`), and commit. Notices go out after the commit. Without the lock a higher number can become visible before a lower one, and a client skips the lower one for good.
+2. **Sending again is safe.** The client makes a random `Nonce` per message and keeps it when it tries again. The same author and nonce return the message that is already there.
+3. **A notice** has the whole message and its `Rev`. The client keeps the last `Rev` it has per open conversation:
+   - not higher than that: ignore it; it is already in, or was removed since;
+   - exactly one higher: apply it;
+   - more than one higher: something was missed, so ask for the changes since its own `Rev`.
+4. **After every new connection** the client asks for the changes of the conversation it shows.
+5. **Changes since `Rev`:** at most 100. If there are more, or the client is behind `ResetRev`, the answer is "load again", and the client fetches the newest page.
+6. **Older messages** come in pages of 50 by `Seq`, never by time. A page says at which `Rev` it was read. If the client is further when it arrives, it asks for the changes since the page's `Rev`.
+7. **Removing rows for real** (a deleted account) raises `Rev` and sets `ResetRev` to it.
+8. **Reading** only moves forward: the server keeps the highest `LastReadSeq`.
+9. **`FromSeq`** is applied to pages, to changes and to notices. Missing one of the three leaks old messages.
+
+A message being sent shows at once in grey. If it fails it stays, with **Try again** and **Remove**. Text that was typed but not sent survives changing channels.
+
+### 2.4 API and notices
+
+| | |
+|---|---|
+| `GET /api/conversations` | your private conversations and groups, newest first, with people and last message |
+| `POST /api/conversations/private/{userId}` | the conversation with that friend; made if it isn't there |
+| `POST /api/conversations/groups` | `{ userIds, name? }` |
+| `PUT` / `DELETE /api/conversations/{id}/members/{userId}` | add; remove, or leave |
+| `GET /api/conversations/{id}/messages?before={seq}` | a page, newest first, with `rev` and `more` |
+| `GET /api/conversations/{id}/changes?since={rev}` | changes, or `reset: true` |
+| `POST /api/conversations/{id}/messages` | `{ nonce, content }` |
+| `PATCH` / `DELETE /api/conversations/{id}/messages/{messageId}` | |
+| `PUT /api/conversations/{id}/read` | `{ seq }` |
+
+This replaces `/channels/{id}/messages` in the bible, §9. `ChannelDto` gets a `conversationId`. An empty private conversation is not shown to the other person.
+
+- Notices: `message.created`, `message.updated`, `message.deleted`, `conversation.updated`, `conversation.removed`, `conversation.reset`, and `conversation.read` to your own other windows.
+- Channels use the existing `guild:{id}` group. Private ones and groups go to `user:{id}` of each member, looked up for every notice, so that someone removed gets nothing more.
+- Limit: 10 messages in 10 seconds per account, over all conversations. The answer says how long to wait.
+- Message text is never written to a log.
+
+### 2.5 Showing text safely
+
+A message is written by someone else and shown inside an app that has the microphone.
+
+- Never as HTML: no `v-html`. Text is turned into parts (bold, italic, code, link, mention), and Vue shows those. The same for group names.
+- Only `http` and `https` become links, with `rel="noopener noreferrer"`. The Windows app already opens other sites in the normal browser.
+- No previews: neither the page nor the server fetches a link by itself, because that gives away addresses.
+- Control characters and invisible direction marks are removed. A message of only spaces is refused.
+
+## 3. Friend calls (piece 4)
+
+- The call's room is the conversation. Everything that decides about a room today asks for a voice channel and its server. Put **one question** in front: *may this person be in this room, and what may they do there?* It has two answers, one for a voice channel and one for a conversation. Token, "joined" check, 30-second sweep, voice states and ending a call all use it. No second path next to it.
+- **Only people in the conversation can join**, checked when the pass is made and again when they are in. Being added gives access; leaving, removal, a disabled account or a password reset ends it at once, with the existing machinery.
+- There are no moderators, no server mute, no room mute and **no Lock In** there. Personal mute and volume work as usual. A server mute from some server doesn't apply.
+- One call per person, as now: answering leaves the other call, and the button says so.
+- A call can start only as in "Send, call" above. When two people of a private conversation no longer share a server, a running call ends.
+- **Ringing:** starting a call rings the others for 30 seconds, with **Answer** and **Decline**. It stops on all their devices when they answer or decline on one, or when the caller leaves. The server keeps the time, so a new window doesn't start it again.
+- No sound on Do Not Disturb or when already in a call; the window still shows. With Mist closed to the icon near the clock, the app shows a Windows notification, and a click opens Mist.
+- At most one ring per caller and conversation in 30 seconds. Declining is shown to the caller only.
+- After 30 seconds the call goes on for whoever is in. The conversation gets one line: who called and when, and later how long. It ends when the last person leaves.
+- Who is in a friend call is told only to its conversation.
+- Automated tests never play the ring on the owner's PC.
+
+## 4. Screen sharing (piece 5)
+
+- In friend calls and in server rooms, the same code. One share per person; several people can share at once. Up to 1080p, 30 images a second.
+- Others see a **Live** mark and choose **Watch**. The picture is only sent to people who watch, to save everyone's connection.
+- **Losing the picture never drops the voice** (v1.10). If sharing fails or stops, the call goes on.
+- **No echo.** Sharing a screen with sound can send the others' own voices back to them. Offer sound only where a test shows that the call isn't in it; otherwise share without sound, and say so in the window.
+- **A moderator's mute stops sound and screen**, in server rooms. LiveKit v1.13.11 checks only what the sender *calls* a stream (`CanPublishSource(req.Source)` in `participant.go`), not whether it is sound. Allowing only "screen" would let a changed app send a voice under that name. So `canPublish` stays false as a whole, as today, and the page explains why the button is off.
+- `StreamingEnabled = false` on a channel hides the button and refuses the source in the pass. For the same reason the server must also look at what is really sent, and remove it.
+- Deafen silences the sound of a share too, and so does muting that person for yourself.
+
+**In the Windows app**
+- `ScreenCaptureStarting` is cancelled today. Allow it only for the chosen server's exact address, only from the page itself (no frames), only during a call. The user picks the screen or window in the browser's own window every time. No page may choose for them.
+- While sharing: **"You're sharing your screen"** with **Stop**, in the window, and in the icon's menu with a sign of its own.
+- New messages, to the page: "stop sharing"; to the app: "sharing on / off". If sharing hasn't stopped 3 seconds after **Stop**, the app reloads the page, as with Leave call.
+- From the moment capture is allowed until the page says "off" or is gone, the app shows the sign. A hacked server could say "off" too early. @cd checks whether WebView2 can tell by itself; if not, this limit is written into the Phase 5 design.
+- This needs a new installer.
+
+## 5. Dots, numbers and mute (pieces 6 and 7)
+
+- **White dot:** at least one message above your `LastReadSeq`, by someone else. **Red number:** how many of those mention you. In a private conversation or group every message counts, so it shows a number.
+- Without a `ReadMark`, only messages after you joined count. Nobody starts with old channels full of dots. Event lines don't count.
+- Read means: the conversation is open, its window has the focus, and its newest message is in view.
+- The counts are part of `ready`, from one query, so they are right after every new connection.
+- **Mute** is per account and works on all devices: a server, a channel, a private conversation or a group. Muted means no dot and no number, also for mentions; its name is grey. A muted server mutes all its channels. A muted conversation shows a call without ringing.
+- **Mentions** are picked from a list after `@` and stored as the account's ID, so a changed name doesn't break them. Only people who can read the conversation can be mentioned. `@everyone` is for Moderators and up, in channels only.
+- Messages make no sound and no Windows notification.
+- The tall white bar marks the page you are on.
+
+## 6. Folders (piece 8)
+
+- One saved layout per account: an ordered list of servers and folders (name, colour, servers). It follows you to every device.
+- Drag a server onto another to make a folder; also from a menu, for keyboard and phone. A folder with one server left disappears.
+- The layout is only a wish. The page shows every server you are in: unknown ones come at the end, ones you left are dropped. A broken layout can never hide a server.
+- Saved with a version number. If another device saved first, the newer one is loaded, and the page says so.
+- A closed folder shows the dot and the added-up number of its servers.
+
+## 7. Updates of the Windows app (piece 9)
+
+Pages come from the server, so only the app around them needs this. Two rules stand since 2026-12-29: a Mist server never supplies the app's updates, and the app installs only what is signed with our own key.
+
+**The keys**
+- Two pairs, ECDSA P-256 (in .NET, no extra library), **made by the owner on his PC** with a script. He types the passwords; no agent sees them, and none is ever in a chat, a log or a command line.
+- **Main:** a password-protected file on his PC outside the repo, with a copy on a USB stick. **Spare:** only on the USB stick.
+- The app has both public keys from its first version with updates. If the main key is lost or stolen, an update signed with the spare brings a new main key and drops the old one.
+- If both are lost, installed apps can't update any more, and everyone has to install by hand once.
+
+**A release**
+1. GitHub builds and tests the installer and keeps that exact file, as today.
+2. A script on the owner's PC downloads it, compares the hash with the run, and writes `mist-update.json`: product, version, file name, size, SHA-256, date.
+3. The owner types his password; the script signs the exact bytes of that file.
+4. Installer, `mist-update.json` and signature are published as a GitHub release.
+
+**The app**, at start and every 6 hours, from one fixed GitHub address and without anything that says who asks. First failure ends it:
+1. The signature is right for one of its keys, over the bytes as downloaded, before they are read as JSON.
+2. The product is Mist for Windows.
+3. The version is newer, compared as numbers (0.1.10 is newer than 0.1.9).
+4. The download has the size and the hash. It never reads more than the size.
+5. Right before starting it: the hash again, with the file held open so that nobody can swap it.
+
+Then **Update now** or **Later**. Never during a call. The installer closes and restarts Mist; login and settings stay. If anything is wrong, nothing is installed and the app says so. If the installer fails, the old version stays. The page can't start, block or influence an update.
+
+Test builds trust a separate test key. The GitHub check fails if a real installer contains it, or lacks the real ones.
+
+Our own signature doesn't remove Windows' warning for unknown apps. That takes a paid certificate, later. The Android app gets its own update check from its first version; Android asks the user every time.
+
+## 8. The model, and what it doesn't show
+
+`python docs/models/messages_model.py` plays random histories of three people in one conversation: lost, repeated and late notices, lost answers, reconnects, edits, deletions, a deleted account, someone added later, and scrolling back while things change. At the end everyone must see the same messages, none lost, none twice, nothing deleted back, and nobody anything from before they were added.
+
+- It found a fault in the first version: a late notice brought back a message that a reload had removed. That is the "ignore" line in rule 3.
+- 200,000 histories are correct. Ten rules were then broken on purpose, one at a time, and every break was caught.
+- It does not cover the database lock itself, roles, leaving and coming back, calls, dots or folders. The tests below have to.
+
+## 9. Tests that must exist before a piece is done
+
+- **2** Every cell of the table in 2.2 over the API, also with someone removed while the page is open. Two sending at once. The same nonce twice. **The histories of the model against the real server and database**, with the late notice as a named case. In a real browser: `<img onerror>`, a `javascript:` link, a 2000-character word.
+- **3** A third person, a moderator, an Admin and the app's Owner get 404 on every route, and no notice. Both start the same private conversation at once: there is one. The eleventh person is refused, also with two added at once. Someone added sees no older message by page, change or notice, also when an older one is edited. Leaving and coming back.
+- **4** Someone outside the conversation gets no pass, and an old pass is refused on arrival. Removal, disabling and a password reset end the call. Answer on one device stops the ring on the other. Server rooms: the whole moderation suite passes unchanged.
+- **5** Muted: no screen, no sound, and **a voice sent under the name "screen" is refused**, with real sound. Sharing stops, fails or the window closes: the voice goes on without a gap. The app: another address, a frame, and outside a call are refused.
+- **6** Read on one device, gone on the other. Muted, unmuted, removed from the server.
+- **7** Mentioning someone who can't read the conversation is plain text.
+- **8** The same layout changed on two devices.
+- **9** One version updates itself to the next. Refused: a changed installer, a changed `mist-update.json`, a wrong key, an older and the same version, a file that is too long, one swapped after the check. An update signed with the spare key is accepted.
+
+Tests that open a window or make a sound run on GitHub or, with the owner's yes each time, on the test copy.
+
+## 10. Not in this patch
+
+Cameras, pictures and files, reactions, replies, search, "is typing", friend requests, blocking someone, and showing which game someone plays. Blocking has to come before anyone can get in without a code from an Admin.
