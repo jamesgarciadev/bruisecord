@@ -2,11 +2,15 @@
 // only the LiveKit Room class, the token request and the browser audio APIs are faked.
 // (voice.test.ts mocks mic.ts for its whole file, which would hide the mic-ownership bugs.)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { DisconnectReason } from 'livekit-client'
 import { nextTick } from 'vue'
+import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 
+import { watchSession } from '@/lib/session'
 import { playUnmuteTone } from '@/lib/sounds'
+import appRouter from '@/router'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
@@ -273,7 +277,15 @@ vi.mock('@/lib/sounds', () => ({
   setToneContext: vi.fn<(ctx: unknown) => void>(),
   setToneVolume: vi.fn<(volume: number) => void>(),
 }))
+const net = vi.hoisted(() => ({ on: new Map<string, (p: unknown) => void>() }))
 vi.mock('@/lib/gateway', () => ({
+  connectGateway: async () => net,
+  disconnectGateway: async () => undefined,
+  onGatewayDropped: () => undefined,
+  onGatewayEvent: (name: string, fn: (p: unknown) => void) => {
+    net.on.set(name, fn)
+    return () => net.on.delete(name)
+  },
   gateway: {
     voiceStateUpdate: async (channelId: string | null, muted: boolean, deafened: boolean) => {
       h.log.push(`report:${channelId}`)
@@ -2489,5 +2501,119 @@ describe('push-to-talk in the Windows app', () => {
     await tick()
     expect(prompts).toHaveLength(0)
     expect(room('A').micLive).toBe(true)
+  })
+})
+
+describe('a call goes on while changing pages', () => {
+  let page: VueWrapper
+  let router: Router
+  const send = (name: string, payload: unknown): void => net.on.get(name)!(payload)
+  const go = async (path: string): Promise<void> => {
+    await router.push(path)
+    await tick()
+  }
+
+  /** In the call, on the page of its server. */
+  beforeEach(async () => {
+    net.on.clear()
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, statusText: '', text: async () => '[]' }))
+    useAuthStore().user = { id: 'user-1', username: 'me', status: 'Online' } as never
+    router = createRouter({ history: createMemoryHistory(), routes: appRouter.options.routes })
+    watchSession(router)
+    await router.push('/guild/g1')
+    page = mount(RouterView, { global: { plugins: [router] }, attachTo: document.body })
+    await tick()
+    send('ready', {
+      guilds: [{ id: 'g1', name: 'Crib', iconKey: null, ownerId: 'x' }],
+      channels: [{ id: 'A', guildId: 'g1', type: 'voice', name: 'Lounge', position: 0, parentId: null }],
+      presences: [], voiceStates: [], lockIns: [],
+    })
+    await tick()
+    await page.findAll('button').find((b) => b.text().includes('Lounge'))!.trigger('click')
+    await tick()
+    if (!room('A').micLive) throw new Error('not in the call')
+  })
+  afterEach(() => page.unmount())
+
+  const now = () => ({
+    room: room('A').state, micLive: room('A').micLive, channel: useVoiceStore().channelId, reported: h.lastReport?.channelId,
+  })
+  const ENDED = { room: 'disconnected', micLive: false, channel: null, reported: null }
+
+  it('home and back is the same call, with its controls in view', async () => {
+    const before = [...h.log]
+    await go('/')
+    expect(page.text()).toContain('Create a server') // really the home page
+    expect(page.text()).toContain('Voice Connected')
+    expect(page.text()).toContain('Lounge — Crib')
+    expect(page.find('[data-call-bar]').exists()).toBe(true) // on a phone the side panel is hidden
+    expect(room('A').micLive).toBe(true)
+    await go('/guild/g1')
+    expect(page.text()).toContain('Voice Connected')
+    expect(room('A').micLive).toBe(true)
+    expect(h.rooms).toHaveLength(1)
+    expect(room('A').closeCalls).toBe(0)
+    expect(h.log).toEqual(before) // no reconnect, no chime, nothing reported
+  })
+
+  it('still hears the server after changing pages', async () => {
+    await go('/')
+    await go('/guild/g1')
+    await go('/')
+    send('guild.updated', { id: 'g1', name: 'New name', iconKey: null, ownerId: 'x' })
+    await tick()
+    expect(page.text()).toContain('Lounge — New name')
+  })
+
+  it.each(['[data-call-panel]', '[data-call-bar]'])('can be ended from the home page: %s', async (where) => {
+    await go('/')
+    await page.get(`${where} button[title="Disconnect from voice"]`).trigger('click')
+    await tick()
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('ends when its channel is deleted while on the home page', async () => {
+    await go('/')
+    send('channel.deleted', { id: 'A', guildId: 'g1' })
+    await tick()
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('ends when its server is gone while on the home page', async () => {
+    await go('/')
+    send('guild.deleted', { id: 'g1' })
+    await tick()
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('ends at once when signing out on the home page, also if the server never answers', async () => {
+    await go('/')
+    vi.stubGlobal('fetch', () => new Promise(() => undefined))
+    await page.findAll('button').find((b) => b.text().startsWith('Sign out'))!.trigger('click')
+    await tick()
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('ends when the server ends the login', async () => {
+    await go('/')
+    await useAuthStore().forget()
+    await tick()
+    expect(now()).toEqual(ENDED)
+    expect(net.on.size).toBe(0) // the next login listens on its own connection
+  })
+
+  it('ends on a page without call controls', async () => {
+    await go('/connect')
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('shows a Lock In invitation on the home page', async () => {
+    await go('/')
+    send('lockin.updated', {
+      channelId: 'A',
+      groups: [{ id: 'l1', starterId: 'user-2', people: [{ userId: 'user-2', state: 'joined', away: false }, { userId: 'user-1', state: 'invited', away: false }] }],
+    })
+    await tick()
+    expect(page.text()).toContain('wants to lock in with you')
   })
 })

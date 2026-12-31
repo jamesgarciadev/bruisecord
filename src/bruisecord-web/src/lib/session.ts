@@ -1,0 +1,36 @@
+import { watch } from 'vue'
+import type { Router } from 'vue-router'
+
+import { useAuthStore } from '@/stores/auth'
+import { useGuildsStore } from '@/stores/guilds'
+import { useVoiceStore } from '@/stores/voice'
+
+/** A call and the live connection last as long as the login, whichever page is open. This ends them. */
+export function watchSession(router: Router): void {
+  const auth = useAuthStore()
+  const guilds = useGuildsStore()
+  const voice = useVoiceStore()
+
+  // Signed out, by us or by the server. Sync: the leave is still reported over the connection that is about to close.
+  watch(
+    () => auth.user?.id,
+    () => {
+      voice.leave()
+      guilds.stop()
+    },
+    { flush: 'sync' },
+  )
+
+  // The channel was deleted, its server is gone, or we were removed: don't stay in a room we can no longer see.
+  watch(
+    [() => voice.channelId, () => guilds.channels],
+    ([id, list]) => {
+      if (id && !list.some((c) => c.id === id)) voice.leave()
+    },
+  )
+
+  // Only pages for signed-in people have the call controls. A call never runs without a way to end it.
+  router.afterEach((to, _, failure) => {
+    if (!failure && !to.meta.requiresAuth) voice.leave()
+  })
+}

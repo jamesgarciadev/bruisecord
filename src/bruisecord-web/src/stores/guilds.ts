@@ -164,7 +164,10 @@ export const useGuildsStore = defineStore('guilds', () => {
 
   async function start(): Promise<void> {
     const current = await connectGateway()
-    if (current !== connection) loaded.value = false // maybe another account
+    if (current !== connection) {
+      stop() // our listeners were on the old one
+      loaded.value = false // maybe another account
+    }
     connection = current
     if (connected.value) return
     connected.value = true

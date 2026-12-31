@@ -10,10 +10,11 @@ import { useNoticesStore } from '@/stores/notices'
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (payload: unknown) => void>(),
   members: {} as Record<string, unknown[]>,
+  connection: {},
 }))
 
 vi.mock('@/lib/gateway', () => ({
-  connectGateway: async () => undefined,
+  connectGateway: async () => h.connection,
   onGatewayEvent: (event: string, handler: (payload: unknown) => void) => {
     h.handlers.set(event, handler)
     return () => h.handlers.delete(event)
@@ -114,4 +115,13 @@ describe('being removed from a server', () => {
     await guilds.selectGuild('g1')
     expect(guilds.memberCount('g1')).toBe(1)
   })
+})
+
+it('listens again when the connection had to be replaced', async () => {
+  const guilds = await start()
+  h.connection = {}
+  h.handlers.clear() // the new one has no listeners yet
+  await guilds.start()
+  send('guild.updated', { id: 'g1', name: 'New name', iconKey: null, ownerId: 'x' })
+  expect(guilds.guilds[0]?.name).toBe('New name')
 })

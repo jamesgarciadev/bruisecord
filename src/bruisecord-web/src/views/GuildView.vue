@@ -3,7 +3,7 @@
 // hydrated from the gateway `ready` payload and kept live by §8.2 events.
 // AppShell stays presentational; all data flows through the guilds store.
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bell,
@@ -14,16 +14,13 @@ import {
   CirclePlus,
   EyeOff,
   FolderPlus,
-  HeadphoneOff,
   Headphones,
   Hexagon,
   Info,
   Menu,
-  Mic,
   MicOff,
   MoreVertical,
   Pencil,
-  PhoneOff,
   Plus,
   Puzzle,
   ScrollText,
@@ -43,18 +40,17 @@ import KickDialog from '@/components/moderation/KickDialog.vue'
 import MemberMenu from '@/components/moderation/MemberMenu.vue'
 import ModLog from '@/components/moderation/ModLog.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
+import CallBars from '@/components/voice/CallBars.vue'
+import CallPanel from '@/components/voice/CallPanel.vue'
 import LockInBadge from '@/components/voice/LockInBadge.vue'
-import LockInBars from '@/components/voice/LockInBars.vue'
-import LockInInvite from '@/components/voice/LockInInvite.vue'
 import VoiceRoster from '@/components/voice/VoiceRoster.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
-import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 import { api, type ChannelDto, type MemberDto } from '@/lib/api'
-import { deafenLabel, micLabel, presenceClass, speakingRing } from '@/lib/labels'
+import { presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
 import { canActOn, isAtLeast } from '@/lib/permissions'
 
@@ -63,7 +59,6 @@ const router = useRouter()
 const auth = useAuthStore()
 const guilds = useGuildsStore()
 const voice = useVoiceStore()
-const lockIn = useLockInStore()
 const shared = useLockInGroupStore()
 const notices = useNoticesStore()
 
@@ -354,25 +349,6 @@ function joinActiveVoice(): void {
   void voice.join(c.id)
 }
 
-// Connection-panel data (PR-1 step 4). The guild name comes from the connected
-// channel's guild — not the route — so it stays right when browsing another guild.
-const voiceChannel = computed(() =>
-  voice.channelId ? (guilds.channels.find((c) => c.id === voice.channelId) ?? null) : null,
-)
-const voiceGuildName = computed(() => {
-  const gid = voiceChannel.value?.guildId
-  return gid ? (guilds.guilds.find((g) => g.id === gid)?.name ?? '') : ''
-})
-const voiceStatusText = computed(() => {
-  switch (voice.status) {
-    case 'connecting': return 'Connecting…'
-    case 'reconnecting': return 'Reconnecting…'
-    case 'connected': return 'Voice Connected'
-    case 'error': return 'Voice error'
-    default: return ''
-  }
-})
-
 const settingsOpen = ref(false)
 
 watch(guildId, (id) => { if (id) void guilds.selectGuild(id) }, { immediate: true })
@@ -382,16 +358,6 @@ onMounted(async () => {
   await guilds.start()
   started.value = true
 })
-
-// PR-1 step 7: if the connected channel disappears from the live channel list
-// (deleted, guild deleted, or user removed), leave — don't keep a room the user can
-// no longer see or control. Server-side LiveKit enforcement lands in Phase 3.
-watch(
-  [() => voice.channelId, () => guilds.channels],
-  ([id, list]) => {
-    if (id && !list.some((c) => c.id === id)) voice.leave()
-  },
-)
 
 // Not on the address of a server we aren't in.
 watch(
@@ -408,31 +374,6 @@ watch(
     }
   },
 )
-
-// Brief "left X" confirmation after a disconnect (the voice store sets lastLeft in
-// its Disconnected handler); hides itself after a few seconds.
-const disconnectFlash = ref(false)
-let flashTimer: number | null = null
-watch(
-  () => voice.lastLeft,
-  (info) => {
-    if (!info) return
-    disconnectFlash.value = true
-    if (flashTimer !== null) window.clearTimeout(flashTimer)
-    flashTimer = window.setTimeout(() => {
-      disconnectFlash.value = false
-    }, 2800)
-  },
-)
-
-onUnmounted(() => {
-  if (flashTimer !== null) window.clearTimeout(flashTimer)
-  guilds.stop()
-  // DECISION-NEEDED: leaving voice when the guild view unmounts is the minimal choice —
-  // HomeView has no voice panel, so voice would otherwise keep running with no visible
-  // controls. Discord keeps voice across views; revisit when a global panel exists.
-  voice.leave()
-})
 </script>
 
 <template>
@@ -726,57 +667,7 @@ onUnmounted(() => {
 
     <!-- Voice connection panel (Bible §6.3 — above the user panel; PR-1 step 4) -->
     <template #voice-panel>
-      <div
-        v-if="voice.inRoom || voice.status === 'error'"
-        class="border-t border-black/20 bg-rail px-2 py-1.5 text-xs"
-      >
-        <div class="flex items-center gap-1.5">
-          <span
-            class="h-2 w-2 shrink-0 rounded-full"
-            :class="
-              voice.status === 'connected'
-                ? 'bg-status-online'
-                : voice.status === 'error'
-                  ? 'bg-danger'
-                  : 'animate-pulse bg-status-idle'
-            "
-          />
-          <span class="min-w-0 flex-1 leading-tight">
-            <span class="block truncate font-semibold text-header">{{ voiceStatusText }}</span>
-            <span v-if="voiceChannel" class="block truncate text-muted">
-              {{ voiceChannel.name }} — {{ voiceGuildName }}
-            </span>
-          </span>
-          <!-- Shows that Lock In is on; one click ends it. -->
-          <button
-            v-if="lockIn.on"
-            type="button"
-            class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-1.5 py-1 font-semibold text-white hover:opacity-90"
-            title="End Lock In"
-            @click="shared.end()"
-          >
-            Lock In <X :size="12" />
-          </button>
-          <button
-            class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-danger"
-            title="Disconnect from voice"
-            @click="voice.leave()"
-          >
-            <PhoneOff :size="15" />
-          </button>
-        </div>
-        <p v-if="voice.errorMsg" class="mt-1 break-words text-danger">{{ voice.errorMsg }}</p>
-      </div>
-      <div
-        v-else-if="voice.lastLeft && disconnectFlash"
-        class="flex items-center gap-2 border-t border-black/20 bg-rail px-2 py-1.5 text-xs text-muted"
-      >
-        <!-- Pairs with the leave chime (voice store); hides itself after a few seconds. -->
-        <PhoneOff :size="13" class="shrink-0" />
-        <span class="min-w-0 truncate">
-          Left {{ voice.lastLeft.channelName }}<template v-if="voice.lastLeft.guildName"> — {{ voice.lastLeft.guildName }}</template>
-        </span>
-      </div>
+      <CallPanel />
     </template>
 
     <!-- Mobile top bar (bible §7.4): visible below 1024px — the member-list toggle is
@@ -860,73 +751,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <LockInInvite />
-    <LockInBars :participants="voice.participants" />
-
-    <!-- Mobile voice bar (bible §7.4): the sidebar voice panel lives inside the nav
-         drawer, so the live controls move to a bottom bar below 768px. Mirrors
-         #voice-panel: status dot + channel, mic, deafen, disconnect. -->
-    <div
-      v-if="(voice.inRoom || voice.status === 'error') && auth.user"
-      class="flex shrink-0 items-center gap-1 border-t border-black/20 bg-rail px-2 py-1.5 md:hidden"
-    >
-      <span
-        class="h-2 w-2 shrink-0 rounded-full"
-        :class="
-          voice.status === 'connected'
-            ? 'bg-status-online'
-            : voice.status === 'error'
-              ? 'bg-danger'
-              : 'animate-pulse bg-status-idle'
-        "
-      />
-      <span class="min-w-0 flex-1 truncate text-xs font-semibold text-header">
-        {{ voiceStatusText }}
-      </span>
-      <!-- Shows that Lock In is on; one click ends it. -->
-      <button
-        v-if="lockIn.on"
-        type="button"
-        class="inline-flex shrink-0 items-center gap-1 rounded bg-brand px-2 py-1.5 text-xs font-semibold text-white"
-        title="End Lock In"
-        @click="shared.end()"
-      >
-        Lock In <X :size="12" />
-      </button>
-      <button
-        type="button"
-        class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
-        :class="[voice.micMuted || voice.serverMuted ? 'text-danger' : 'text-muted', voice.serverMuted && 'cursor-not-allowed opacity-60']"
-        :title="micLabel(voice)"
-          :aria-disabled="voice.serverMuted"
-        :aria-label="micLabel(voice)"
-        @click="voice.toggleMic()"
-      >
-        <MicOff v-if="voice.micMuted || voice.serverMuted" :size="17" />
-        <Mic v-else :size="17" :class="voice.micStarting && 'animate-pulse opacity-40'" />
-      </button>
-      <button
-        type="button"
-        class="rounded p-1.5 transition-colors hover:bg-hover hover:text-body"
-        :class="[voice.deafened || voice.serverDeafened ? 'text-danger' : 'text-muted', voice.serverDeafened && 'cursor-not-allowed opacity-60']"
-        :title="deafenLabel(voice)"
-          :aria-disabled="voice.serverDeafened"
-        :aria-label="deafenLabel(voice)"
-        @click="voice.toggleDeafen()"
-      >
-        <HeadphoneOff v-if="voice.deafened || voice.serverDeafened" :size="17" />
-        <Headphones v-else :size="17" />
-      </button>
-      <button
-        type="button"
-        class="shrink-0 rounded p-1.5 text-muted transition-colors hover:bg-hover hover:text-danger"
-        title="Disconnect from voice"
-        aria-label="Disconnect from voice"
-        @click="voice.leave()"
-      >
-        <PhoneOff :size="17" />
-      </button>
-    </div>
+    <CallBars />
 
     <!-- Member list -->
     <template #members>

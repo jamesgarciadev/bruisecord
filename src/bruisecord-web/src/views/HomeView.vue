@@ -2,19 +2,23 @@
 // Post-login lobby: guild rail list + create-guild (Phase 1 of the bible).
 // Full workspace lives at /guild/:guildId (GuildView).
 
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/layout/AppShell.vue'
 import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
+import CallBars from '@/components/voice/CallBars.vue'
+import CallPanel from '@/components/voice/CallPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useGuildsStore } from '@/stores/guilds'
+import { useVoiceStore } from '@/stores/voice'
 
 const router = useRouter()
 const auth = useAuthStore()
 const settingsOpen = ref(false)
 const guilds = useGuildsStore()
+const voice = useVoiceStore()
 
 const newName = ref('')
 const inviteInput = ref('')
@@ -25,7 +29,10 @@ onMounted(async () => {
   await guilds.start()
 })
 
-onUnmounted(() => guilds.stop())
+function signOut(): void {
+  voice.leave() // now, not when the server has answered
+  void auth.logout().then(() => router.push('/login'))
+}
 
 async function create(): Promise<void> {
   const name = newName.value.trim()
@@ -62,14 +69,18 @@ const initials = (name: string): string =>
       <UserPanel @settings="settingsOpen = true" />
     </template>
 
-    <div class="flex flex-1 items-center justify-center p-6">
-      <div class="w-full max-w-lg">
+    <template #voice-panel>
+      <CallPanel />
+    </template>
+
+    <div class="flex min-h-0 flex-1 overflow-y-auto p-6">
+      <div class="m-auto w-full max-w-lg">
         <div class="flex items-center justify-between">
           <h1 class="text-2xl font-bold text-header">Mist</h1>
           <div v-if="auth.user" class="flex items-center gap-4 text-sm text-muted">
             <!-- also here: a new owner has no server yet, but needs to connect friends -->
             <button class="hover:text-body" title="User settings" @click="settingsOpen = true">Settings</button>
-            <button class="hover:text-body" @click="auth.logout().then(() => router.push('/login'))">
+            <button class="hover:text-body" @click="signOut()">
               Sign out ({{ auth.user.displayName ?? auth.user.username }})
             </button>
           </div>
@@ -143,6 +154,7 @@ const initials = (name: string): string =>
         </section>
       </div>
     </div>
+    <CallBars />
     <SettingsOverlay v-if="settingsOpen" @close="settingsOpen = false" />
   </AppShell>
 </template>
