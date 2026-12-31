@@ -5,10 +5,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Messages;
 using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Brucecord.Infrastructure.Auth;
 using Brucecord.Infrastructure.Guilds;
+using Brucecord.Infrastructure.Messages;
 using Brucecord.Infrastructure.Voice;
 using StackExchange.Redis;
 
@@ -61,6 +63,7 @@ public static class DependencyInjection
         services.AddScoped<IGuildsRepository, EfGuildsRepository>();
         services.AddScoped<IModerationRepository, EfModerationRepository>();
         services.AddSingleton<IPresenceStore, MemoryPresenceStore>();
+        services.AddScoped<IMessageRepository, EfMessageRepository>();
 
         // Voice state (§5.8/ADR-006) — Redis with TTL heartbeat cleanup (§6.3)
         services.AddSingleton<IVoiceStateStore, RedisVoiceStateStore>();

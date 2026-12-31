@@ -1,5 +1,6 @@
 using Brucecord.Application.Common;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Messages;
 using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
@@ -15,7 +16,8 @@ namespace Brucecord.Application.Auth;
 ///    every other guild gets a member-removed broadcast; the user row is deleted and DB cascades
 ///    remove memberships, messages, invites, soundboard uploads and refresh tokens.
 /// </summary>
-public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice, IOpenConnections connections)
+public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, VoiceEnforcer voice, IOpenConnections connections,
+    IMessageRepository messages)
 {
     /// <summary>Updates profile fields. Display name: trimmed; empty → null (initials fallback); 2–32 chars.</summary>
     public async Task<PublicUser> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
@@ -120,10 +122,16 @@ public class AccountService(IAuthRepository repo, IRealtimeGateway gateway, Voic
         }
 
         // 3) Kill sessions, then delete the user — Postgres cascades do the rest.
-        await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
-        await repo.DeleteUserAsync(userId, ct);
-        await repo.SaveChangesAsync(ct);
+        var purged = await messages.TogetherAsync(async () =>
+        {
+            var gone = await messages.PurgeAsync(userId);
+            await repo.RevokeUserTokensAsync(userId, DateTime.UtcNow, ct);
+            await repo.DeleteUserAsync(userId, ct);
+            await repo.SaveChangesAsync(ct);
+            return gone;
+        });
         connections.Close([], userId);
+        foreach (var c in purged) await gateway.ConversationResetAsync(c.GuildId, c.ConversationId);
         await voice.RecheckAsync(userId); // ends their call
     }
 }

@@ -9,7 +9,7 @@ public record GuildJoinedDto(GuildDto Guild, IReadOnlyList<ChannelDto> Channels)
 public record InviteAcceptedDto(Guid GuildId, MemberDto Member);
 public record ChannelDto(Guid Id, Guid GuildId, Guid? ParentId, string Type, string Name, int Position,
     int? UserLimit, int Bitrate, bool IsLocked, bool VideoEnabled, bool StreamingEnabled,
-    bool SoundboardEnabled, bool RequirePushToTalk, int SlowModeSeconds, bool IsReadOnly);
+    bool SoundboardEnabled, bool RequirePushToTalk, int SlowModeSeconds, bool IsReadOnly, Guid? ConversationId);
 public record MemberDto(Guid GuildId, Guid UserId, string Username, string? DisplayName, string? Nickname,
     string Role, string Presence, string? AvatarKey, DateTime JoinedAt, bool ServerMuted, bool ServerDeafened);
 /// <summary>Someone who shares a server with you.</summary>

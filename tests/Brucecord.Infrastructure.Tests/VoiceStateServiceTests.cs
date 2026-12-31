@@ -322,6 +322,8 @@ public class RecordingRealtimeGateway : IRealtimeGateway
         return Task.CompletedTask;
     }
 
+    public Task MessageAsync(Guid guildId, string notice, Application.Messages.MessageDto message) => Task.CompletedTask;
+    public Task ConversationResetAsync(Guid guildId, Guid conversationId) => Task.CompletedTask;
     public Task GuildCreatedAsync(GuildDto guild) => Task.CompletedTask;
     public Task GuildUpdatedAsync(GuildDto guild) => Task.CompletedTask;
     public Task GuildDeletedAsync(Guid guildId) => Task.CompletedTask;

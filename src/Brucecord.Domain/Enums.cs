@@ -9,6 +9,11 @@ public enum ChannelType
     Voice = 2,
 }
 
+public enum ConversationKind
+{
+    Channel = 0,
+}
+
 public enum GuildRole
 {
     Member = 0,

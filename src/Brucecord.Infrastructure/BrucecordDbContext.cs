@@ -12,6 +12,7 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     public DbSet<GuildMember> GuildMembers => Set<GuildMember>();
     public DbSet<Channel> Channels => Set<Channel>();
     public DbSet<Invite> Invites => Set<Invite>();
+    public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<SoundboardSound> SoundboardSounds => Set<SoundboardSound>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -36,6 +37,11 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
     private void StampEntities()
     {
         var now = DateTime.UtcNow;
+        foreach (var channel in ChangeTracker.Entries<Channel>().Where(c => c.State == EntityState.Added && c.Entity.Type == ChannelType.Text).ToList())
+        {
+            if (channel.Entity.Id == Guid.Empty) channel.Entity.Id = Uuid7.NewGuid();
+            Conversations.Add(new Conversation { Id = channel.Entity.Id, Kind = ConversationKind.Channel, ChannelId = channel.Entity.Id });
+        }
         foreach (var entry in ChangeTracker.Entries<IEntity>())
         {
             switch (entry.State)
@@ -100,10 +106,16 @@ public class BrucecordDbContext(DbContextOptions<BrucecordDbContext> options)
         mb.Entity<Message>(e =>
         {
             e.Property(m => m.Content).HasMaxLength(2000);
-            e.HasOne(m => m.Channel).WithMany(c => c.Messages).HasForeignKey(m => m.ChannelId)
+            e.HasOne(m => m.Conversation).WithMany().HasForeignKey(m => m.ConversationId)
              .OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(m => new { m.ChannelId, m.Id });    // history pagination (§2.3)
+            e.HasIndex(m => new { m.ConversationId, m.Seq }).IsUnique();
+            e.HasIndex(m => new { m.ConversationId, m.AuthorId, m.Nonce }).IsUnique();
+            e.HasIndex(m => new { m.ConversationId, m.Rev });
         });
+
+        mb.Entity<Conversation>(e =>
+            e.HasOne(c => c.Channel).WithOne(c => c.Conversation).HasForeignKey<Conversation>(c => c.ChannelId)
+             .OnDelete(DeleteBehavior.Cascade));
 
         mb.Entity<SoundboardSound>(e =>
         {

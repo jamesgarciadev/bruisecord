@@ -67,6 +67,7 @@ public static class AuditActions
     public const string Move = "member.voice_move";
     public const string Kick = "member.kick";
     public const string RoleUpdate = "member.role_update";
+    public const string MessageDelete = "message.delete";
 }
 
 /// <summary>

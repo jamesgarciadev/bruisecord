@@ -1,3 +1,4 @@
+using Brucecord.Application.Messages;
 using Brucecord.Application.Voice;
 using Brucecord.Domain;
 
@@ -77,6 +78,11 @@ public interface IRealtimeGateway
     Task LockInUpdatedAsync(Guid guildId, LockInChannelDto channel);
     /// <summary>Someone picked this user for a Lock In. To every connection of theirs.</summary>
     Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation);
+
+    /// <param name="notice">message.created, message.updated or message.deleted</param>
+    Task MessageAsync(Guid guildId, string notice, MessageDto message);
+    /// <summary>Messages were removed for good; whoever shows this conversation has to load it again.</summary>
+    Task ConversationResetAsync(Guid guildId, Guid conversationId);
 
     /// <summary>To every connection of these users: a group would keep someone who was demoted.</summary>
     Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry);

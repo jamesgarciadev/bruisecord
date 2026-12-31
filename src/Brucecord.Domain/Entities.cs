@@ -74,7 +74,7 @@ public class Channel : BaseEntity
     public bool IsReadOnly { get; set; }
     public bool PermissionsSynced { get; set; } = true;
 
-    public ICollection<Message> Messages { get; set; } = new List<Message>();
+    public Conversation? Conversation { get; set; }      // text only; made with the channel (BrucecordDbContext)
 }
 
 public class Invite : BaseEntity
@@ -89,15 +89,29 @@ public class Invite : BaseEntity
     public DateTime? ExpiresAt { get; set; }             // default 7 days
 }
 
+/// <summary>Where messages are (docs/messages-design.md, section 2). That of a text channel has the channel's ID.</summary>
+public class Conversation : BaseEntity
+{
+    public ConversationKind Kind { get; set; }
+    public Guid? ChannelId { get; set; }
+    public Channel? Channel { get; set; }
+    public long LastSeq { get; set; }
+    public long Rev { get; set; }                        // up by one with every new, edited or deleted message
+    public long ResetRev { get; set; }                   // whoever has less has to load again
+}
+
 public class Message : BaseEntity
 {
-    public Guid ChannelId { get; set; }
-    public Channel Channel { get; set; } = null!;
+    public Guid ConversationId { get; set; }
+    public Conversation Conversation { get; set; } = null!;
+    public long Seq { get; set; }                        // its place; never changes
+    public long Rev { get; set; }                        // the conversation's Rev at its last change
+    public Guid Nonce { get; set; }                      // made by the sender, so that sending again is safe
     public Guid AuthorId { get; set; }
     public User Author { get; set; } = null!;
-    public string Content { get; set; } = null!;         // 1–2000
+    public string Content { get; set; } = null!;         // 1–2000; empty once deleted
     public DateTime? EditedAt { get; set; }
-    public bool IsDeleted { get; set; }                  // soft delete
+    public bool IsDeleted { get; set; }
 }
 
 public class SoundboardSound : BaseEntity

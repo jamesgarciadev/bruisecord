@@ -9,7 +9,8 @@ public static class Mappings
     public static ChannelDto ToDto(this Channel c) => new(c.Id, c.GuildId, c.ParentId,
         c.Type.ToString().ToLowerInvariant(), c.Name, c.Position, c.UserLimit, c.Bitrate,
         c.IsLocked, c.VideoEnabled, c.StreamingEnabled, c.SoundboardEnabled,
-        c.RequirePushToTalk, c.SlowModeSeconds, c.IsReadOnly);
+        c.RequirePushToTalk, c.SlowModeSeconds, c.IsReadOnly,
+        c.Type == ChannelType.Text ? c.Id : null);
 
     public static MemberDto ToDto(this GuildMember m, string presence) => new(m.GuildId, m.UserId,
         m.User.Username, m.User.DisplayName, m.Nickname, m.Role.ToString(),

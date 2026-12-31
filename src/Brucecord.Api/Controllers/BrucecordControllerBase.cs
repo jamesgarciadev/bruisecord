@@ -16,6 +16,10 @@ public abstract class BrucecordControllerBase : ControllerBase
     protected async Task<IActionResult> AttemptAsync(Func<Task<IActionResult>> action)
     {
         try { return await action(); }
-        catch (AppException ex) { return Problem(statusCode: ex.StatusCode, detail: ex.Message); }
+        catch (AppException ex)
+        {
+            if (ex.RetryAfter is { } seconds) Response.Headers.RetryAfter = seconds.ToString();
+            return Problem(statusCode: ex.StatusCode, detail: ex.Message);
+        }
     }
 }

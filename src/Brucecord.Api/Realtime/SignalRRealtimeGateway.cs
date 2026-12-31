@@ -1,4 +1,5 @@
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Messages;
 using Brucecord.Application.Voice;
 using Brucecord.Api.Hubs;
 using Microsoft.AspNetCore.SignalR;
@@ -28,6 +29,9 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections
     public Task LockInUpdatedAsync(Guid guildId, LockInChannelDto channel) => Guild(guildId).SendAsync("lockin.updated", channel);
     public Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation) =>
         hub.Clients.Group($"user:{userId}").SendAsync("lockin.invited", invitation);
+
+    public Task MessageAsync(Guid guildId, string notice, MessageDto message) => Guild(guildId).SendAsync(notice, message);
+    public Task ConversationResetAsync(Guid guildId, Guid conversationId) => Guild(guildId).SendAsync("conversation.reset", new { conversationId });
 
     public Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry) =>
         hub.Clients.Groups(userIds.Select(id => $"user:{id}")).SendAsync("audit.entry.created", entry);

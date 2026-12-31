@@ -1,5 +1,6 @@
 using Brucecord.Application.Auth;
 using Brucecord.Application.Guilds;
+using Brucecord.Application.Messages;
 using Brucecord.Application.Pairing;
 using Brucecord.Application.Voice;
 using Microsoft.Extensions.Configuration;
@@ -36,6 +37,10 @@ public static class DependencyInjection
         services.AddScoped<LockInService>();
         services.AddSingleton<LockInGate>();
         services.AddScoped<InviteService>();
+        services.AddSingleton(new MessageLimits());
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<MessagePace>();
+        services.AddScoped<MessageService>();
         services.AddSingleton<PresenceService>();
         services.AddScoped<ReadyService>();
         return services;

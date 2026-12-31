@@ -4,4 +4,6 @@ namespace Brucecord.Application.Common;
 public class AppException(int statusCode, string message) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
+    /// <summary>With a 429: how many seconds to wait.</summary>
+    public int? RetryAfter { get; init; }
 }
