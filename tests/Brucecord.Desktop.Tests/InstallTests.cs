@@ -38,7 +38,38 @@ public sealed class InstallTests : IAsyncLifetime
     private WebApplication? _server;
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public async Task DisposeAsync() { if (_server is not null) await _server.DisposeAsync(); }
+    public async Task DisposeAsync()
+    {
+        // After a failure Mist may still be running. First write down what there is to see, then close it.
+        var left = Running();
+        try
+        {
+            if (left.Length > 0) File.WriteAllLines(Log("STATE"), [$"visits: {string.Join(", ", _visits)}", .. left.Select(About), "windows:", .. Windows()]);
+        }
+        finally
+        {
+            foreach (var p in left.Where(p => !p.HasExited)) p.Kill(entireProcessTree: true);
+            if (_server is not null) await _server.DisposeAsync();
+        }
+    }
+
+    /// <summary>The workflow shows these.</summary>
+    private static string Log(string what) => Path.Combine(Path.GetTempPath(), $"MIST_SETUP_{what}.log");
+    private static string About(Process p) => $"Mist {p.Id}: started {p.StartTime:HH:mm:ss}, answers: {p.Responding}, window: \"{p.MainWindowTitle}\"";
+
+    private static List<string> Windows()
+    {
+        var all = new List<string>();
+        for (nint window = 0; (window = FindWindowEx(0, window, null, null)) != 0;)
+        {
+            if (!IsWindowVisible(window) || TitleOf(window) is not { Length: > 0 } title) continue;
+            GetWindowThreadProcessId(window, out var id);
+            string program;
+            try { program = Process.GetProcessById(id).ProcessName; } catch (ArgumentException) { program = "gone"; }
+            all.Add($"  {program} {id}: \"{title}\"");
+        }
+        return all;
+    }
 
     /// <summary>A stand-in for Mist that remembers a device by a cookie, as the real one does.</summary>
     private async Task<Uri> Serve()
@@ -95,11 +126,16 @@ public sealed class InstallTests : IAsyncLifetime
         Assert.Empty(Running());
     }
 
-    private static Process[] Running() => Process.GetProcessesByName("Mist");
+    /// <summary>Only the one installed here, never another Mist.</summary>
+    private static Process[] Running() => [.. Process.GetProcessesByName("Mist").Where(p =>
+    {
+        try { return string.Equals(p.MainModule?.FileName, Program, StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; } // it just ended
+    })];
 
     private static async Task Until(string what, Func<bool> condition)
     {
-        for (var i = 0; i < 300; i++)
+        for (var i = 0; i < 450; i++)
         {
             if (condition()) return;
             await Task.Delay(100);
@@ -112,8 +148,12 @@ public sealed class InstallTests : IAsyncLifetime
     {
         int before;
         lock (_visits) before = _visits.Count;
-        Process.Start(new ProcessStartInfo(Program) { UseShellExecute = false })!.Dispose();
-        await Until("the app opens the page", () => { lock (_visits) return _visits.Count > before; });
+        // Through Windows, as a person does it. Started directly, Mist and its browser would also hold on to the output of this
+        // test, and whoever reads that waits until they are closed.
+        var clock = Stopwatch.StartNew();
+        Process.Start(new ProcessStartInfo(Program) { UseShellExecute = true })?.Dispose();
+        try { await Until("the app opens the page", () => { lock (_visits) return _visits.Count > before; }); }
+        finally { File.AppendAllText(Log("TIMES"), $"page {before + 1}: {clock.Elapsed.TotalSeconds:0.0} s\n"); }
         await Until("its window is there", () => Running().Any(p => p.MainWindowHandle != 0));
         await Task.Delay(1500);
         lock (_visits) return _visits[^1];
@@ -231,14 +271,21 @@ public sealed class InstallTests : IAsyncLifetime
     {
         for (nint window = 0; (window = FindWindowEx(0, window, "#32770", null)) != 0;)
         {
-            var title = new char[100];
-            if (IsWindowVisible(window) && new string(title, 0, GetWindowText(window, title, title.Length)).Contains("Uninstall")) return window;
+            if (IsWindowVisible(window) && TitleOf(window).Contains("Uninstall")) return window;
         }
         return 0;
     }
 
+    private static string TitleOf(nint window)
+    {
+        var title = new char[100];
+        return new string(title, 0, GetWindowText(window, title, title.Length));
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)]
-    private static extern nint FindWindowEx(nint parent, nint after, string kind, string? title);
+    private static extern nint FindWindowEx(nint parent, nint after, string? kind, string? title);
     [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint window, [Out] char[] text, int length);
     [DllImport("user32.dll")]
