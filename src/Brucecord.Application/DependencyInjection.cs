@@ -38,6 +38,7 @@ public static class DependencyInjection
         services.AddSingleton<UserLocks>();
         services.AddScoped<LockInService>();
         services.AddSingleton<LockInGate>();
+        services.AddSingleton<CallService>();
         services.AddScoped<InviteService>();
         services.AddSingleton(new MessageLimits());
         services.AddSingleton(TimeProvider.System);

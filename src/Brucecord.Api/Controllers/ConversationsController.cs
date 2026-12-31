@@ -1,4 +1,5 @@
 using Brucecord.Application.Messages;
+using Brucecord.Application.Voice;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,7 +9,7 @@ namespace Brucecord.Api.Controllers;
 [ApiController]
 [Route("api/conversations")]
 [Authorize]
-public class ConversationsController(MessageService messages, ConversationService conversations) : BrucecordControllerBase
+public class ConversationsController(MessageService messages, ConversationService conversations, CallService calls) : BrucecordControllerBase
 {
     /// <summary>Private ones and groups. Those of channels come with the server.</summary>
     [HttpGet]
@@ -32,6 +33,13 @@ public class ConversationsController(MessageService messages, ConversationServic
     [HttpDelete("{id:guid}/members/{userId:guid}")]
     public Task<IActionResult> RemoveMember(Guid id, Guid userId) =>
         AttemptAsync(async () => { await conversations.RemoveAsync(CurrentUserId, id, userId); return NoContent(); });
+
+    /// <summary>Stops the ring on all their devices. It lets nobody in: the page then asks for a pass, like anyone who joins.</summary>
+    [HttpPost("{id:guid}/ring/answer")]
+    public Task<IActionResult> AnswerRing(Guid id) => AttemptAsync(async () => Ok(await calls.AnswerAsync(CurrentUserId, id)));
+
+    [HttpPost("{id:guid}/ring/decline")]
+    public Task<IActionResult> DeclineRing(Guid id) => AttemptAsync(async () => { await calls.DeclineAsync(CurrentUserId, id); return NoContent(); });
 
     [HttpGet("{id:guid}/messages")]
     public Task<IActionResult> Page(Guid id, [FromQuery] long? before) => AttemptAsync(async () => Ok(await messages.PageAsync(CurrentUserId, id, before)));

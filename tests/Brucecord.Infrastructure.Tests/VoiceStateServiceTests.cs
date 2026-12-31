@@ -372,6 +372,9 @@ public class RecordingRealtimeGateway : IRealtimeGateway
     public Task GuildJoinedAsync(Guid userId, GuildJoinedDto payload) => Task.CompletedTask;
     public Task LockInUpdatedAsync(Guid guildId, LockInChannelDto channel) => Task.CompletedTask;
     public Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation) => Task.CompletedTask;
+    public Task CallRingingAsync(Guid userId, RingDto ring) => Task.CompletedTask;
+    public Task CallRingEndedAsync(Guid userId, Guid ringId, Guid conversationId) => Task.CompletedTask;
+    public Task CallDeclinedAsync(Guid callerId, Guid ringId, Guid conversationId, Guid userId) => Task.CompletedTask;
     public Task AuditEntryCreatedAsync(IReadOnlyCollection<Guid> userIds, AuditLogEntryDto entry) => Task.CompletedTask;
     public Task VoiceMovedAsync(Guid userId, Guid fromChannelId, Guid toChannelId) => Task.CompletedTask;
     public Task VoiceDisconnectedAsync(Guid userId, Guid channelId, string reason) => Task.CompletedTask;

@@ -80,6 +80,11 @@ public interface IMessageRepository
     Task SaveAsync();
     Task<Message?> FindByNonceAsync(Guid conversationId, Guid authorId, Guid nonce);
     Task<Message?> FindMessageAsync(Guid conversationId, Guid messageId);
+    /// <summary>The line of the call that is on in this conversation.</summary>
+    Task<Message?> FindOpenCallAsync(Guid conversationId);
+    /// <summary>The conversations that have such a line.</summary>
+    Task<List<Guid>> ListOpenCallsAsync();
+    Task<Message?> FindNewestAsync(Guid conversationId);
     Task<DateTime?> LastSentAtAsync(Guid conversationId, Guid authorId);
     /// <param name="from">Only messages above this place.</param>
     Task<List<Message>> ListBeforeAsync(Guid conversationId, long from, long? before, int limit);

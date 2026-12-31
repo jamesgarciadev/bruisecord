@@ -44,4 +44,5 @@ public record InviteDto(Guid Id, string Code, Guid GuildId, int? MaxUses, int Us
 // §8.2 ready payload
 public record ReadyDto(Brucecord.Application.Auth.PublicUser User, IReadOnlyList<GuildDto> Guilds,
     IReadOnlyList<ChannelDto> Channels, IReadOnlyList<VoiceStateDto> VoiceStates, IReadOnlyList<PresenceDto> Presences,
-    IReadOnlyList<Brucecord.Application.Voice.LockInChannelDto> LockIns);
+    IReadOnlyList<Brucecord.Application.Voice.LockInChannelDto> LockIns,
+    IReadOnlyList<Brucecord.Application.Voice.RingDto> Rings);

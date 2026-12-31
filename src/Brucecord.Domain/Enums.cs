@@ -24,6 +24,8 @@ public enum MessageEvent
     Left = 2,
     Removed = 3,
     Renamed = 4,
+    /// <summary>The author called. The text is empty while the call is on, then its length in whole seconds.</summary>
+    Call = 5,
 }
 
 public enum GuildRole

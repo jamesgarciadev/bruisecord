@@ -79,6 +79,13 @@ public interface IRealtimeGateway
     /// <summary>Someone picked this user for a Lock In. To every connection of theirs.</summary>
     Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation);
 
+    /// <summary>To every connection of someone who is being called. The same `RingId` again: something about it changed.</summary>
+    Task CallRingingAsync(Guid userId, RingDto ring);
+    /// <summary>To someone who was rung, also if they were just removed: otherwise their device goes on ringing.</summary>
+    Task CallRingEndedAsync(Guid userId, Guid ringId, Guid conversationId);
+    /// <summary>To the caller, and nobody else.</summary>
+    Task CallDeclinedAsync(Guid callerId, Guid ringId, Guid conversationId, Guid userId);
+
     /// <param name="notice">message.created, message.updated or message.deleted</param>
     Task MessageAsync(Audience to, string notice, MessageDto message);
     /// <summary>Messages were removed for good; whoever shows this conversation has to load it again.</summary>

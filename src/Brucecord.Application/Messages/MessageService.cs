@@ -59,11 +59,7 @@ public class MessageService(IMessageRepository messages, IModerationRepository m
             await messages.SaveAsync();
             return (access, ToDto((await messages.FindMessageAsync(conversationId, message.Id))!), true);
         });
-        if (!isNew) return dto;
-        // Until now the other person didn't know that this conversation exists.
-        if (access.Kind == ConversationKind.Private && dto.Seq == 1 && await messages.FindWithPeopleAsync(conversationId) is { } first)
-            await gateway.ConversationUpdatedAsync(first.People.Select(p => p.UserId).ToList(), ConversationService.ToDto(first));
-        await TellAsync(access, "message.created", dto);
+        if (isNew) await TellNewAsync(access, dto);
         return dto;
     }
 
@@ -119,7 +115,56 @@ public class MessageService(IMessageRepository messages, IModerationRepository m
         if (entry is not null) await gateway.AuditEntryCreatedAsync(await moderation.ListModeratorsAsync(entry.GuildId), AuditLogEntryDto.From(entry));
     }
 
+    // ---- the line of a call; only for CallService, which does one thing at a time per conversation ----
+
+    /// <summary>
+    /// "Ann called". If the newest line is a call of hers that ended and started after <paramref name="sameSince"/>, that one goes on:
+    /// leaving and calling again right away is no second call.
+    /// </summary>
+    public async Task<MessageDto> StartCallAsync(Guid callerId, Guid conversationId, DateTime sameSince)
+    {
+        var (access, dto, isNew) = await messages.TogetherAsync(async () =>
+        {
+            var (conversation, access) = await LockedAsync(callerId, conversationId);
+            var line = await messages.FindNewestAsync(conversationId);
+            var isNew = line is not { Event: MessageEvent.Call } || line.AuthorId != callerId || line.CreatedAt <= sameSince;
+            if (isNew)
+            {
+                line = new Message { ConversationId = conversationId, AuthorId = callerId, Nonce = Guid.NewGuid(), Event = MessageEvent.Call, Seq = ++conversation.LastSeq };
+                messages.Add(line);
+            }
+            (line!.Content, line.Rev) = ("", ++conversation.Rev);
+            await messages.SaveAsync();
+            return (access, ToDto((await messages.FindMessageAsync(conversationId, line.Id))!), isNew);
+        });
+        if (isNew) await TellNewAsync(access, dto);
+        else await TellAsync(access, "message.updated", dto);
+        return dto;
+    }
+
+    /// <summary>The last one left. Nothing happens if no call is on.</summary>
+    public async Task EndCallAsync(Guid conversationId, DateTime now)
+    {
+        var dto = await messages.TogetherAsync(async () =>
+        {
+            if (await messages.FindOpenCallAsync(conversationId) is not { } seen || await messages.LockAsync(conversationId, seen.AuthorId) is not { } conversation) return null;
+            if (await messages.FindOpenCallAsync(conversationId) is not { } line) return null; // its author's account was just deleted
+            (line.Content, line.Rev) = (Math.Max(0, (long)(now - line.CreatedAt).TotalSeconds).ToString(), ++conversation.Rev);
+            await messages.SaveAsync();
+            return ToDto(line);
+        });
+        if (dto is not null) await gateway.MessageAsync(new Audience(null, await messages.ListReadersAsync(conversationId, dto.Seq)), "message.updated", dto);
+    }
+
     // ---- helpers ----
+
+    private async Task TellNewAsync(ConversationAccess access, MessageDto message)
+    {
+        // Until now the other person didn't know that this conversation exists.
+        if (access.Kind == ConversationKind.Private && message.Seq == 1 && await messages.FindWithPeopleAsync(message.ConversationId) is { } first)
+            await gateway.ConversationUpdatedAsync(first.People.Select(p => p.UserId).ToList(), ConversationService.ToDto(first));
+        await TellAsync(access, "message.created", message);
+    }
 
     /// <summary>Looked up for every notice, after saving: someone who was removed gets nothing more, and someone new nothing older.</summary>
     private async Task TellAsync(ConversationAccess access, string notice, MessageDto message) => await gateway.MessageAsync(

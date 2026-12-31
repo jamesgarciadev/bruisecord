@@ -30,6 +30,11 @@ public class SignalRRealtimeGateway(IHubContext<GatewayHub> hub, UserConnections
     public Task LockInInvitedAsync(Guid userId, LockInInvitedDto invitation) =>
         hub.Clients.Group($"user:{userId}").SendAsync("lockin.invited", invitation);
 
+    public Task CallRingingAsync(Guid userId, RingDto ring) => Users([userId]).SendAsync("call.ringing", ring);
+    public Task CallRingEndedAsync(Guid userId, Guid ringId, Guid conversationId) => Users([userId]).SendAsync("call.ring.ended", new { ringId, conversationId });
+    public Task CallDeclinedAsync(Guid callerId, Guid ringId, Guid conversationId, Guid userId) =>
+        Users([callerId]).SendAsync("call.declined", new { ringId, conversationId, userId });
+
     private IClientProxy Users(IReadOnlyCollection<Guid> ids) => hub.Clients.Groups(ids.Select(id => $"user:{id}"));
     private IClientProxy To(Audience to) => to.GuildId is { } guildId ? Guild(guildId) : Users(to.UserIds);
 

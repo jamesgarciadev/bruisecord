@@ -21,6 +21,7 @@ public class GatewayHub(
     GuildService guilds,
     PresenceService presence,
     VoiceStateService voiceStates,
+    CallService calls,
     UserConnections connections,
     IDeviceRepository devices,
     IOptions<PairingOptions> pairing,
@@ -88,6 +89,7 @@ public class GatewayHub(
             throw new HubException($"invalid status '{status}'");
         await presence.SetStatusAsync(UserId, parsed, customStatusText);
         await AnnouncePresenceAsync(UserId, status, customStatusText);
+        await calls.RefreshAsync(UserId); // Do Not Disturb also silences a call that is ringing already
     }
 
     /// <summary>presence.activity { idle }</summary>

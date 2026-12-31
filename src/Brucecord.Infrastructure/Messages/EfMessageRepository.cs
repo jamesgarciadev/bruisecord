@@ -89,6 +89,12 @@ public class EfMessageRepository(BrucecordDbContext db) : IMessageRepository
     public Task<Message?> FindMessageAsync(Guid conversationId, Guid messageId) =>
         db.Messages.Include(m => m.Author).Include(m => m.Target).SingleOrDefaultAsync(m => m.ConversationId == conversationId && m.Id == messageId);
 
+    private IQueryable<Message> OpenCalls => db.Messages.Where(m => m.Event == MessageEvent.Call && m.Content == "");
+    public Task<Message?> FindOpenCallAsync(Guid conversationId) => OpenCalls.Include(m => m.Author).FirstOrDefaultAsync(m => m.ConversationId == conversationId);
+    public Task<List<Guid>> ListOpenCallsAsync() => OpenCalls.Select(m => m.ConversationId).Distinct().ToListAsync();
+    public Task<Message?> FindNewestAsync(Guid conversationId) =>
+        db.Messages.Include(m => m.Author).Where(m => m.ConversationId == conversationId).OrderByDescending(m => m.Seq).FirstOrDefaultAsync();
+
     public Task<DateTime?> LastSentAtAsync(Guid conversationId, Guid authorId) =>
         db.Messages.Where(m => m.ConversationId == conversationId && m.AuthorId == authorId).MaxAsync(m => (DateTime?)m.CreatedAt);
 

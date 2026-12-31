@@ -125,7 +125,7 @@ public class Message : BaseEntity
     public Guid AuthorId { get; set; }
     public User Author { get; set; } = null!;
     public string Content { get; set; } = null!;         // 1–2000; empty once deleted
-    public MessageEvent Event { get; set; }              // then Content is empty, or the new name of the group
+    public MessageEvent Event { get; set; }              // then Content is empty, the group's new name, or how long a call was
     public Guid? TargetId { get; set; }                  // who was added or removed
     public User? Target { get; set; }
     public DateTime? EditedAt { get; set; }

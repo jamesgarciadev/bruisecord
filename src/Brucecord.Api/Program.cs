@@ -71,6 +71,7 @@ builder.Services.AddSingleton<IOpenConnections>(sp => sp.GetRequiredService<User
 builder.Services.AddSingleton<IRealtimeGateway, SignalRRealtimeGateway>();
 builder.Services.AddHostedService<VoiceMaintenance>();
 builder.Services.AddHostedService<EndedLogins>();
+builder.Services.AddHostedService<RingClock>();
 builder.Services.AddHostedService<MissingConversations>();
 
 // Rate limits (§6.1): login 5/min/IP, register 3/hour/IP

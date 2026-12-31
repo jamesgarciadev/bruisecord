@@ -70,7 +70,8 @@ public class VoiceEnforcer(
     IRealtimeGateway gateway,
     IDeviceRepository devices,
     IOptions<PairingOptions> pairing,
-    UserLocks locks) : IVoiceCalls
+    UserLocks locks,
+    CallService rings) : IVoiceCalls
 {
     // ---- webhooks ----
 
@@ -214,8 +215,9 @@ public class VoiceEnforcer(
     /// <summary>Re-checks someone in every call they are in, e.g. after their account was disabled or deleted.</summary>
     public async Task RecheckAsync(Guid userId)
     {
-        using var _ = await locks.AcquireAsync(userId);
-        await ForEachCallAsync(userId, null, channelId => ReconcileLockedAsync(userId, channelId));
+        using (await locks.AcquireAsync(userId))
+            await ForEachCallAsync(userId, null, channelId => ReconcileLockedAsync(userId, channelId));
+        await rings.CheckForAsync(userId);
     }
 
     // ---- private conversations and groups ----
@@ -232,12 +234,19 @@ public class VoiceEnforcer(
         {
             var users = (await states.GetManyAsync([new Place(null, id)])).Select(s => s.UserId).ToHashSet();
             if (open.Contains(id)) await TryAsync(async () => users.UnionWith((await server.ListAsync(id)).Select(p => p.UserId)));
-            foreach (var userId in users) await RecheckInAsync(userId, id);
+            foreach (var userId in users) await EndUnlessAllowedAsync(userId, id);
+            await rings.CheckAsync(id); // also if nobody is in the call: someone may be rung
         }
     }
 
-    /// <summary>Ends their call in this conversation unless they may be in it.</summary>
+    /// <summary>Ends their call in this conversation, and its ring, unless they may be in it.</summary>
     public async Task RecheckInAsync(Guid userId, Guid conversationId)
+    {
+        await EndUnlessAllowedAsync(userId, conversationId);
+        await rings.CheckAsync(conversationId);
+    }
+
+    private async Task EndUnlessAllowedAsync(Guid userId, Guid conversationId)
     {
         using var _ = await locks.AcquireAsync(userId);
         if (await access.FindAsync(conversationId, userId) is not null) return;

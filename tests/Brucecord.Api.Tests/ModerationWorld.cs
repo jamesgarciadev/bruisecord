@@ -267,7 +267,7 @@ public sealed class TestGateway : IAsyncDisposable
         "ready", "guild.created", "guild.updated", "guild.deleted", "guild.joined", "guild.member.added",
         "guild.member.updated", "guild.member.removed", "channel.created", "channel.updated",
         "channel.deleted", "voice.state.updated", "voice.disconnected", "voice.moved", "audit.entry.created",
-        "lockin.updated", "lockin.invited", "presence.updated",
+        "lockin.updated", "lockin.invited", "presence.updated", "call.ringing", "call.ring.ended", "call.declined",
         "message.created", "message.updated", "message.deleted", "conversation.reset", "conversation.updated", "conversation.removed",
     ];
 

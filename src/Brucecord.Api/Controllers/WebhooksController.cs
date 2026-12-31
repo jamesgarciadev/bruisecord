@@ -11,7 +11,8 @@ namespace Brucecord.Api.Controllers;
 /// application/webhook+json, so the raw body is read manually (no model binding/formatters).
 /// </summary>
 [ApiController]
-public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateService voiceStates, VoiceEnforcer voice, LockInService lockIn) : BrucecordControllerBase
+public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateService voiceStates, VoiceEnforcer voice, LockInService lockIn,
+    CallService calls) : BrucecordControllerBase
 {
     // POST /api/webhooks/livekit — participant_joined re-checks what the person may do (their token may
     // be older than a mute or kick). participant_left removes the user's voice state immediately
@@ -36,12 +37,14 @@ public class WebhooksController(IVoiceWebhookVerifier verifier, VoiceStateServic
         {
             if (evt.ParticipantSid is { } sid) await voice.HandleJoinedAsync(userId, channelId, sid);
             await lockIn.HandleJoinedAsync(userId, channelId);
+            await calls.HandleJoinedAsync(userId, channelId);
         }
         else
         {
             if (await voice.HandleLeftAsync(userId, channelId, evt.ParticipantSid))
                 await voiceStates.HandleParticipantLeftAsync(userId, channelId, ct);
             await lockIn.HandleLeftAsync(channelId); // asks for itself: the answer above remembers one call per person
+            await calls.HandleLeftAsync(userId, channelId); // so does this
         }
         return Ok();
     });

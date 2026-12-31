@@ -54,6 +54,7 @@ The `Messages` table exists since the first migration and nothing ever wrote to 
 | `ReadMark` | `UserId`, `ConversationId`, `LastReadSeq` |
 
 - **`Seq`** is the place of a message and never changes. **`Rev`** goes up by one with every new, edited or deleted message, and the message carries the number of its last change.
+- **`Content` of a `call` line** is empty while the call is on, and then its length in whole seconds (`754`). Its author is who called, and `CreatedAt` is when. Whether a call is on is read from that.
 - A text channel gets its conversation when it is created; the migration adds them for existing ones. A private conversation is created by its first message or call.
 
 ### 2.2 Who may do what
@@ -119,10 +120,13 @@ A message being sent shows at once in grey. If it fails it stays, with **Try aga
 | `POST /api/conversations/{id}/messages` | `{ nonce, content }` |
 | `PATCH` / `DELETE /api/conversations/{id}/messages/{messageId}` | |
 | `PUT /api/conversations/{id}/read` | `{ seq }` |
+| `POST /api/conversations/{id}/ring/answer` | `{ leavesCall }`; 409 if the call is over. No pass: the page then joins like anyone |
+| `POST /api/conversations/{id}/ring/decline` | 204, also when done again or too late |
 
 This replaces `/channels/{id}/messages` in the bible, §9. `ChannelDto` gets a `conversationId`. An empty private conversation is not shown to the other person.
 
 - Notices: `message.created`, `message.updated`, `message.deleted`, `conversation.updated`, `conversation.removed`, `conversation.reset`, and `conversation.read` to your own other windows.
+- For calls: `call.ringing` and `call.ring.ended` to someone who is rung, `call.declined` to the caller. `ready` has `rings`. See section 3.
 - Channels use the existing `guild:{id}` group. Private ones and groups go to `user:{id}` of each member, looked up for every notice, so that someone removed gets nothing more.
 - Limit: 10 messages in 10 seconds per account, over all conversations. Edits count too, because everyone is told of them. The answer says how long to wait.
 - Message text is never written to a log.
@@ -153,6 +157,33 @@ A message is written by someone else and shown inside an app that has the microp
 - After 30 seconds the call goes on for whoever is in. The conversation gets one line: who called and when, and later how long. It ends when the last person leaves.
 - Who is in a friend call is told only to its conversation.
 - Automated tests never play the ring on the owner's PC.
+
+**How ringing works** (`CallService`)
+
+- **A call starts** when the voice server reports that someone joined and no call line is open, not when a page says so. That person is the caller. The line is written first, then the others are rung. Two people starting at once: the first is the caller.
+- Rings are kept in memory, for one API instance. After a restart nothing rings, and the 30-second limit starts anew; the lines are in the database.
+- **One thing at a time per conversation:** every change and its notices happen under that conversation's lock. Otherwise a "stop" can overtake its ring. It is never taken while holding a person's lock.
+- **The limit** only stops the ring, never the call. Leaving and calling again within 30 seconds goes on in the same line, unless something was written in between.
+- **Who is rung:** the people of the conversation at that moment, without the caller and those already in the call. Someone added later isn't rung.
+- **Answer** stops the ring on all their devices and lets nobody in. The page then asks for a pass as always, so there is still one way in. It works as long as the call is on. **Decline** also tells the caller. No answer, notice or `ready` says who else was rung or declined.
+- **It stops for everyone** when the caller is no longer in the call or may not be in it, also if others are talking. **For one person**, when they join or may not be in it any more. Checked after someone leaves, after everything that can end access, and every 30 seconds. If the voice server can't be reached, nobody counts as gone; only access is checked.
+- **The caller isn't told** that someone is busy or on Do Not Disturb. It looks like no answer.
+- **One place decides on sound:** `RingRules.For`. The page and the Windows app obey `sound` and `notify` and decide nothing. A muted conversation (section 5) is one more question there.
+- If the news of a start got lost, the call gets its line at the second 30-second check that sees it, without a late ring. Not at the first, because the voice server lists someone a moment before it tells us, and an open line would swallow the ring.
+
+| Notice | To | Content |
+|---|---|---|
+| `call.ringing` | each person who is rung, their own copy | `ringId`, `conversationId`, `caller`, `remainingMs`, `sound`, `notify`, `leavesCall` |
+| `call.ring.ended` | that person | `ringId`, `conversationId` |
+| `call.declined` | the caller | `ringId`, `conversationId`, `userId` |
+
+`call.ringing` and `call.declined` go only to people who are in the conversation now. `call.ring.ended` also goes to someone who was just removed, or their phone would go on ringing; it has only two IDs that they already had. `remainingMs` and not a time, because clocks of PCs differ.
+
+**What the page has to do**
+- The same `ringId` again replaces the first: sound, or the call it would leave, changed.
+- Remember the `ringId`s that ended, and ignore them later.
+- Clear all rings when a connection starts, then **add** those in `ready`. Never replace with them: a ring can arrive just before `ready`.
+- Stop by itself after `remainingMs`, also without a notice.
 
 ## 4. Screen sharing (piece 5)
 

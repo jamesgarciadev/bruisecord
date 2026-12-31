@@ -4,7 +4,7 @@ using Brucecord.Application.Voice;
 
 namespace Brucecord.Api;
 
-/// <summary>Every 30 s: makes calls match the database, and Lock In groups match the calls. Once a day: drops audit entries (§10.7) and saved addresses older than 90 days.</summary>
+/// <summary>Every 30 s: makes calls match the database, and Lock In groups, rings and call lines match the calls. Once a day: drops audit entries (§10.7) and saved addresses older than 90 days.</summary>
 public class VoiceMaintenance(IServiceScopeFactory scopes, ILogger<VoiceMaintenance> log) : BackgroundService
 {
     private static readonly TimeSpan Every = TimeSpan.FromSeconds(30);
@@ -14,6 +14,7 @@ public class VoiceMaintenance(IServiceScopeFactory scopes, ILogger<VoiceMaintena
     {
         await services.GetRequiredService<VoiceEnforcer>().SweepAsync(stop);
         await services.GetRequiredService<LockInService>().SweepAsync(stop);
+        await services.GetRequiredService<CallService>().SweepAsync(stop);
     }
 
     public static async Task PurgeAsync(IServiceProvider services, CancellationToken stop)
