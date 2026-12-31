@@ -518,7 +518,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |
 | `voice.state.updated` | VoiceState (with `channelId: null` on leave) | Guild |
 | `audit.entry.created` | AuditLogEntry, with `guildId` | Whoever is Moderator+ at that moment, looked up in the database for each entry |
-| `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' }`; tabs not in that channel ignore it | Target user |
+| `voice.disconnected` | `{ channelId, reason: 'disconnected' \| 'kicked' \| 'left' \| 'channel_deleted' \| 'call_ended' }`; tabs not in that channel ignore it. `call_ended`: they answered a friend call that was over when they arrived (`docs/messages-design.md` §3) | Target user |
 | `voice.moved` | `{ fromChannelId, toChannelId }`; the client asks for a token as usual | Target user |
 | `lockin.updated` | `{ channelId, groups[] }`: every Shared Lock In group in that channel, each `{ id, starterId, people[{ userId, state, away }] }`, `state` being `joined`, `invited` or `declined`, `away` while a dropped person's place is held | Guild |
 | `lockin.invited` | `{ channelId, groupId, fromUserId }` | Target user |
@@ -574,7 +574,7 @@ Base: `/api` · JSON · camelCase · errors as RFC 7807 Problem Details.
 | POST | `/invites/{code}/accept` | Join |
 | GET / POST | `/channels/{id}/messages?before=&limit=50` | Text history / send |
 | PATCH / DELETE | `/channels/{id}/messages/{msgId}` | |
-| POST | `/voice/{channelId}/token` | LiveKit join token |
+| POST | `/voice/{channelId}/token` | LiveKit join token, for a voice channel, private conversation or group. `?join=true`: only if a call is on in that conversation, else 409; voice channels ignore it |
 | GET / POST | `/guilds/{id}/soundboard` | List / upload |
 | DELETE | `/guilds/{id}/soundboard/{soundId}` | |
 | POST | `/webhooks/livekit` | LiveKit webhook receiver (signature verified) |

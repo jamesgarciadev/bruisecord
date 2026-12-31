@@ -37,9 +37,9 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
     public Task DisposeAsync() => _server.DisposeAsync().AsTask();
 
     /// <summary>Joins as a client would, as far as signalling.</summary>
-    private async Task<ClientWebSocket> Join(Guid room, Guid user, VoiceGrants grants, Guid? device = null)
+    private async Task<ClientWebSocket> Join(Guid room, Guid user, VoiceGrants grants, Guid? device = null, bool joinOnly = false)
     {
-        var pass = new LiveKitTokenProvider(Options.Create(_options)).Mint(room.ToString(), user.ToString(), grants, device).Token;
+        var pass = new LiveKitTokenProvider(Options.Create(_options)).Mint(room.ToString(), user.ToString(), grants, device, joinOnly).Token;
         var ws = new ClientWebSocket();
         await ws.ConnectAsync(new Uri($"{_options.Url}/rtc?protocol=15&auto_subscribe=1&access_token={pass}"), default);
         for (var i = 0; i < 50 && (await _admin.ListAsync(room)).All(p => p.UserId != user); i++) await Task.Delay(100);
@@ -99,6 +99,24 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
         using var other = await Join(room, Guid.NewGuid(), new VoiceGrants(true, true));
         Assert.Contains(await _admin.ListAsync(room), p => p.DeviceId is null);
         Assert.All(await _admin.ListAsync(room), p => Assert.InRange(p.PassAt!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5)));
+    }
+
+    [Fact]
+    public async Task The_join_only_mark_travels_with_them_and_stays_known()
+    {
+        var (room, joiner, starter, device) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        async Task<LiveParticipant> Seen(Guid user) => Assert.Single(await _admin.ListAsync(room), p => p.UserId == user);
+        using var one = await Join(room, joiner, new VoiceGrants(true, true), device, joinOnly: true);
+        using var two = await Join(room, starter, new VoiceGrants(true, true), device);
+        var seen = await Seen(joiner);
+        Assert.Equal((true, device), (seen.JoinOnly, seen.DeviceId));
+        Assert.InRange(seen.PassAt!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5));
+        Assert.False((await Seen(starter)).JoinOnly); // the two-part form, as before
+        await _admin.SetPermissionsAsync(room, joiner, new VoiceGrants(false, true));
+        Assert.True((await Seen(joiner)).JoinOnly);
+
+        using var three = await Join(room, Guid.NewGuid(), new VoiceGrants(true, true), joinOnly: true);
+        Assert.Contains(await _admin.ListAsync(room), p => p is { JoinOnly: true, DeviceId: null });
     }
 
     [Fact]

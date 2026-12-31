@@ -11,8 +11,9 @@ public interface IVoiceTokenProvider
     /// Issues an HS256 LiveKit access token scoped to <paramref name="roomId"/> for <paramref name="identity"/>.
     /// Always grants roomJoin and canPublishData (bible §6.3); <paramref name="grants"/> decides the rest.
     /// <paramref name="deviceId"/> travels with them into the call, so that removing the device can end it.
+    /// So does <paramref name="joinOnly"/>: a pass that may join a call, but not start one.
     /// </summary>
-    VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null);
+    VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null, bool joinOnly = false);
 }
 
 /// <summary>

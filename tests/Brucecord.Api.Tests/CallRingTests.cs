@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Brucecord.Application.Voice;
@@ -10,6 +12,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Brucecord.Api.Tests;
 
@@ -20,9 +24,11 @@ public class RingCollection : ICollectionFixture<RingWorld>;
 public class RingWorld : ModerationWorld
 {
     public StoppedClock Time { get; } = new();
+    public Logbook Log { get; } = new();
 
     protected override void Configure(IWebHostBuilder b) => b.ConfigureTestServices(s =>
     {
+        s.AddSingleton<ILoggerProvider>(Log);
         s.RemoveAll<TimeProvider>();
         s.AddSingleton<TimeProvider>(Time);
         s.RemoveAll<IRoomAccess>();
@@ -34,6 +40,17 @@ public class RingWorld : ModerationWorld
         public DateTimeOffset Now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
         public void Pass(double seconds) => Now += TimeSpan.FromSeconds(seconds);
+    }
+
+    /// <summary>What <see cref="CallService"/> wrote to the log.</summary>
+    public sealed class Logbook : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<(LogLevel Level, string Text)> Lines { get; } = new();
+        public ILogger CreateLogger(string category) => category == typeof(CallService).FullName ? this : NullLogger.Instance;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? e, Func<TState, Exception?, string> text) => Lines.Enqueue((level, text(state, e)));
+        public void Dispose() { }
     }
 }
 
@@ -73,7 +90,7 @@ public class CallRingTests : IAsyncLifetime
     public CallRingTests(RingWorld w) => _w = w;
     public Task InitializeAsync() { Reset(); return Task.CompletedTask; }
     public Task DisposeAsync() { Reset(); return Task.CompletedTask; }
-    private void Reset() { _w.Voice.Reset(); _w.Time.Now = DateTimeOffset.UtcNow; HookedRooms.AfterFind = null; }
+    private void Reset() { _w.Voice.Reset(); _w.Time.Now = DateTimeOffset.UtcNow; HookedRooms.AfterFind = null; _w.Log.Lines.Clear(); }
 
     // ---- what people do ----
 
@@ -640,6 +657,204 @@ public class CallRingTests : IAsyncLifetime
         Assert.Equal((409, "That call has ended."), ((int)res.StatusCode, JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString()));
         await Settle();
         Nothing(anns);
+    }
+
+    // ---- a pass that may join a call, but not start one ----
+
+    private Task<HttpResponseMessage> AskPass(User who, Guid room, string query = "?join=true") => _w.Client(who).PostAsync($"/api/voice/{room}/token{query}", null);
+    private static async Task<(int Status, string? Why)> Refusal(HttpResponseMessage res)
+    {
+        Assert.False(res.IsSuccessStatusCode, "the pass was given");
+        return ((int)res.StatusCode, JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
+    }
+
+    /// <summary>What the pass says about itself: device, time, and the mark if it has one.</summary>
+    private async Task<string[]> NoteOfPass(User who, Guid room, string query = "?join=true")
+    {
+        var part = (await ModerationWorld.Json(await AskPass(who, room, query))).GetProperty("token").GetString()!.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        var claims = Encoding.UTF8.GetString(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '=')));
+        return JsonDocument.Parse(claims).RootElement.GetProperty("metadata").GetString()!.Split('|');
+    }
+    private static bool HasMark(string[] note) => note.Length == 3 && note[2] == "join";
+    private static List<string> CallNews(TestGateway who) =>
+        [.. who.Events.Where(e => e.Name.StartsWith("call.") || e.Name.StartsWith("message.") || e.Name.StartsWith("voice.")).Select(e => $"{e.Name} {e.Payload.GetRawText()}")];
+
+    [Fact]
+    public async Task A_join_only_pass_is_refused_when_the_call_is_over()
+    {
+        var (ann, bob, _, id, _) = await GroupOfThree();
+        (int, string?) ended = (409, "That call has ended.");
+        Assert.Equal(ended, await Refusal(await AskPass(bob, id))); // there never was one
+        await _w.Connect(ann, id);
+        Assert.True(HasMark(await NoteOfPass(bob, id)));
+        await _w.Drop(ann, id);
+        Assert.Equal(ended, await Refusal(await AskPass(bob, id)));
+        await _w.Connect(bob, id, webhook: false);
+        Assert.Equal(ended, await Refusal(await AskPass(bob, id))); // only their own other window
+
+        // On, although its line isn't there yet.
+        await _w.Connect(ann, id, webhook: false);
+        Assert.True(HasMark(await NoteOfPass(bob, id)));
+    }
+
+    /// <summary>Whether a call is on is nobody else's business, so access comes first.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_outsider_gets_the_same_404_with_and_without_join(bool on)
+    {
+        var (ann, _, _, id, g) = await GroupOfThree();
+        if (on) await _w.Connect(ann, id);
+        var usual = await Refusal(await AskPass(g.Owner, id, ""));
+        Assert.Equal(404, usual.Status);
+        Assert.Equal(usual, await Refusal(await AskPass(g.Owner, id)));
+        Assert.Equal(usual, await Refusal(await AskPass(g.Owner, Guid.NewGuid())));
+    }
+
+    /// <summary>Unknown isn't over, and they are checked again on arrival.</summary>
+    [Fact]
+    public async Task If_the_voice_server_can_not_be_asked_the_pass_is_given()
+    {
+        var (_, bob, _, id, _) = await GroupOfThree();
+        _w.Voice.Down = true;
+        Assert.True(HasMark(await NoteOfPass(bob, id)));
+    }
+
+    [Fact]
+    public async Task Without_join_a_pass_is_as_before_and_starts_a_call_and_servers_ignore_it()
+    {
+        var (ann, bob, _, id, g) = await GroupOfThree();
+        await using var bobs = await _w.Gateway(bob);
+        foreach (var query in new[] { "", "?join=false" })
+        {
+            var note = await NoteOfPass(ann, id, query);
+            Assert.Equal(2, note.Length);
+            Assert.True(long.TryParse(note[1], out _));
+        }
+        await _w.Connect(ann, id);
+        await Rings(bobs);
+        Assert.Equal(ann.Id, Assert.Single(await Lines(bob, id)).GetProperty("author").GetProperty("id").GetGuid());
+
+        Assert.Equal(2, (await NoteOfPass(bob, g.VoiceChannelId)).Length); // nobody is in it, and that is fine
+        await _w.Connect(bob, g.VoiceChannelId, joinOnly: true); // such a pass doesn't exist; it wouldn't matter either
+        await Settle();
+        Assert.True(InCall(bob, g.VoiceChannelId));
+        Assert.Empty(Heard(bobs, "voice.disconnected"));
+    }
+
+    [Fact]
+    public async Task If_the_caller_hangs_up_before_they_arrive_they_are_sent_away_and_nobody_is_rung()
+    {
+        var (ann, bob, cat, id, _) = await GroupOfThree();
+        await using var anns = await _w.Gateway(ann);
+        await using var bobs = await _w.Gateway(bob);
+        await using var cats = await _w.Gateway(cat);
+        await _w.Connect(ann, id);
+        await Rings(bobs);
+        await AnswerLeavesCall(bob, id);
+        var mark = HasMark(await NoteOfPass(bob, id));
+        _w.Time.Pass(5);
+        await _w.Drop(ann, id);
+        await Until(() => Heard(anns, "message.updated").Count == 1 && Heard(cats, "message.updated").Count == 1, "the end is told");
+        await Stops(cats);
+        await Settle();
+        var (annHeard, catHeard, line) = (CallNews(anns), CallNews(cats), Assert.Single(await Lines(ann, id)).GetRawText());
+
+        var sid = await _w.Connect(bob, id, joinOnly: mark);
+        Assert.False(InCall(bob, id));
+        var told = await bobs.Expect("voice.disconnected");
+        Assert.Equal((id, "call_ended"), (told.GetProperty("channelId").GetGuid(), told.GetProperty("reason").GetString()));
+        await _w.Webhook("participant_left", id, bob, sid); // what the voice server reports next
+        await _w.Sweep();
+        await _w.Sweep();
+        await Settle();
+        Assert.Equal(annHeard, CallNews(anns));
+        Assert.Equal(catHeard, CallNews(cats));
+        Assert.Equal(line, Assert.Single(await Lines(ann, id)).GetRawText());
+        Assert.Single(Heard(bobs, "voice.disconnected"));
+
+        // Calling back on purpose still rings, at once.
+        await _w.Connect(bob, id);
+        await Rings(anns);
+        Assert.Equal(bob.Id, Heard(anns, "call.ringing")[0].GetProperty("caller").GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task If_the_news_of_the_starter_is_late_they_stay_and_the_starter_is_the_caller()
+    {
+        var (ann, bob, cat, id, _) = await GroupOfThree();
+        await using var bobs = await _w.Gateway(bob);
+        await using var cats = await _w.Gateway(cat);
+        var sid = await _w.Connect(ann, id, webhook: false);
+        await _w.Connect(bob, id, joinOnly: HasMark(await NoteOfPass(bob, id)));
+        await Settle();
+        Assert.True(InCall(bob, id));
+        Assert.Empty(await Lines(cat, id));
+        Nothing(cats);
+
+        await _w.Webhook("participant_joined", id, ann, sid);
+        await Rings(cats);
+        Assert.Equal(ann.Id, Heard(cats, "call.ringing")[0].GetProperty("caller").GetProperty("id").GetGuid());
+        Assert.Equal(ann.Id, Assert.Single(await Lines(cat, id)).GetProperty("author").GetProperty("id").GetGuid());
+        await Settle();
+        Nothing(bobs);
+        Assert.Empty(Heard(bobs, "voice.disconnected"));
+        Assert.True(InCall(bob, id));
+    }
+
+    /// <summary>The news is about their first connection. What counts is the one they have now.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_mark_is_read_from_the_connection_that_is_there_now(bool nowJoinOnly)
+    {
+        var (_, bob, cat, id, _) = await GroupOfThree();
+        await using var cats = await _w.Gateway(cat);
+        var first = await _w.Connect(bob, id, webhook: false, joinOnly: !nowJoinOnly);
+        await _w.Connect(bob, id, webhook: false, joinOnly: nowJoinOnly);
+        await _w.Webhook("participant_joined", id, bob, first);
+        if (nowJoinOnly) await Settle();
+        else await Rings(cats);
+        Assert.Equal(!nowJoinOnly, InCall(bob, id));
+        Assert.Equal(nowJoinOnly ? 0 : 1, Heard(cats, "call.ringing").Count);
+        Assert.Equal(nowJoinOnly ? 0 : 1, (await Lines(cat, id)).Count);
+    }
+
+    [Fact]
+    public async Task If_they_can_not_be_sent_away_it_is_logged_and_everything_goes_on()
+    {
+        var (ann, bob, cat, id, _) = await GroupOfThree();
+        await using var bobs = await _w.Gateway(bob);
+        await using var cats = await _w.Gateway(cat);
+        _w.Voice.FailIn = id;
+        await _w.Connect(bob, id, joinOnly: true); // the voice server still gets its 200
+        var logged = Assert.Single(_w.Log.Lines);
+        Assert.Equal(LogLevel.Warning, logged.Level);
+        Assert.Contains(id.ToString(), logged.Text);
+        Assert.True(InCall(bob, id));
+        await _w.Sweep();
+        await _w.Sweep();
+        Assert.Equal(bob.Id, Assert.Single(await Lines(cat, id)).GetProperty("author").GetProperty("id").GetGuid());
+        await Settle();
+        Nothing(cats);
+        Assert.Empty(Heard(bobs, "voice.disconnected")); // they are still in it
+
+        _w.Voice.FailIn = null;
+        await _w.Connect(ann, id);
+        await _w.Drop(bob, id);
+        await _w.Drop(ann, id);
+        Assert.NotEqual("", Text(Assert.Single(await Lines(cat, id))));
+    }
+
+    /// <summary>Whoever holds a person's lock may be waiting for the conversation's.</summary>
+    [Fact]
+    public async Task Sending_them_away_does_not_wait_for_their_lock()
+    {
+        var (_, bob, _, id, _) = await GroupOfThree();
+        await _w.Connect(bob, id, webhook: false, joinOnly: true);
+        using (await _w.Api.Services.GetRequiredService<UserLocks>().AcquireAsync(bob.Id))
+            await _w.Api.Services.GetRequiredService<CallService>().HandleJoinedAsync(bob.Id, id).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(InCall(bob, id));
     }
 
     // ---- R11: the line ----

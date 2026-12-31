@@ -49,7 +49,8 @@ public class VoiceServiceTests
     {
         var repo = new FakeGuildsRepository { Channel = channel, Member = member };
         var tokens = new FakeVoiceTokenProvider();
-        var svc = new VoiceService(new RoomDoor(new FakeRoomAccess(repo), repo), tokens, new CurrentDevice());
+        // No CallService: a server's channel must not need it. Conversations are in CallRingTests.
+        var svc = new VoiceService(new RoomDoor(new FakeRoomAccess(repo), repo), tokens, new CurrentDevice(), calls: null!);
         return (svc, tokens);
     }
 
@@ -65,6 +66,18 @@ public class VoiceServiceTests
         // §6.3 token contract: room = voice-channel id, identity = user id.
         Assert.Equal(ChannelId.ToString(), tokens.LastRoomId);
         Assert.Equal(UserId.ToString(), tokens.LastIdentity);
+    }
+
+    /// <summary>An empty voice channel is there to be joined, so there is nothing to refuse.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MintToken_ServerChannel_IgnoresJoinOnly(bool joinOnly)
+    {
+        var (svc, tokens) = BuildVoice(VoiceChannel(), Member());
+
+        Assert.Equal("fake-jwt-token", (await svc.MintTokenAsync(UserId, ChannelId, joinOnly)).Token);
+        Assert.False(tokens.LastJoinOnly);
     }
 
     [Fact]
@@ -112,10 +125,12 @@ public class FakeVoiceTokenProvider : IVoiceTokenProvider
 {
     public string? LastRoomId;
     public string? LastIdentity;
+    public bool? LastJoinOnly;
     public VoiceTokenResult Result = new("fake-jwt-token", "https://livekit.example");
 
-    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null)
+    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null, bool joinOnly = false)
     {
+        LastJoinOnly = joinOnly;
         LastRoomId = roomId;
         LastIdentity = identity;
         return Result;

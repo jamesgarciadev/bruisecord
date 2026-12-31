@@ -122,6 +122,7 @@ A message being sent shows at once in grey. If it fails it stays, with **Try aga
 | `PUT /api/conversations/{id}/read` | `{ seq }` |
 | `POST /api/conversations/{id}/ring/answer` | `{ leavesCall }`; 409 if the call is over. No pass: the page then joins like anyone |
 | `POST /api/conversations/{id}/ring/decline` | 204, also when done again or too late |
+| `POST /api/voice/{id}/token?join=true` | a pass to join the call in this conversation, but not to start one; 409 "That call has ended." if none is on. Without `join` the pass may also start a call |
 
 This replaces `/channels/{id}/messages` in the bible, §9. `ChannelDto` gets a `conversationId`. An empty private conversation is not shown to the other person.
 
@@ -166,6 +167,13 @@ A message is written by someone else and shown inside an app that has the microp
 - **The limit** only stops the ring, never the call. Leaving and calling again within 30 seconds goes on in the same line, unless something was written in between.
 - **Who is rung:** the people of the conversation at that moment, without the caller and those already in the call. Someone added later isn't rung.
 - **Answer** stops the ring on all their devices and lets nobody in. The page then asks for a pass as always, so there is still one way in. It works as long as the call is on. **Decline** also tells the caller. No answer, notice or `ready` says who else was rung or declined.
+- **A pass that may only join** (`?join=true`, for **Answer** and **Join call**; **Call** doesn't send it). A pass is good for 2 minutes, so the caller can hang up while someone is on their way. Arriving would then start a new call and ring the caller back.
+  - When the pass is made: access first, with the same 404 as always. Then 409 if no line is open and nobody else is in the room. If the voice server can't be asked, the pass is given.
+  - On arrival, with no open line: someone alone is removed and told `voice.disconnected` with reason `call_ended`. No line, no ring. If others are there, nothing happens: the news of who started it is still on its way, and that person becomes the caller.
+  - The mark is part of the pass, and is read from the voice server's list. The news of an arrival can be about a connection that has been replaced since.
+  - If the removal fails, it is logged and they stay; the 30-second check then adds a line without a ring.
+  - If two people answer in the same moment after the caller left, they end up in a call together. Nobody is rung.
+  - Server channels ignore `join`.
 - **It stops for everyone** when the caller is no longer in the call or may not be in it, also if others are talking. **For one person**, when they join or may not be in it any more. Checked after someone leaves, after everything that can end access, and every 30 seconds. If the voice server can't be reached, nobody counts as gone; only access is checked.
 - **The caller isn't told** that someone is busy or on Do Not Disturb. It looks like no answer.
 - **One place decides on sound:** `RingRules.For`. The page and the Windows app obey `sound` and `notify` and decide nothing. A muted conversation (section 5) is one more question there. What it asks about Do Not Disturb is the saved status (bible 6.9), read again for every copy of a ring, so it also holds right after a restart. Turning it on or off during a ring sends that ring again with the same `ringId`.

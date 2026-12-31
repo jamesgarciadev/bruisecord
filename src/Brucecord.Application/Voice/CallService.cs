@@ -5,6 +5,7 @@ using Brucecord.Application.Guilds;
 using Brucecord.Application.Messages;
 using Brucecord.Domain;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Brucecord.Application.Voice;
 
@@ -28,7 +29,8 @@ public record RingAnswerDto(bool LeavesCall);
 /// Every change and its notices happen under the conversation's lock, or a stop could overtake its ring. Don't call this while holding
 /// someone's <see cref="UserLocks"/> lock or in a database transaction.
 /// </summary>
-public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IVoiceLiveStore live, IRealtimeGateway gateway, TimeProvider time)
+public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IVoiceLiveStore live, IRealtimeGateway gateway, TimeProvider time,
+    ILogger<CallService> log)
 {
     /// <summary>How long it rings, and how long the same caller has to wait before ringing the same people again.</summary>
     private static readonly TimeSpan RingTime = TimeSpan.FromSeconds(30);
@@ -50,11 +52,35 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
             if ((await use.Rooms.FindAsync(roomId, userId))?.Place.ConversationId is null) return; // a server's room, or they may not be here
             await StopAsync(roomId, userId);
             // Someone who was just thrown out calls nobody.
-            if (await PresentAsync(roomId) is not { } present || !present.Contains(userId)) return;
+            if (await PeopleInAsync(roomId) is not { } people || people.Find(p => p.UserId == userId) is not { } arrived) return;
             if (await use.Repo.FindOpenCallAsync(roomId) is not null) return; // it is on already
-            if (await StartLineAsync(use, roomId, userId) is { } caller) await RingAsync(use, roomId, caller, present);
+            if (arrived.JoinOnly)
+            {
+                // The call ended while they were on their way. With others there, the news of who started it is still to come.
+                if (people.All(p => p.UserId == userId)) await SendAwayAsync(roomId, userId);
+                return;
+            }
+            if (await StartLineAsync(use, roomId, userId) is { } caller) await RingAsync(use, roomId, caller, people.Select(p => p.UserId).ToHashSet());
         });
         await RefreshAsync(userId);
+    }
+
+    /// <summary>
+    /// What we remember about where they are is cleared when the voice server reports that they left, because that needs their
+    /// <see cref="UserLocks"/> lock. If it fails they stay, and the sweep adds a line without a ring.
+    /// </summary>
+    private async Task SendAwayAsync(Guid conversationId, Guid userId)
+    {
+        try
+        {
+            await server.RemoveAsync(conversationId, userId);
+        }
+        catch (VoiceServerUnavailableException e)
+        {
+            log.LogWarning(e, "The call in {ConversationId} has ended, but {UserId} could not be removed from it", conversationId, userId);
+            return;
+        }
+        await gateway.VoiceDisconnectedAsync(userId, conversationId, "call_ended");
     }
 
     public async Task HandleLeftAsync(Guid userId, Guid roomId)
@@ -69,9 +95,22 @@ public class CallService(IServiceScopeFactory scopes, IVoiceRoomAdmin server, IV
     public Task<RingAnswerDto> AnswerAsync(Guid userId, Guid conversationId) => AsMemberAsync(userId, conversationId, async use =>
     {
         await StopAsync(conversationId, userId);
-        if (await use.Repo.FindOpenCallAsync(conversationId) is null) throw new AppException(409, "That call has ended.");
+        if (await use.Repo.FindOpenCallAsync(conversationId) is null) throw Ended();
         return new RingAnswerDto(await InOtherCallAsync(userId, conversationId));
     });
+
+    /// <summary>
+    /// For a pass that may join a call but not start one: 409 if no call is on. The caller of this has checked that they may be here.
+    /// The call can still end before they arrive, so <see cref="HandleJoinedAsync"/> looks again.
+    /// </summary>
+    public Task RequireOnAsync(Guid conversationId, Guid userId) => InLockAsync(conversationId, async use =>
+    {
+        if (await use.Repo.FindOpenCallAsync(conversationId) is not null) return;
+        // Somebody else there: it has just started. Null: unknown, and that isn't over.
+        if (await PeopleInAsync(conversationId) is { } people && people.All(p => p.UserId == userId)) throw Ended();
+    });
+
+    private static AppException Ended() => new(409, "That call has ended.");
 
     /// <summary>Only the caller is told. Again, or too late: nobody is.</summary>
     public Task DeclineAsync(Guid userId, Guid conversationId) => AsMemberAsync(userId, conversationId, async use =>

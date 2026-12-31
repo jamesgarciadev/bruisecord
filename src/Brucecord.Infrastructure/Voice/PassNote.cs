@@ -2,14 +2,19 @@ using Brucecord.Application.Auth;
 
 namespace Brucecord.Infrastructure.Voice;
 
-/// <summary>What a pass for a call says about itself: the device it was given to, and when. Others in the call can read it.</summary>
+/// <summary>
+/// What a pass for a call says about itself: the device it was given to, when, and "join" if it may not start a call.
+/// Others in the call can read it.
+/// </summary>
 internal static class PassNote
 {
-    public static string Write(Guid? deviceId) => $"{deviceId}|{LoginTime.Now()}";
+    private const string Join = "join";
 
-    public static (Guid? DeviceId, DateTime? At) Read(string? note)
+    public static string Write(Guid? deviceId, bool joinOnly) => $"{deviceId}|{LoginTime.Now()}{(joinOnly ? "|" + Join : "")}";
+
+    public static (Guid? DeviceId, DateTime? At, bool JoinOnly) Read(string? note)
     {
         var parts = (note ?? "").Split('|');
-        return (Guid.TryParse(parts[0], out var id) ? id : null, parts.Length > 1 ? LoginTime.Read(parts[1]) : null);
+        return (Guid.TryParse(parts[0], out var id) ? id : null, parts.Length > 1 ? LoginTime.Read(parts[1]) : null, parts.Length > 2 && parts[2] == Join);
     }
 }

@@ -188,10 +188,10 @@ public class ModerationWorld : IAsyncLifetime
     // ---- voice ----
 
     /// <summary>Connects to the fake voice server with these grants, and delivers its webhook.</summary>
-    public async Task<string> Connect(User user, Guid channelId, VoiceGrants? grants = null, bool webhook = true)
+    public async Task<string> Connect(User user, Guid channelId, VoiceGrants? grants = null, bool webhook = true, bool joinOnly = false)
     {
         var sid = "PA_" + Guid.NewGuid().ToString("N")[..8];
-        Voice.Calls[(channelId, user.Id)] = new LiveParticipant(user.Id, sid, grants ?? new VoiceGrants(true, true));
+        Voice.Calls[(channelId, user.Id)] = new LiveParticipant(user.Id, sid, grants ?? new VoiceGrants(true, true), JoinOnly: joinOnly);
         if (webhook) await Webhook("participant_joined", channelId, user, sid);
         return sid;
     }

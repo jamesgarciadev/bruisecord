@@ -12,7 +12,7 @@ public class LiveKitTokenProvider(IOptions<LiveKitOptions> options) : IVoiceToke
 
     private readonly LiveKitOptions _liveKit = options.Value;
 
-    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null)
+    public VoiceTokenResult Mint(string roomId, string identity, VoiceGrants grants, Guid? deviceId = null, bool joinOnly = false)
     {
         var token = LiveKitJwt.Sign(_liveKit, identity, Lifetime, new
         {
@@ -21,7 +21,7 @@ public class LiveKitTokenProvider(IOptions<LiveKitOptions> options) : IVoiceToke
             canPublish = grants.CanPublish,
             canSubscribe = grants.CanSubscribe,
             canPublishData = true,
-        }, PassNote.Write(deviceId));
+        }, PassNote.Write(deviceId, joinOnly));
 
         // Cloud/production sets PublicUrl (browser-facing); local dev leaves it empty so the
         // client falls back to the same-origin /livekit Vite proxy.

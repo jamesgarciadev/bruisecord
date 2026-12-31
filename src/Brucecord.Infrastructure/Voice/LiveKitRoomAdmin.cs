@@ -30,7 +30,7 @@ public class LiveKitRoomAdmin(IOptions<LiveKitOptions> options, HttpClient http,
                 let id = Id(p, "identity")
                 where id is not null
                 let note = PassNote.Read(p.TryGetProperty("metadata", out var m) ? m.GetString() : null)
-                select new LiveParticipant(id.Value, p.GetProperty("sid").GetString()!, GrantsOf(p), note.DeviceId, note.At)).ToList();
+                select new LiveParticipant(id.Value, p.GetProperty("sid").GetString()!, GrantsOf(p), note.DeviceId, note.At, note.JoinOnly)).ToList();
     }
 
     // Replaces the whole permission set, so every field we use is sent.
