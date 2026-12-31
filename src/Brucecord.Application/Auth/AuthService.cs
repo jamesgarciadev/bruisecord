@@ -170,6 +170,32 @@ public partial class AuthService(
         await repo.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// For whoever runs the server: a new password without knowing the old one. Ends every login; devices stay connected.
+    /// Works for the Owner too, and leaves a disabled account disabled. This runs in a program of its own, so the running
+    /// server cuts what is open (Api/EndedLogins.cs).
+    /// </summary>
+    /// <returns>Whether the account is disabled.</returns>
+    public async Task<bool> ResetPasswordAsync(string username, string password, CancellationToken ct = default)
+    {
+        var user = await FindForResetAsync(username, ct);
+        ValidatePassword(password);
+        return await devices.TogetherAsync(async () =>
+        {
+            var now = DateTime.UtcNow;
+            user.PasswordHash = hasher.Hash(password);
+            user.LoginsEndedAt = now;
+            user.LoginsEndPending = true;
+            await repo.SaveChangesAsync(ct);
+            await repo.RevokeUserTokensAsync(user.Id, now, ct);
+            await repo.SaveChangesAsync(ct);
+            return user.DisabledAt is not null;
+        }, ct);
+    }
+
+    public async Task<User> FindForResetAsync(string username, CancellationToken ct = default) =>
+        await repo.FindByIdentifierAsync(username.Trim().ToLowerInvariant(), ct) ?? throw new AuthException(404, "There is no account with that name.");
+
     /// <summary>Password standard (project decision 2026-12): ≥10 chars, ≥1 capital, ≥1 digit, ≥1 symbol, not common.</summary>
     private void ValidatePassword(string password)
     {

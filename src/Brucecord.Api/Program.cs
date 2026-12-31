@@ -1,3 +1,4 @@
+using Brucecord.Application.Auth;
 using System.Security.Claims;
 using System.Text;
 using Brucecord.Api;
@@ -51,13 +52,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     ctx.Token = token;
                 return Task.CompletedTask;
             },
-            // Disabled or deleted: takes effect now, not when the token runs out.
+            // Disabled, deleted or logged out everywhere: takes effect now, not when the token runs out.
             OnTokenValidated = async ctx =>
             {
                 var devices = ctx.HttpContext.RequestServices.GetRequiredService<IDeviceRepository>();
                 if (!Guid.TryParse(ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) ?? ctx.Principal?.FindFirstValue("sub"), out var id)
-                    || await devices.FindRoleAsync(id, ctx.HttpContext.RequestAborted) is null)
-                    ctx.Fail("This account is disabled or gone.");
+                    || !await devices.IsLoginValidAsync(id, LoginTime.Read(ctx.Principal?.FindFirstValue(LoginTime.Claim)), ctx.HttpContext.RequestAborted))
+                    ctx.Fail("This account is disabled or gone, or this login was ended.");
             },
         };
     });
@@ -69,6 +70,7 @@ builder.Services.AddSingleton<UserConnections>();
 builder.Services.AddSingleton<IOpenConnections>(sp => sp.GetRequiredService<UserConnections>());
 builder.Services.AddSingleton<IRealtimeGateway, SignalRRealtimeGateway>();
 builder.Services.AddHostedService<VoiceMaintenance>();
+builder.Services.AddHostedService<EndedLogins>();
 
 // Rate limits (§6.1): login 5/min/IP, register 3/hour/IP
 builder.Services.AddClientRateLimits(builder.Configuration);
@@ -89,6 +91,13 @@ if (args is ["setup-code"])
     using var scope = app.Services.CreateScope();
     var code = await scope.ServiceProvider.GetRequiredService<PairingService>().CreateSetupCodeAsync();
     Console.WriteLine($"Setup code, valid for 15 minutes, works once: {string.Join('-', code.Chunk(4).Select(c => new string(c)))}");
+    return;
+}
+if (args is ["reset-password", ..])
+{
+    using var scope = app.Services.CreateScope();
+    Environment.ExitCode = await ResetPassword.RunAsync(scope.ServiceProvider.GetRequiredService<AuthService>(), args[1..], Console.WriteLine,
+        Console.IsInputRedirected ? null : () => Console.ReadKey(intercept: true));
     return;
 }
 if (app.Configuration.GetValue<bool>("Pairing:Required"))

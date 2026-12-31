@@ -32,6 +32,9 @@ public interface IAuthRepository
     Task<List<Guild>> ListOwnedGuildsAsync(Guid userId, CancellationToken ct = default);
     Task<List<GuildMember>> ListMembershipsForUserAsync(Guid userId, CancellationToken ct = default);   // includes Guild
     Task<List<GuildMember>> ListGuildMembersAsync(Guid guildId, CancellationToken ct = default);         // includes User
+    /// <summary>Accounts whose connections and calls the running server still has to cut.</summary>
+    Task<List<Guid>> ListLoginsEndPendingAsync(CancellationToken ct = default);
+    Task ClearLoginsEndPendingAsync(Guid userId, CancellationToken ct = default);
     Task RevokeUserTokensAsync(Guid userId, DateTime utcNow, CancellationToken ct = default);
     Task RevokeOtherFamiliesAsync(Guid userId, Guid? exceptFamilyId, DateTime utcNow, CancellationToken ct = default);
     Task DeleteGuildAsync(Guid guildId, CancellationToken ct = default);   // DB cascades channels/members/invites

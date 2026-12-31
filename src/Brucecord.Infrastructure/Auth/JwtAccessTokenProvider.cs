@@ -25,6 +25,7 @@ public class JwtAccessTokenProvider(IOptions<JwtOptions> options) : IAccessToken
                 new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new("username", user.Username),
                 new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                new(LoginTime.Claim, LoginTime.Now()),
             ],
             expires: expires,
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));

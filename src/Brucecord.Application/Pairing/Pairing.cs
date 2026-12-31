@@ -63,6 +63,10 @@ public interface IDeviceRepository
     Task<bool> HasAccountsAsync(CancellationToken ct = default);
     /// <summary>Null if the account is gone or disabled.</summary>
     Task<InstanceRole?> FindRoleAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>All logins of this account were ended after that moment.</summary>
+    Task<bool> WereLoginsEndedAsync(Guid userId, DateTime after, CancellationToken ct = default);
+    /// <summary>False if the account is gone or disabled, or if all its logins were ended after this one was issued.</summary>
+    Task<bool> IsLoginValidAsync(Guid userId, DateTime issuedAt, CancellationToken ct = default);
     /// <summary>Every device this account has used stops working, and all its logins end. Returns those devices.</summary>
     Task<List<Guid>> RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default);
 }

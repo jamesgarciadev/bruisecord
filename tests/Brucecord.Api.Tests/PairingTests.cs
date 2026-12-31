@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using StackExchange.Redis;
@@ -548,7 +549,8 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         var part = pass.Split('.')[1].Replace('-', '+').Replace('_', '/');
         var claims = JsonDocument.Parse(Convert.FromBase64String(part.PadRight((part.Length + 3) / 4 * 4, '='))).RootElement;
         return new LiveParticipant(claims.GetProperty("sub").GetGuid(), "PA_" + Guid.NewGuid().ToString("N")[..8], new VoiceGrants(true, true),
-            claims.TryGetProperty("metadata", out var device) ? device.GetGuid() : null);
+            Guid.TryParse(claims.GetProperty("metadata").GetString()!.Split('|')[0], out var device) ? device : null,
+            DateTime.UnixEpoch.AddMilliseconds(long.Parse(claims.GetProperty("metadata").GetString()!.Split('|')[1])));
     }
 
     private async Task<(Guid, Guid)> Enter(LiveParticipant pass, Guid channel)
@@ -691,6 +693,132 @@ public class PairingTests(PairingWorld w) : IAsyncLifetime
         Assert.False(w.Voice.Calls.ContainsKey(call));
         await Closes(live);
         Assert.Equal(HubConnectionState.Connected, friendLive.State);
+    }
+
+    // ---- resetting a password with the command ----
+
+    /// <summary>Runs the command as a server of its own, like the real one: it shares only the database with the running server.</summary>
+    private async Task<(int Code, string Said)> ResetCommand(string typed, params string[] args)
+    {
+        await using var other = w.Api.WithWebHostBuilder(_ => { });
+        using var scope = other.Services.CreateScope();
+        var said = new List<string>();
+        var keys = new Queue<char>(typed);
+        var code = await Brucecord.Api.ResetPassword.RunAsync(scope.ServiceProvider.GetRequiredService<AuthService>(), args, said.Add, () =>
+        {
+            var c = keys.Dequeue();
+            return new ConsoleKeyInfo(c, c switch { '\n' => ConsoleKey.Enter, '\b' => ConsoleKey.Backspace, _ => ConsoleKey.NoName }, false, false, false);
+        });
+        return (code, string.Join("\n", said));
+    }
+
+    private sealed class Lines : ILogger
+    {
+        public readonly List<string> All = [];
+        public IDisposable? BeginScope<T>(T state) where T : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<T>(LogLevel level, EventId id, T state, Exception? e, Func<T, Exception?, string> text) => All.Add(text(state, e));
+    }
+
+    private async Task<List<string>> RunningServerLooks()
+    {
+        var log = new Lines();
+        using var scope = w.Api.Services.CreateScope();
+        await Brucecord.Api.EndedLogins.CutAsync(scope.ServiceProvider, log, default);
+        return log.All;
+    }
+
+    private const string Fresh = "New-Battery-88";
+
+    [Fact]
+    public async Task Resetting_the_owners_password_ends_logins_connections_and_calls_but_keeps_the_device()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await Is(200, Login(owner, "olga"));
+        var (one, _) = await Rooms(owner);
+        await using var live = await Gateway(owner);
+        await using var fredLive = await Gateway(fred);
+        var pass = await VoicePass(owner, one);
+        var call = await Enter(pass, one);
+
+        var (code, said) = await ResetCommand($"{Fresh}\n{Fresh}\n", "olga");
+        Assert.Equal(0, code);
+        Assert.DoesNotContain(Fresh, said);
+        await Is(401, owner.GetAsync("/api/guilds")); // at once, also before the running server has looked
+        await Is(401, owner.PostAsync("/api/auth/refresh", null));
+        await Assert.ThrowsAnyAsync<Exception>(() => Gateway(owner));
+
+        var id = await IdOf("olga");
+        var line = Assert.Single(await RunningServerLooks());
+        Assert.Matches($@"^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\dZ account {id}: password reset by server command$", line);
+        Assert.False(w.Voice.Calls.ContainsKey(call));
+        await Closes(live);
+        Assert.Equal(HubConnectionState.Connected, fredLive.State);
+        Assert.Empty(await RunningServerLooks()); // once
+
+        Assert.False(w.Voice.Calls.ContainsKey(await Enter(pass, one))); // the pass would have lasted two minutes
+        w.Voice.Calls[(one, pass.UserId)] = pass; // "joined" got lost
+        await w.Sweep();
+        Assert.False(w.Voice.Calls.ContainsKey((one, pass.UserId)));
+
+        await Is(401, Login(owner, "olga"));
+        await Is(200, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Fresh })); // no new code
+    }
+
+    [Fact]
+    public async Task After_a_reset_a_new_login_works_everywhere()
+    {
+        var owner = await Owner();
+        Assert.Equal(0, (await ResetCommand($"{Fresh}\n{Fresh}\n", "olga")).Code);
+        await RunningServerLooks();
+        var res = await owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Fresh });
+        owner.DefaultRequestHeaders.Remove(Microsoft.Net.Http.Headers.HeaderNames.Authorization);
+        owner.DefaultRequestHeaders.TryAddWithoutValidation(Microsoft.Net.Http.Headers.HeaderNames.Authorization,
+            "Bearer " + (await ModerationWorld.Json(res)).GetProperty("accessToken").GetString());
+        var (one, _) = await Rooms(owner);
+        await using var live = await Gateway(owner);
+        var call = await Enter(await VoicePass(owner, one), one);
+        await w.Sweep();
+        Assert.True(w.Voice.Calls.ContainsKey(call));
+        Assert.Equal(HubConnectionState.Connected, live.State);
+    }
+
+    [Fact]
+    public async Task A_disabled_account_stays_disabled_and_the_command_says_so()
+    {
+        var owner = await Owner();
+        var fred = await Friend(owner, "fred");
+        await Is(204, Change(owner, "fred", new { disabled = true }));
+        var (code, said) = await ResetCommand($"{Fresh}\n{Fresh}\n", "fred");
+        Assert.Equal(0, code);
+        Assert.Contains("stays that way", said);
+        await Is(403, fred.PostAsJsonAsync("/api/auth/login", new { identifier = "fred", password = Fresh }));
+    }
+
+    [Theory]
+    [InlineData("New-Battery-88\nNew-Battery-89\n", "weren't the same", "olga")]
+    [InlineData("short\nshort\n", "at least 10", "olga")]
+    [InlineData("", "no account", "nobody")]
+    [InlineData("", "Use: reset-password", "olga", "New-Battery-88")]
+    [InlineData("", "Use: reset-password")]
+    public async Task A_reset_that_fails_changes_nothing(string typed, string why, params string[] args)
+    {
+        var owner = await Owner();
+        var (code, said) = await ResetCommand(typed, args);
+        Assert.Equal(1, code);
+        Assert.Contains(why, said);
+        Assert.Empty(await RunningServerLooks());
+        await Is(200, owner.GetAsync("/api/guilds"));
+        await Is(200, Login(owner, "olga"));
+    }
+
+    [Fact]
+    public async Task Typing_mistakes_can_be_corrected()
+    {
+        var owner = await Owner();
+        Assert.Equal(0, (await ResetCommand($"xy\b\b\b{Fresh}\n{Fresh}z\b\n", "OLGA")).Code);
+        await Is(200, owner.PostAsJsonAsync("/api/auth/login", new { identifier = "olga", password = Fresh }));
     }
 
     // ---- P5 the Owner's page ----

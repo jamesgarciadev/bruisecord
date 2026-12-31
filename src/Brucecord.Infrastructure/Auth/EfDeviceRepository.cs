@@ -77,6 +77,12 @@ public class EfDeviceRepository(BrucecordDbContext db) : IDeviceRepository
     public Task<InstanceRole?> FindRoleAsync(Guid userId, CancellationToken ct = default) =>
         db.Users.Where(u => u.Id == userId && u.DisabledAt == null).Select(u => (InstanceRole?)u.InstanceRole).SingleOrDefaultAsync(ct);
 
+    public Task<bool> WereLoginsEndedAsync(Guid userId, DateTime after, CancellationToken ct = default) =>
+        db.Users.AnyAsync(u => u.Id == userId && u.LoginsEndedAt > after, ct);
+
+    public Task<bool> IsLoginValidAsync(Guid userId, DateTime issuedAt, CancellationToken ct = default) =>
+        db.Users.AnyAsync(u => u.Id == userId && u.DisabledAt == null && (u.LoginsEndedAt == null || u.LoginsEndedAt <= issuedAt), ct);
+
     public async Task<List<Guid>> RevokeAllOfAsync(Guid userId, DateTime now, CancellationToken ct = default)
     {
         var used = await db.Devices.Where(d => d.RevokedAt == null && db.RefreshTokens.Any(t => t.UserId == userId && t.DeviceId == d.Id))

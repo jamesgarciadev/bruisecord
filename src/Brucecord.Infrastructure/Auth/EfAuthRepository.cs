@@ -61,6 +61,12 @@ public class EfAuthRepository(BrucecordDbContext db) : IAuthRepository
     public async Task<List<GuildMember>> ListGuildMembersAsync(Guid guildId, CancellationToken ct = default) =>
         await db.GuildMembers.Include(m => m.User).Where(m => m.GuildId == guildId).ToListAsync(ct);
 
+    public Task<List<Guid>> ListLoginsEndPendingAsync(CancellationToken ct = default) =>
+        db.Users.Where(u => u.LoginsEndPending).Select(u => u.Id).ToListAsync(ct);
+
+    public Task ClearLoginsEndPendingAsync(Guid userId, CancellationToken ct = default) =>
+        db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.LoginsEndPending, false), ct);
+
     public async Task RevokeUserTokensAsync(Guid userId, DateTime utcNow, CancellationToken ct = default) =>
         await db.RefreshTokens
             .Where(t => t.UserId == userId && t.RevokedAt == null)

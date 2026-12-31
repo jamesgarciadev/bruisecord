@@ -255,7 +255,8 @@ public class VoiceEnforcer(
     private const string DeviceRemoved = "device_removed";
 
     private async Task<bool> MayStayAsync(LiveParticipant person) =>
-        person.DeviceId is { } id ? await devices.IsActiveAsync(id) : !pairing.Value.Required;
+        (person.DeviceId is { } id ? await devices.IsActiveAsync(id) : !pairing.Value.Required)
+        && !await devices.WereLoginsEndedAsync(person.UserId, person.PassAt ?? DateTime.UnixEpoch);
 
     private async Task ReconcileLockedAsync(Guid userId, Guid channelId)
     {

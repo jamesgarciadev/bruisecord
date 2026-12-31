@@ -14,6 +14,9 @@ public class User : BaseEntity
     public InstanceRole InstanceRole { get; set; }       // on the whole server; guild roles are separate
     public DateTime? DisabledAt { get; set; }           // non-null = disabled: login + refresh blocked, data preserved
 
+    public DateTime? LoginsEndedAt { get; set; }        // logins, connections and calls from before this no longer count
+    public bool LoginsEndPending { get; set; }          // the running server still has to cut them (Api/EndedLogins.cs)
+
     public ICollection<GuildMember> GuildMemberships { get; set; } = new List<GuildMember>();
 }
 

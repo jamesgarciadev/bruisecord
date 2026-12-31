@@ -1,3 +1,4 @@
+using Brucecord.Application.Auth;
 using System.Security.Claims;
 using Brucecord.Api.Realtime;
 using Brucecord.Application.Common;
@@ -47,7 +48,7 @@ public class GatewayHub(
 
         await presence.ConnectAsync(uid);
         // After ConnectAsync, because closing always runs its counterpart.
-        if ((device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id)) || await devices.FindRoleAsync(uid) is null)
+        if ((device is null ? pairing.Value.Required : !await devices.IsActiveAsync(device.Id)) || !await devices.IsLoginValidAsync(uid, LoginTime.Read(Context.User?.FindFirst(LoginTime.Claim)?.Value)))
         {
             Context.Abort();
             return;

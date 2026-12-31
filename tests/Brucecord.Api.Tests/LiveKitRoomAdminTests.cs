@@ -98,6 +98,7 @@ public class LiveKitRoomAdminTests : IAsyncLifetime
         Assert.Equal(device, Assert.Single(await _admin.ListAsync(room)).DeviceId);
         using var other = await Join(room, Guid.NewGuid(), new VoiceGrants(true, true));
         Assert.Contains(await _admin.ListAsync(room), p => p.DeviceId is null);
+        Assert.All(await _admin.ListAsync(room), p => Assert.InRange(p.PassAt!.Value, DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddSeconds(5)));
     }
 
     [Fact]

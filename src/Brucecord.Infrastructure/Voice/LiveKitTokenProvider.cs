@@ -21,7 +21,7 @@ public class LiveKitTokenProvider(IOptions<LiveKitOptions> options) : IVoiceToke
             canPublish = grants.CanPublish,
             canSubscribe = grants.CanSubscribe,
             canPublishData = true,
-        }, deviceId?.ToString());
+        }, PassNote.Write(deviceId));
 
         // Cloud/production sets PublicUrl (browser-facing); local dev leaves it empty so the
         // client falls back to the same-origin /livekit Vite proxy.

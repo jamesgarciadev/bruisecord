@@ -523,6 +523,12 @@ namespace Brucecord.Infrastructure.Migrations
                     b.Property<int>("InstanceRole")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("LoginsEndPending")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LoginsEndedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
