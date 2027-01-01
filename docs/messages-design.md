@@ -187,7 +187,17 @@ A message is written by someone else and shown inside an app that has the microp
 
 `call.ringing` and `call.declined` go only to people who are in the conversation now. `call.ring.ended` also goes to someone who was just removed, or their phone would go on ringing; it has only two IDs that they already had. `remainingMs` and not a time, because clocks of PCs differ.
 
-**What the page has to do**
+**The call in the page** (the ring window is the next part)
+- **Call** is in the header of a private conversation or group, or **Join call** if someone else is in it. Not where you can't write to each other, in a group with only you, or while you are in this call. In another call, the button says that it leaves that one. Only **Join call** sends `?join=true`; the automatic rejoin repeats what the first join sent.
+- Above the messages: who is in the call, trouble with the microphone or the sound, and **Leave call**. Someone who isn't in it sees who is. The list has a limited height, so the messages stay in view.
+- While nobody has come: "Waiting for an answer…", after 30 seconds "No answer yet." The page counts by itself and says the same for busy, Do Not Disturb and offline. It never says that it rings, because a second call within 30 seconds doesn't.
+- **The caller stays in the call** if nobody answers or someone declines (decided by the owner). It never hangs up by itself.
+- The call goes on across pages. It ends when you leave it, are removed from the conversation, or sign out.
+- A 409 or `call_ended` shows "That call has ended.", not an error.
+- The line reads "Ann started a call", and later "Ann started a call. It lasted 12 min 34 sec".
+- After `conversation.removed` the page forgets who is in that call: nobody tells it any more when they leave.
+
+**What the page has to do about rings**
 - A later `call.ringing` with the same `ringId` replaces the first: sound, or the call it would leave, changed.
 - Remember the `ringId`s that ended, and ignore them later.
 - Clear all rings when a connection starts, then **add** those in `ready`. Never replace with them: a ring can arrive just before `ready`. That is also so for a ring the page already has: the copy in `ready` can be older and still say `sound: true` after Do Not Disturb was turned on.

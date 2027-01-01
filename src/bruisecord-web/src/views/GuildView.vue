@@ -43,6 +43,7 @@ import ConversationView from '@/components/messages/ConversationView.vue'
 import ModLog from '@/components/moderation/ModLog.vue'
 import ServerSettings from '@/components/moderation/ServerSettings.vue'
 import CallBars from '@/components/voice/CallBars.vue'
+import CallMessages from '@/components/voice/CallMessages.vue'
 import CallPanel from '@/components/voice/CallPanel.vue'
 import LockInBadge from '@/components/voice/LockInBadge.vue'
 import VoiceRoster from '@/components/voice/VoiceRoster.vue'
@@ -696,19 +697,7 @@ watch(
         <p class="mt-1 text-sm text-muted">{{ guilds.workspace?.guild.name }}</p>
 
         <template v-if="voice.channelId === activeChannel.id">
-          <p v-if="voice.warnMsg" class="mt-3 text-sm text-status-idle">{{ voice.warnMsg }}</p>
-          <div
-            v-if="voice.soundLocked"
-            class="mt-3 flex items-center justify-between gap-2 rounded-lg bg-floating px-3 py-2 text-sm"
-          >
-            <span>🔇 Your browser blocked Mist from playing sound.</span>
-            <button
-              class="shrink-0 rounded bg-brand px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
-              @click="voice.enableSound()"
-            >
-              Tap to enable sound
-            </button>
-          </div>
+          <CallMessages />
           <p class="mt-2 text-xs text-muted">{{ voice.audioState }}</p>
           <VoiceRoster
             class="mt-4"

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { api, type FriendDto } from '@/lib/api'
+import { useConversationsStore } from '@/stores/conversations'
 import { useGuildsStore } from '@/stores/guilds'
 
 export interface Friend {
@@ -11,11 +12,14 @@ export interface Friend {
   presence: string
   /** The voice channel they are in, if it is in a server we are both in. */
   room: Room | null
+  /** In such a channel, or in the call of a conversation that we are both in. */
+  inVoice: boolean
 }
 interface Room { channelId: string; channelName: string; guildId: string; guildName: string }
 
 /** Everyone who shares a server with us (docs/messages-design.md, section 1). */
 export const useFriendsStore = defineStore('friends', () => {
+  const conversations = useConversationsStore()
   const guilds = useGuildsStore()
   const list = ref<FriendDto[]>([])
   const loaded = ref(false)
@@ -50,13 +54,20 @@ export const useFriendsStore = defineStore('friends', () => {
     return channel && guild ? { channelId: channel.id, channelName: channel.name, guildId: guild.id, guildName: guild.name } : null
   }
 
+  function inSharedCall(userId: string): boolean {
+    const id = guilds.voiceStates[userId]?.channelId
+    return !!id && !!conversations.find(id)?.people.some((p) => p.id === userId)
+  }
+
   const friends = computed<Friend[]>(() =>
     list.value
       .map((f) => {
         const presence = guilds.presence[f.id]?.presence ?? f.presence
         // Invisible people look offline, so don't give them away here.
-        const room = presence === 'Offline' ? null : roomOf(f.id)
-        return { id: f.id, name: f.displayName || f.username, username: f.username, presence, room }
+        const hidden = presence === 'Offline'
+        const room = hidden ? null : roomOf(f.id)
+        const inVoice = !hidden && (room !== null || inSharedCall(f.id))
+        return { id: f.id, name: f.displayName || f.username, username: f.username, presence, room, inVoice }
       })
       .sort((a, b) => a.name.localeCompare(b.name)),
   )

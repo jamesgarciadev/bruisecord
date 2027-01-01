@@ -30,11 +30,15 @@ export function watchSession(router: Router): void {
     { flush: 'sync' },
   )
 
-  // The channel was deleted, its server is gone, or we were removed: don't stay in a room we can no longer see.
+  // The channel was deleted, its server is gone, or we were removed from the server or the conversation: don't stay in a room we can
+  // no longer see.
   watch(
-    [() => voice.channelId, () => guilds.channels],
-    ([id, list]) => {
-      if (id && !list.some((c) => c.id === id)) voice.leave()
+    () => {
+      const id = voice.channelId
+      return id !== null && !guilds.channels.some((c) => c.id === id) && !conversations.find(id)
+    },
+    (gone) => {
+      if (gone) voice.leave()
     },
   )
 

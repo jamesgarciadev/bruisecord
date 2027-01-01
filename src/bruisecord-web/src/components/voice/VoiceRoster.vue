@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Who is in the voice channel, each with their own volume, and where Lock In is set up.
+// Who is in the call, each with their own volume, and where Lock In is set up.
 import { computed, ref } from 'vue'
 import { Lock, LockOpen, MicOff } from 'lucide-vue-next'
 
@@ -10,7 +10,8 @@ import { useAudioStore } from '@/stores/audio'
 import { useLockInStore } from '@/stores/lockIn'
 import { MAX_LOCK_IN_PEOPLE, useLockInGroupStore } from '@/stores/lockInGroup'
 
-const props = defineProps<{ participants: ParticipantView[] }>()
+/** `noLockIn`: a call in a conversation, where there is none. */
+const props = defineProps<{ participants: ParticipantView[]; noLockIn?: boolean }>()
 const emit = defineEmits<{ menu: [userId: string, e: MouseEvent] }>()
 
 const audio = useAudioStore()
@@ -34,6 +35,7 @@ function start(): void {
 }
 
 const lists = computed(() => {
+  if (props.noLockIn) return [{ label: 'In this call', heading: false, people: props.participants }]
   if (!lockIn.on) return [{ label: 'In this channel', heading: false, people: props.participants }]
   const inGroup = (group: 'chosen' | 'others') => others.value.filter((p) => lockIn.groupOf(p.identity) === group)
   return [
@@ -55,6 +57,7 @@ function silentBecause(p: ParticipantView): string {
 
 /** Where they stand with Lock In, if that needs saying. */
 function lockInNote(p: ParticipantView): string {
+  if (props.noLockIn) return '' // they can be in one with another window
   const state = shared.mine?.people.find((x) => x.userId === p.identity)?.state
   if (state === 'invited') return 'No answer yet'
   if (state === 'declined') return 'Not joined'
@@ -99,10 +102,10 @@ const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) ===
             <span class="block truncate"><span data-name>{{ p.name }}</span><template v-if="p.isYou"> (you)</template></span>
             <span v-if="notes(p)" class="block text-xs text-muted">{{ notes(p) }}</span>
           </span>
-          <LockInBadge :number="groupNumber(p)" />
+          <LockInBadge v-if="!noLockIn" :number="groupNumber(p)" />
           <MicOff v-if="p.micMuted" :size="14" class="shrink-0 text-danger" aria-hidden="true" />
           <button
-            v-if="lockIn.on && !p.isYou"
+            v-if="!noLockIn && lockIn.on && !p.isYou"
             type="button"
             class="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-body disabled:cursor-not-allowed disabled:opacity-50"
             :disabled="shared.busy || shared.pickProblem(p.identity) !== ''"
@@ -140,7 +143,7 @@ const isPicked = (p: ParticipantView): boolean => lockIn.groupOf(p.identity) ===
         Start
       </button>
     </div>
-    <div v-else class="mt-3 flex flex-wrap gap-2">
+    <div v-else-if="!noLockIn" class="mt-3 flex flex-wrap gap-2">
       <button
         v-if="!lockIn.on && others.length"
         type="button"

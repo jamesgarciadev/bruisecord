@@ -17,9 +17,12 @@ export interface VoiceTokenDto {
   token: string
 }
 
-/** Mint a LiveKit access token for a voice channel from the bruisecord API (bible §6.3). */
-export async function fetchVoiceToken(channelId: string): Promise<VoiceTokenDto> {
-  return api.post<VoiceTokenDto>(`/api/voice/${channelId}/token`)
+/**
+ * Mint a LiveKit access token for a voice channel or a conversation from the bruisecord API (bible §6.3).
+ * `joinOnly`: 409 if no call is on in that conversation, so that joining one that just ended can't start a new one.
+ */
+export async function fetchVoiceToken(channelId: string, joinOnly = false): Promise<VoiceTokenDto> {
+  return api.post<VoiceTokenDto>(`/api/voice/${channelId}/token${joinOnly ? '?join=true' : ''}`)
 }
 
 /** LiveKit signaling URL for THIS page: same-origin /livekit path, ws or wss to match the protocol. */
@@ -47,11 +50,11 @@ function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
  */
 export async function joinVoiceChannel(
   channelId: string,
-  opts: { signal?: AbortSignal; onRoom?: (room: Room) => void } = {},
+  opts: { joinOnly?: boolean; signal?: AbortSignal; onRoom?: (room: Room) => void } = {},
 ): Promise<Room> {
   const client = new Room()
   opts.onRoom?.(client)
-  const { livekitUrl, token } = await abortable(fetchVoiceToken(channelId), opts.signal)
+  const { livekitUrl, token } = await abortable(fetchVoiceToken(channelId, opts.joinOnly), opts.signal)
   opts.signal?.throwIfAborted()
   // Cloud/production: the API returns a LiveKit URL to connect to directly. Local dev: no
   // url — fall back to this page's /livekit dev proxy path (works on localhost and Tailscale alike).

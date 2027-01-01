@@ -221,7 +221,12 @@ export const useGuildsStore = defineStore('guilds', () => {
     on('message.updated', heard)
     on('message.deleted', heard)
     on('conversation.updated', conversations.updated)
-    on('conversation.removed', (e) => conversations.removed(e.conversationId, e.rev))
+    on('conversation.removed', ({ conversationId: id, rev }) => {
+      conversations.removed(id, rev)
+      if (conversations.find(id)) return // an old notice: we are in it again
+      // From now on nobody tells us who leaves its call.
+      for (const v of voiceStatesForChannel(id)) delete voiceStates.value[v.userId]
+    })
     on('conversation.reset', ({ conversationId: id }) => {
       messages.reset(id)
       if (!inChannel(id)) void conversations.load() // its newest message may be gone

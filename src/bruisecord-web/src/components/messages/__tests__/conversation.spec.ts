@@ -184,6 +184,23 @@ describe('the messages', () => {
     expect(line(6).text()).toMatch(/me.*hi/s) // a heading of its own
   })
 
+  it('says who called, and how long once it is over', async () => {
+    const lasted = ['', '0', '59', '60', '754', '3600', '3723', '90061']
+    rows = lasted.map((content, i) => message(i + 1, 'ann', content, { event: 'call' }))
+    const { w, line } = await open({ moderator: true })
+    expect(lasted.map((_, i) => line(i + 1).get('p').element.firstChild!.textContent!.trim())).toEqual([
+      'ann started a call', 'ann started a call. It lasted 0 sec', 'ann started a call. It lasted 59 sec', 'ann started a call. It lasted 1 min 0 sec',
+      'ann started a call. It lasted 12 min 34 sec', 'ann started a call. It lasted 1 h 0 min 0 sec', 'ann started a call. It lasted 1 h 2 min 3 sec',
+      'ann started a call. It lasted 25 h 1 min 1 sec',
+    ])
+    expect(w.text()).not.toContain('changed the group')
+    expect(line(1).find('time').exists()).toBe(true)
+    expect(w.findAll('[data-message] button')).toHaveLength(0)
+    useMessagesStore().notice(message(1, 'ann', '5', { event: 'call', rev: 9 })) // the running one ends
+    await flushPromises()
+    expect(line(1).text()).toContain('It lasted 5 sec')
+  })
+
   it('uses the names of the server, and still names someone who left', async () => {
     const { line } = await open({ nameOf: (id: string) => (id === 'me' ? 'Boss' : undefined) })
     expect(line(2).text()).toContain('Boss')

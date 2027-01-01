@@ -2,7 +2,9 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { DisconnectReason, RoomEvent, Track } from 'livekit-client'
 import type { RemoteParticipant, RemoteTrack, RemoteTrackPublication, Room } from 'livekit-client'
+import { ApiError, type ConversationDto } from '@/lib/api'
 import { createBooster, type Boost } from '@/lib/boost'
+import { callName, personName } from '@/lib/conversations'
 import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
 import { startMic } from '@/lib/mic'
@@ -21,6 +23,7 @@ import {
 } from '@/lib/sounds'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
+import { useConversationsStore } from '@/stores/conversations'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
@@ -29,7 +32,8 @@ import { usePushToTalkStore } from '@/stores/pushToTalk'
 
 // Voice room store (Phase 2 voice core, bible §6.3 / §13). Ports the in-room logic of
 // reference/legacy-voice/web/views/HomeView.vue onto the guild-scoped token endpoint:
-// the room name IS the voice channel id, and the LiveKit identity is derived server-side
+// the room name IS the voice channel id (or, for a call between friends, the conversation's:
+// docs/messages-design.md, section 3), and the LiveKit identity is derived server-side
 // from the caller's JWT (so no client-supplied identity is trusted). Scope is VOICE ONLY —
 // camera/video tiling and screen share are Phase 3 and deliberately not scaffolded here
 // (bible §0.2 rule 8: don't scaffold a later phase while an earlier one is unfinished).
@@ -44,7 +48,10 @@ const MIC_FAILED =
   "Mist couldn't start your microphone — check browser permissions and the selected input device."
 const MIC_DROPPED =
   'Your microphone was turned off because of a problem. Click unmute to start it again.'
+const CALL_ENDED = 'That call has ended.'
 
+/** How long a call rings (docs/messages-design.md, section 3). */
+const ANSWER_MS = 30_000
 /** Token + connect, just above livekit-client's own 15 s timeouts. */
 const CONNECT_LIMIT_MS = 20_000
 /** Closing a replaced room; after this the next join proceeds anyway. */
@@ -72,6 +79,10 @@ function saveFlag(key: string, on: boolean): void {
 /** One join, from click to leave. Owns its room and mic; never touches another session's. */
 interface Session {
   channelId: string
+  /** The conversation as it was when joining; null in a server's channel. */
+  talk: ConversationDto | null
+  /** Only join a call that is on; never start one. */
+  joinOnly: boolean
   /** Aborted once this session is replaced or left. */
   abort: AbortController
   /** Set before connecting, so an attempt in flight can always be closed. */
@@ -117,6 +128,7 @@ const OWN_VOICE_RMS = 0.003
 export const useVoiceStore = defineStore('voice', () => {
   const audio = useAudioStore()
   const auth = useAuthStore()
+  const conversations = useConversationsStore()
   const guilds = useGuildsStore()
   const notices = useNoticesStore()
   const lockIn = useLockInStore()
@@ -131,6 +143,15 @@ export const useVoiceStore = defineStore('voice', () => {
   // Set by the Disconnected handler (before channelId is cleared) so the UI can show a
   // brief "left X" confirmation; reset when a new join starts.
   const lastLeft = ref<LastLeftInfo | null>(null)
+
+  /** We called and nobody has come yet: 'waiting', then 'long' after ANSWER_MS. The same whatever the reason; the call goes on. */
+  const unanswered = ref<'waiting' | 'long' | null>(null)
+  let answerTimer: ReturnType<typeof setTimeout> | undefined
+  function waitForAnswer(on: boolean): void {
+    clearTimeout(answerTimer)
+    unanswered.value = on ? 'waiting' : null
+    if (on) answerTimer = setTimeout(() => (unanswered.value = 'long'), ANSWER_MS)
+  }
 
   // ---- in-room state ----
   // The user's own mute/deafen settings: the only copy, saved, and never reset by joining,
@@ -211,6 +232,9 @@ export const useVoiceStore = defineStore('voice', () => {
       const member = guilds.membersWithPresence(voiceGuildId).find((m) => m.userId === identity)
       if (member) return guilds.displayName(member)
     }
+    const talk = channelId.value ? conversations.find(channelId.value) : null
+    const person = talk?.people.find((p) => p.id === identity)
+    if (person) return personName(person)
     if (isYou) return auth.user?.displayName ?? auth.user?.username ?? 'You'
     return 'Unknown member'
   }
@@ -347,6 +371,7 @@ export const useVoiceStore = defineStore('voice', () => {
 
   function clearRoomState(): void {
     room.value = null
+    waitForAnswer(false)
     serverMuted.value = false
     serverDeafened.value = false
     micBusy.value = false
@@ -370,19 +395,22 @@ export const useVoiceStore = defineStore('voice', () => {
     if (!s) return
     lockInGroup.exit(onPurpose)
     const wasInRoom = room.value !== null
+    const talk = s.talk && (conversations.find(s.channelId) ?? s.talk) // maybe we were just removed from it
     if (wasInRoom) {
       // Remember where we were so the UI can show a brief "left X" confirmation.
       const ch = guilds.channels.find((c) => c.id === s.channelId)
-      lastLeft.value = ch
-        ? {
-            channelName: ch.name,
-            guildName: guilds.guilds.find((g) => g.id === ch.guildId)?.name ?? '',
-          }
-        : null
+      if (talk) lastLeft.value = { channelName: callName(talk, auth.user?.id), guildName: '' }
+      else if (ch) {
+        lastLeft.value = {
+          channelName: ch.name,
+          guildName: guilds.guilds.find((g) => g.id === ch.guildId)?.name ?? '',
+        }
+      } else lastLeft.value = null
       chimeLeave()
     }
     current = null
     endedChannel = s.channelId
+    endedTalk = talk
     retire(s)
     clearRoomState()
     channelId.value = null
@@ -392,18 +420,21 @@ export const useVoiceStore = defineStore('voice', () => {
     if (reportedChannel !== null) reportVoiceState()
   }
 
-  async function join(id: string): Promise<void> {
+  /** `joinOnly`, for a conversation: only if a call is on there. Without it, this may start one. */
+  async function join(id: string, joinOnly = false): Promise<void> {
     // No-op only when already in — or actively connecting to — this exact channel.
     if (current?.channelId === id) return
     lockInGroup.exit(true) // Lock In belongs to one call
     void unlockAudio() // must run inside the user gesture (click) for the autoplay policy
     if (room.value) chimeLeave() // channel switch
-    await startSession(id, false)
+    await startSession(id, joinOnly, false)
   }
 
-  async function startSession(id: string, isRejoin: boolean): Promise<void> {
+  async function startSession(id: string, joinOnly: boolean, isRejoin: boolean): Promise<void> {
     const s: Session = {
       channelId: id,
+      talk: conversations.find(id),
+      joinOnly,
       abort: new AbortController(),
       room: null,
       attempt: Promise.resolve(),
@@ -437,15 +468,19 @@ export const useVoiceStore = defineStore('voice', () => {
     try {
       await connect(s)
     } catch (e) {
-      if (current === s) endSession(errMsg(e))
+      if (current !== s) return
+      const ended = joinOnly && e instanceof ApiError && e.status === 409
+      endSession(ended ? undefined : errMsg(e))
+      if (ended) notices.show(CALL_ENDED)
       return
     }
     const r = s.room
     if (current !== s || !r) return
 
     room.value = r
-    lockInGroup.enter(id) // before any audio plays: we may still be in a group here
+    if (!s.talk) lockInGroup.enter(id) // before any audio plays: we may still be in a group here
     attachRoomHandlers(s, r)
+    if (s.talk && !joinOnly && r.remoteParticipants.size === 0) waitForAnswer(true)
     refreshParticipants()
     status.value = 'connected'
     if (!isRejoin) chimeJoin()
@@ -457,7 +492,7 @@ export const useVoiceStore = defineStore('voice', () => {
     // They may have got used to talking freely while a moderator had them muted. This doesn't say that a
     // moderator unmuted them: it may just be another server.
     if (s.cameFrom && !serverMuted.value && s.mic && !s.micSentMuted) {
-      notices.show('Your microphone is on in this channel.')
+      notices.show(`Your microphone is on in this ${s.talk ? 'call' : 'channel'}.`)
       if (audio.connectionSounds) playUnmuteTone()
     }
     s.cameFrom = null
@@ -503,7 +538,14 @@ export const useVoiceStore = defineStore('voice', () => {
   // room. Only LiveKit ends the call; the reason just explains it, so a late one can't end a new call.
   let removalReason: string | null = null
   let endedChannel: string | null = null
+  let endedTalk: ConversationDto | null = null
   function explainRemoval(reason: string | null): void {
+    if (endedTalk) {
+      if (reason === 'call_ended') notices.show(CALL_ENDED)
+      // Removed from the group, left it, or no server shared any more: the conversation's page says more.
+      else if (reason === 'kicked' || reason === null) notices.show(`You're no longer in ${callName(endedTalk, auth.user?.id)}.`)
+      return
+    }
     if (reason === 'disconnected') notices.show('A moderator disconnected you from voice. You can join again.')
     else if (reason === 'channel_deleted') notices.show('That voice channel was deleted.')
     else if (reason === null) notices.show('You were removed from the voice channel.')
@@ -536,6 +578,7 @@ export const useVoiceStore = defineStore('voice', () => {
   async function connect(s: Session): Promise<void> {
     // Identity comes from the token (minted server-side from the authenticated user).
     const joined = joinVoiceChannel(s.channelId, {
+      joinOnly: s.joinOnly,
       signal: s.abort.signal,
       onRoom: (r) => {
         s.room = r
@@ -555,7 +598,13 @@ export const useVoiceStore = defineStore('voice', () => {
     const ifCurrent = (fn: () => void) => (): void => {
       if (current === s) fn()
     }
-    r.on(RoomEvent.ParticipantConnected, ifCurrent(refreshParticipants))
+    r.on(
+      RoomEvent.ParticipantConnected,
+      ifCurrent(() => {
+        waitForAnswer(false)
+        refreshParticipants()
+      }),
+    )
     // B3: identity is the stable userId — do NOT forget per-participant volume on leave;
     // bible §6.5 persists per-user volumes across sessions.
     r.on(RoomEvent.ParticipantDisconnected, ifCurrent(refreshParticipants))
@@ -642,9 +691,9 @@ export const useVoiceStore = defineStore('voice', () => {
         endSession(undefined, true)
         explainRemoval(removalReason)
       } else if (reason !== DisconnectReason.DUPLICATE_IDENTITY) endSession()
-      else if (s.mayRejoin) void startSession(s.channelId, true)
+      else if (s.mayRejoin) void startSession(s.channelId, s.joinOnly, true)
       // Never rejoin here: two open tabs would keep kicking each other out.
-      else endSession('You joined this voice channel from another tab or device.')
+      else endSession(`You joined this ${s.talk ? 'call' : 'voice channel'} from another tab or device.`)
     })
   }
 
@@ -907,6 +956,7 @@ export const useVoiceStore = defineStore('voice', () => {
     warnMsg,
     channelId,
     lastLeft,
+    unanswered,
     micMuted,
     deafened,
     serverMuted,

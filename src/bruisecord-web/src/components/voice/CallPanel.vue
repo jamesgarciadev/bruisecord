@@ -3,12 +3,17 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { PhoneOff, X } from 'lucide-vue-next'
 
+import { titleOf } from '@/lib/conversations'
 import { callStatus } from '@/lib/labels'
+import { useAuthStore } from '@/stores/auth'
+import { useConversationsStore } from '@/stores/conversations'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
 import { useVoiceStore } from '@/stores/voice'
 
+const auth = useAuthStore()
+const conversations = useConversationsStore()
 const guilds = useGuildsStore()
 const lockIn = useLockInStore()
 const shared = useLockInGroupStore()
@@ -17,6 +22,11 @@ const voice = useVoiceStore()
 // From the call's own channel, not the open page, so it stays right in another server.
 const channel = computed(() => guilds.channels.find((c) => c.id === voice.channelId))
 const guildName = computed(() => guilds.guilds.find((g) => g.id === channel.value?.guildId)?.name ?? '')
+const place = computed(() => {
+  if (channel.value) return `${channel.value.name} — ${guildName.value}`
+  const talk = voice.channelId ? conversations.find(voice.channelId) : null
+  return talk ? titleOf(talk, auth.user?.id) : ''
+})
 
 /** "Left X" for a few seconds. */
 const justLeft = ref(false)
@@ -46,9 +56,7 @@ onUnmounted(() => clearTimeout(timer))
       />
       <span class="min-w-0 flex-1 leading-tight">
         <span class="block truncate font-semibold text-header">{{ callStatus(voice).text }}</span>
-        <span v-if="channel" class="block truncate text-muted">
-          {{ channel.name }} — {{ guildName }}
-        </span>
+        <span v-if="place" data-call-place class="block truncate text-muted">{{ place }}</span>
       </span>
       <!-- Shows that Lock In is on; one click ends it. -->
       <button

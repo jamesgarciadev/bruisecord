@@ -8,11 +8,13 @@ import { DisconnectReason } from 'livekit-client'
 import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 
+import { ApiError } from '@/lib/api'
 import { watchSession } from '@/lib/session'
 import { playUnmuteTone } from '@/lib/sounds'
 import appRouter from '@/router'
 import { useAudioStore } from '@/stores/audio'
 import { useAuthStore } from '@/stores/auth'
+import { useConversationsStore } from '@/stores/conversations'
 import { useGuildsStore } from '@/stores/guilds'
 import { useLockInStore } from '@/stores/lockIn'
 import { useLockInGroupStore } from '@/stores/lockInGroup'
@@ -39,6 +41,8 @@ const h = vi.hoisted(() => {
 
   /** Ordered record of connects, closes, chimes and gateway reports. */
   const log: string[] = []
+  /** Every request for a pass. */
+  const passes: string[] = []
   const rooms: FakeRoom[] = []
   // Per-channel gates, consumed by the next call for that channel. Absent = succeed at once.
   const tokenGates = new Map<string, Gate>()
@@ -235,6 +239,7 @@ const h = vi.hoisted(() => {
   return {
     gate,
     log,
+    passes,
     rooms,
     tokenGates,
     connectGates,
@@ -269,6 +274,7 @@ vi.mock('@/lib/api', async (orig) => {
       ...real.api,
       post: async (path: string) => {
         const channel = path.split('/')[3] ?? ''
+        if (path.startsWith('/api/voice/')) h.passes.push(path)
         const g = h.take(h.tokenGates, channel)
         if (g) await g.promise
         return { livekitUrl: null, token: `token:${channel}` }
@@ -447,6 +453,7 @@ beforeEach(() => {
   localStorage.clear()
   setActivePinia(createPinia())
   h.log.length = 0
+  h.passes.length = 0
   h.rooms.length = 0
   for (const m of [h.tokenGates, h.connectGates, h.closeGates, h.sdkMicGates, h.publishGates, h.muteCallGates])
     m.clear()
@@ -2402,6 +2409,22 @@ describe('push-to-talk in the Windows app', () => {
     expect(h.lastReport).toMatchObject({ muted: false })
   })
 
+  it('works the same in the call of a conversation', async () => {
+    useConversationsStore().updated({ id: 'P', rev: 1, kind: 'private', name: null, creatorId: null, people: [], createdAt: '2027-01-01T00:00:00Z', last: null })
+    inApp()
+    void useVoiceStore().join('P')
+    await tick()
+    setting(true)
+    prompt(0).accept()
+    await tick()
+    expect(room('P').micLive).toBe(true)
+    expect(open()).toBe(false)
+    held(true)
+    expect(open()).toBe(true)
+    held(false)
+    expect(open()).toBe(false)
+  })
+
   it('shows your ring only while the key is held', async () => {
     const voice = await withKey()
     const ring = (): boolean => voice.participants[0]!.speaking
@@ -2778,5 +2801,327 @@ describe('a call goes on while changing pages', () => {
     })
     await tick()
     expect(page.text()).toContain('wants to lock in with you')
+  })
+})
+
+// docs/messages-design.md, section 3. The real pages and stores; P is private with Ann, F is a group called Film.
+describe('a call in a conversation', () => {
+  let page: VueWrapper
+  let router: Router
+  const person = (id: string, displayName: string | null = null) => ({ id, username: id, displayName, avatarKey: null })
+  const P = { id: 'P', rev: 1, kind: 'private', name: null, creatorId: null, people: [person('ann', 'Annie'), person('user-1', 'Me Myself')], createdAt: '2027-01-01T00:00:00Z', last: null }
+  const F = { ...P, id: 'F', kind: 'group', name: 'Film', creatorId: 'ann', people: [...P.people, person('bob')] }
+  let listed: unknown[]
+  let annIs: string
+  let voiceStates: unknown[]
+
+  const send = (name: string, payload: unknown): void => net.on.get(name)!(payload)
+  const go = async (path: string): Promise<void> => {
+    await router.push(path)
+    await tick()
+  }
+  const ready = async (): Promise<void> => {
+    send('ready', {
+      guilds: [{ id: 'g1', name: 'Crib', iconKey: null, ownerId: 'x' }],
+      channels: [{ id: 'A', guildId: 'g1', type: 'voice', name: 'Lounge', position: 0, parentId: null }],
+      presences: [{ userId: 'ann', presence: annIs, customStatusText: null }], voiceStates, lockIns: [],
+    })
+    await tick()
+  }
+  async function open(at: string): Promise<void> {
+    await router.push(at)
+    page = mount(RouterView, { global: { plugins: [router] }, attachTo: document.body })
+    await tick()
+    await ready()
+  }
+  const press = async (text: string): Promise<void> => {
+    const b = page.findAll('button').find((x) => x.text() === text)
+    if (!b) throw new Error(`no button "${text}"; there are: ${page.findAll('button').map((x) => x.text()).join(' | ')}`)
+    await b.trigger('click')
+    await tick()
+  }
+  const state = (): string => page.get('[data-call-state]').text()
+  const inCall = (userId: string, channelId: string | null): unknown => ({ userId, guildId: null, channelId, conversationId: 'P' })
+  const comes = async (channel: string, identity: string, n = 0): Promise<void> => {
+    const p = { sid: identity, identity, trackPublications: new Map(), getTrackPublication: () => undefined }
+    room(channel, n).remoteParticipants.set(identity, p)
+    room(channel, n).emit('participantConnected', p)
+    await tick()
+  }
+  const goes = async (channel: string, identity: string): Promise<void> => {
+    room(channel).remoteParticipants.delete(identity)
+    room(channel).emit('participantDisconnected', {})
+    await tick()
+  }
+  const now = () => ({ room: room('P').state, micLive: room('P').micLive, channel: useVoiceStore().channelId, reported: h.lastReport?.channelId })
+  const ENDED = { room: 'disconnected', micLive: false, channel: null, reported: null }
+  const notice = (): string => useNoticesStore().text
+
+  beforeEach(() => {
+    net.on.clear()
+    listed = [{ ...P, last: null }, F]
+    annIs = 'Online'
+    voiceStates = []
+    vi.stubGlobal('confirm', () => true)
+    vi.stubGlobal('fetch', async (path: string) => {
+      const friend = { ...person('ann', 'Annie'), presence: annIs }
+      const body = path === '/api/friends' ? [friend] : path === '/api/conversations' ? listed
+        : path.includes('/messages') || path.includes('/changes') ? { rev: 0, more: false, reset: false, messages: [] }
+          : path.startsWith('/api/conversations/') ? [P, F].find((c) => path.endsWith(c.id)) : []
+      return { ok: true, status: 200, statusText: '', text: async () => JSON.stringify(body) }
+    })
+    useAuthStore().user = { id: 'user-1', username: 'me', displayName: 'Me Myself', status: 'Online' } as never
+    router = createRouter({ history: createMemoryHistory(), routes: appRouter.options.routes })
+    watchSession(router)
+  })
+  afterEach(() => page.unmount())
+
+  it('K1: one click is one request, also when clicked twice, and the button makes way for Leave call', async () => {
+    await open('/messages/P')
+    const call = page.get('[data-call-button]')
+    expect(call.text()).toBe('Call')
+    void call.trigger('click')
+    void call.trigger('click')
+    await tick()
+    expect(h.passes).toEqual(['/api/voice/P/token'])
+    expect(page.find('[data-call-button]').exists()).toBe(false)
+    await press('Leave call')
+    expect(now()).toEqual(ENDED)
+    expect(page.get('[data-call-button]').text()).toBe('Call')
+    expect(page.text()).toContain('Left the call with Annie')
+  })
+
+  it('K3, K6: goes on across pages and after a new connection, with its name and its controls in view', async () => {
+    await open('/messages/P')
+    await press('Call')
+    await comes('P', 'ann')
+    for (const at of ['/', '/guild/g1', '/messages/F', '/messages/P']) {
+      await go(at)
+      await ready()
+      expect(now()).toEqual({ room: 'connected', micLive: true, channel: 'P', reported: 'P' })
+      expect(page.get('[data-call-place]').text()).toBe('Annie')
+      expect(page.find('[data-call-bar]').exists()).toBe(true)
+    }
+    expect(h.rooms).toHaveLength(1)
+    expect(page.findAll('[data-call] [data-name]').map((n) => n.text())).toEqual(['Me Myself', 'Annie'])
+    expect(page.text()).not.toContain('Unknown member')
+  })
+
+  it('K3: ends when you are removed from the conversation, on any page, and says which call it was', async () => {
+    await open('/messages/F')
+    await press('Call')
+    expect(page.get('[data-call-place]').text()).toBe('Film')
+    await go('/guild/g1')
+    send('conversation.removed', { conversationId: 'F', rev: 5 })
+    await tick()
+    expect([room('F').state, room('F').micLive, useVoiceStore().channelId]).toEqual(['disconnected', false, null])
+    expect(page.text()).toContain('Left the call in Film')
+    send('voice.disconnected', { channelId: 'F', reason: 'kicked' })
+    expect(notice()).toBe("You're no longer in the call in Film.")
+  })
+
+  it('K3: an old removal, from before you were added again, does not end it', async () => {
+    listed = [{ ...F, rev: 8 }]
+    await open('/messages/F')
+    await press('Call')
+    send('conversation.removed', { conversationId: 'F', rev: 5 })
+    await tick()
+    expect(room('F').micLive).toBe(true)
+  })
+
+  it('K3: ends when signing out', async () => {
+    await open('/messages/P')
+    await press('Call')
+    await useAuthStore().forget()
+    await tick()
+    expect(now()).toEqual(ENDED)
+  })
+
+  it('K3: the first call of a new private conversation outlasts a list that was read before it', async () => {
+    listed = []
+    await open('/')
+    useConversationsStore().updated(P as never)
+    await go('/messages/P')
+    let answer!: () => void
+    const before = globalThis.fetch
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path === '/api/conversations') await new Promise<void>((r) => (answer = r))
+      return before(path)
+    })
+    void useConversationsStore().load()
+    await press('Call')
+    send('message.created', { id: 'l', conversationId: 'P', seq: 1, rev: 2, nonce: 'l', author: P.people[1], content: '', createdAt: '2027-01-01T00:00:00Z', editedAt: null, isDeleted: false, event: 'call', target: null })
+    answer()
+    await tick()
+    expect(now()).toMatchObject({ channel: 'P', micLive: true })
+  })
+
+  it('K4: joining says so, and so does the automatic rejoin; calling does not', async () => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    for (const [text, pass] of [['Join call', '/api/voice/P/token?join=true'], ['Call', '/api/voice/P/token']] as const) {
+      if (text === 'Call') send('voice.state.updated', inCall('ann', null))
+      await tick()
+      h.passes.length = 0
+      const had = roomsFor('P').length
+      await press(text)
+      h.closeGates.set('P', h.gate()) // the server may still see us, so being replaced once isn't another window
+      await press('Leave call')
+      await press(text)
+      await seconds(3.1)
+      room('P', had + 1).serverClose(DisconnectReason.DUPLICATE_IDENTITY)
+      await tick()
+      expect(h.passes).toEqual([pass, pass, pass])
+      expect(useVoiceStore().status).toBe('connected')
+      await press('Leave call')
+    }
+  })
+
+  it('K4: a call that is over when you join it is no error, and starts nothing', async () => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    const pass = h.gate()
+    h.tokenGates.set('P', pass)
+    await press('Join call')
+    pass.reject(new ApiError(409, 'That call has ended.'))
+    await tick()
+    expect(notice()).toBe('That call has ended.')
+    expect([useVoiceStore().status, useVoiceStore().errorMsg, useVoiceStore().channelId]).toEqual(['idle', '', null])
+    expect(page.text()).not.toContain('Voice error')
+    expect(h.log.filter((l) => l.startsWith('connect'))).toEqual([])
+  })
+
+  it('K4: any other refusal is shown as an error', async () => {
+    await open('/messages/P')
+    const pass = h.gate()
+    h.tokenGates.set('P', pass)
+    await press('Call')
+    pass.reject(new ApiError(404, 'Channel not found.'))
+    await tick()
+    expect(useVoiceStore().status).toBe('error')
+  })
+
+  it.each([
+    ['call_ended', 'That call has ended.'],
+    ['kicked', "You're no longer in the call with Annie."],
+  ])('K4: %s has words for a conversation, whichever news comes first', async (reason, words) => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    for (const [n, first] of ['voice server', 'gateway'].entries()) {
+      await press('Join call')
+      if (first === 'gateway') send('voice.disconnected', { channelId: 'P', reason })
+      room('P', n).serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+      expect(notice()).not.toMatch(/channel|moderator/)
+      if (first !== 'gateway') send('voice.disconnected', { channelId: 'P', reason })
+      await tick()
+      expect(notice()).toBe(words)
+      expect(useVoiceStore().status).toBe('idle')
+    }
+  })
+
+  it('K5: says the same while nobody answers, whatever the other person is doing, and stays in the call', async () => {
+    const said: string[][] = []
+    for (const [is, elsewhere] of [['Online', null], ['DoNotDisturb', null], ['Offline', null], ['Online', 'A']] as const) {
+      annIs = is
+      voiceStates = elsewhere ? [{ userId: 'ann', guildId: 'g1', channelId: elsewhere }] : []
+      const n = h.rooms.length
+      await open('/messages/P')
+      await press('Call')
+      const texts = [state()]
+      await seconds(29)
+      texts.push(state())
+      await seconds(2)
+      texts.push(state())
+      await seconds(600)
+      texts.push(state())
+      said.push(texts)
+      expect(room('P', n).micLive).toBe(true)
+      expect(page.get('main').text()).not.toMatch(/ringing|busy|disturb/i)
+      await press('Leave call')
+      page.unmount()
+    }
+    for (const texts of said) expect(texts).toEqual(['Waiting for an answer…', 'Waiting for an answer…', 'No answer yet.', 'No answer yet.'])
+    await open('/')
+  })
+
+  it('K5: the 30 seconds go on while you look at another page, and end when someone comes', async () => {
+    await open('/messages/P')
+    await press('Call')
+    await seconds(20)
+    await go('/')
+    await seconds(11)
+    await go('/messages/P')
+    expect(state()).toBe('No answer yet.')
+    await comes('P', 'ann')
+    expect(state()).toBe('You are in the call.')
+    await goes('P', 'ann') // they did answer
+    await seconds(60)
+    expect(state()).toBe('You are in the call.')
+  })
+
+  it('K5: an answer within the 30 seconds stays an answer', async () => {
+    await open('/messages/P')
+    await press('Call')
+    await comes('P', 'ann')
+    await seconds(60)
+    expect(state()).toBe('You are in the call.')
+  })
+
+  it('K5: someone who joined waits for nobody', async () => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    await press('Join call')
+    expect(state()).toBe('You are in the call.')
+  })
+
+  it('K7: nothing of Lock In, also when coming from one', async () => {
+    await open('/guild/g1')
+    await page.findAll('button').find((b) => b.text().includes('Lounge'))!.trigger('click')
+    await tick()
+    await comes('A', 'ann')
+    useLockInGroupStore().start(['ann'])
+    await tick()
+    expect(page.text()).toContain('Lock In')
+    await go('/messages/P')
+    await press('Leave call and start one here')
+    await comes('P', 'ann')
+    const groups = [{ id: 'l1', starterId: 'ann', people: [{ userId: 'ann', state: 'joined' }, { userId: 'user-1', state: 'invited' }] }]
+    for (const channelId of ['A', 'P']) send('lockin.updated', { channelId, groups }) // Ann is in one with another window; none can be in P
+    await tick()
+    expect([useLockInStore().on, useLockInGroupStore().channelId]).toEqual([false, null])
+    expect(page.text()).not.toMatch(/lock in/i)
+    expect(page.find('[aria-label^="Lock In"], [title*="Lock In"]').exists()).toBe(false)
+  })
+
+  it('K2, K10: microphone trouble and blocked sound are said in the call area', async () => {
+    useAudioStore().setInputGain(1.5)
+    await open('/messages/P')
+    await press('Call')
+    prompt(0).deny()
+    await tick()
+    expect(useVoiceStore().warnMsg).toContain('microphone')
+    expect(page.get('[data-call]').text()).toContain(useVoiceStore().warnMsg)
+    useVoiceStore().soundLocked = true
+    await tick()
+    await press('Tap to enable sound')
+    expect(useVoiceStore().soundLocked).toBe(false)
+  })
+
+  it('K10: your own ring, mute and deafen work as in a channel', async () => {
+    await open('/messages/P')
+    await press('Call')
+    const ring = (): boolean => page.get('[data-avatar="user-1"]').classes().includes('ring-status-online')
+    talking = 0.05
+    await seconds(0.2)
+    expect(ring()).toBe(true)
+    await page.get('[data-user-panel] button[title="Mute"]').trigger('click')
+    await tick()
+    expect([ring(), room('P').micLive, h.lastReport]).toEqual([false, false, { channelId: 'P', muted: true, deafened: false }])
+    await page.get('[data-user-panel] button[title="Deafen"]').trigger('click')
+    await tick()
+    expect(h.lastReport).toEqual({ channelId: 'P', muted: true, deafened: true })
+    await page.get('[data-user-panel] button[title="Unmute"]').trigger('click')
+    await tick()
+    expect([room('P').micLive, h.lastReport]).toEqual([true, { channelId: 'P', muted: false, deafened: false }])
   })
 })

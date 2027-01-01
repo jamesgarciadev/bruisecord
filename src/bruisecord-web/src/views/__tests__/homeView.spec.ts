@@ -173,7 +173,35 @@ describe('friends', () => {
     expect(w.get('[data-active-now]').text()).not.toContain('cat')
   })
 
-  it('can be written to, but not called yet', async () => {
+  it('says In voice for the call of a conversation you share, but not which, and never about someone who looks offline', async () => {
+    friends = ['ann', 'bob', 'dan', 'eve'].map((id) => friend(id)).concat(friend('cat', 'Offline'))
+    talks = [talk('g', ['me', 'ann', 'cat', 'eve']), talk('h', ['me', 'bob', 'dan'])]
+    const call = (userId: string, channelId: string | null) => ({ userId, guildId: null, channelId, conversationId: 'g' })
+    const { w, tab, status } = await open({ voiceStates: [call('ann', 'g'), call('cat', 'g'), call('bob', 'elsewhere'), call('dan', 'g')] })
+    await tab('All')
+    expect(['ann', 'bob', 'cat', 'dan', 'eve'].map(status)).toEqual(['In voice', 'Online', 'Offline', 'Online', 'Online'])
+    expect(w.get('[data-active-now]').text()).toContain('Nobody is in a voice channel')
+    send('voice.state.updated', call('ann', null))
+    send('voice.state.updated', call('eve', 'g'))
+    await flushPromises()
+    expect([status('ann'), status('eve')]).toEqual(['Online', 'In voice'])
+    send('conversation.removed', { conversationId: 'g', rev: 5 })
+    await flushPromises()
+    expect(status('eve')).toBe('Online')
+  })
+
+  it('does not say that someone is still in a call who left it while you were out of the group', async () => {
+    friends = [friend('ann')]
+    talks = [talk('g', ['me', 'ann'])]
+    const { status } = await open({ voiceStates: [{ userId: 'ann', guildId: null, channelId: 'g', conversationId: 'g' }] })
+    expect(status('ann')).toBe('In voice')
+    send('conversation.removed', { conversationId: 'g', rev: 5 })
+    send('conversation.updated', talk('g', ['me', 'ann'], { rev: 6 }))
+    await flushPromises()
+    expect(status('ann')).toBe('Online')
+  })
+
+  it('can be written to; calls start in the conversation', async () => {
     friends = [friend('ann')]
     talks = [talk('p', ['ann', 'me'], { kind: 'private', rev: 0, creatorId: null })]
     const { w, router } = await open()
@@ -265,6 +293,20 @@ describe('private conversations and groups', () => {
     await flushPromises()
     expect(rows(w)).toEqual(['g', 'p'])
     expect(w.get('[data-conversation=g]').text()).toContain('newest')
+  })
+
+  it('says who called, and how long once it is over', async () => {
+    const line = (content: string, rev: number) => ({ ...said('g', 'bob', content, 1), event: 'call', rev })
+    talks = [talk('g', ['me', 'bob'], { last: line('', 2) as MessageDto })]
+    const { w } = await open()
+    const shown = () => w.get('[data-conversation=g] .text-xs').text()
+    expect(shown()).toBe('bob started a call')
+    send('message.updated', line('0', 3))
+    await flushPromises()
+    expect(shown()).toBe('bob started a call. It lasted 0 sec')
+    send('message.updated', line('3723', 4))
+    await flushPromises()
+    expect(shown()).toBe('bob started a call. It lasted 1 h 2 min 3 sec')
   })
 
   it('says at the top of each who can read it', async () => {

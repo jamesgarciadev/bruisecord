@@ -44,7 +44,10 @@ export type GatewayEvents = {
   'lockin.invited': { channelId: string; groupId: string; fromUserId: string }
   /** The tab in `fromChannelId` switches to `toChannelId`; others ignore it. */
   'voice.moved': { fromChannelId: string; toChannelId: string }
-  /** 'disconnected' (by a moderator) | 'kicked' | 'left' | 'channel_deleted' */
+  /**
+   * 'disconnected' (by a moderator) | 'kicked' | 'left' | 'channel_deleted' | 'device_removed' | 'call_ended' (it was over when we
+   * arrived to join it). In a conversation, whose ID `channelId` then is, only 'kicked', 'device_removed' and 'call_ended'.
+   */
   'voice.disconnected': { channelId: string; reason: string }
 }
 

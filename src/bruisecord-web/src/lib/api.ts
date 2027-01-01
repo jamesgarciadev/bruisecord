@@ -59,7 +59,7 @@ export interface MessageDto {
   id: string; conversationId: string; seq: number; rev: number; nonce: string
   author: PersonDto
   content: string; createdAt: string; editedAt: string | null; isDeleted: boolean
-  /** added, removed, left or renamed: a line that nobody typed. */
+  /** added, removed, left, renamed or call: a line that nobody typed. `content` of a call: its seconds, empty while it is on. */
   event: string | null
   /** Who was added or removed; null once that account is deleted. */
   target: PersonDto | null
@@ -103,7 +103,9 @@ export interface PresenceDto { userId: string; presence: string; customStatusTex
 
 /** §5.8 VoiceState — ephemeral (Redis-backed). `channelId: null` = user left voice (§8.2 voice.state.updated). */
 export interface VoiceStateDto {
-  userId: string; guildId: string; channelId: string | null; sessionId: string
+  userId: string; channelId: string | null; sessionId: string
+  /** One of these two: a server's channel, or a call in a conversation. */
+  guildId: string | null; conversationId?: string | null
   selfMute: boolean; selfDeaf: boolean; selfVideo: boolean; selfStream: boolean
   serverMute: boolean; serverDeaf: boolean; joinedAt: string
   /** Muted by a moderator in this channel only; serverMute is the server-wide one. */

@@ -170,7 +170,7 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
               <span class="block truncate text-sm font-medium text-body">
                 {{ f.name }} <span v-if="f.name !== f.username" class="font-normal text-muted">{{ f.username }}</span>
               </span>
-              <StatusLine :status="f.presence" :in-voice="f.room !== null" />
+              <StatusLine :status="f.presence" :in-voice="f.inVoice" />
             </span>
             <button type="button" class="rounded-full bg-rail p-2 text-muted hover:text-body" :title="`Message ${f.name}`" :aria-label="`Message ${f.name}`" @click="write(f.id)">
               <MessageSquare :size="18" />

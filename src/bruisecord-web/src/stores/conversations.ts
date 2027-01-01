@@ -54,7 +54,11 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   async function load(): Promise<void> {
     const mine = ++latest
-    const before = Object.entries(known.value).flatMap(([id, k]) => (k.now ? [[id, k.rev] as const] : []))
+    // A private one without messages isn't in the list, but may be open here. Judged now: its first message or call can arrive
+    // before an answer that doesn't know of it yet.
+    const before = Object.entries(known.value).flatMap(([id, k]) =>
+      k.now && (k.now.kind === 'group' || k.now.last) ? [[id, k.rev] as const] : [],
+    )
     try {
       const answer = await api.conversations()
       if (mine !== latest) return // a newer question, or another account by now
@@ -62,9 +66,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       const there = new Set(answer.map((c) => c.id))
       for (const [id, rev] of before) {
         const k = known.value[id]!
-        // A private one without messages isn't in the list, but may be open here.
-        const empty = k.now?.kind === 'private' && !k.now.last
-        if (!there.has(id) && k.rev === rev && !empty) k.now = null
+        if (!there.has(id) && k.rev === rev) k.now = null
       }
       loaded.value = true
       failed.value = false
