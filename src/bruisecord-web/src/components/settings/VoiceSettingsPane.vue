@@ -250,12 +250,14 @@ const btnGhost =
           min="0"
           max="100"
           step="5"
-          :disabled="!audio.connectionSounds"
           :value="Math.round(audio.soundsVolume * 100)"
           @input="audio.soundsVolume = Number(($event.target as HTMLInputElement).value) / 100"
         />
       </label>
 
+      <p :class="hint">
+        Calls ring at the Interface volume too, also when Interface sounds is off. At 0% they are silent.
+      </p>
       <p :class="hint">
         Interface sounds are their own track — this volume is independent of Main volume under Output,
         so muting or quieting voice never mutes alerts, and vice versa. The app's own cues are

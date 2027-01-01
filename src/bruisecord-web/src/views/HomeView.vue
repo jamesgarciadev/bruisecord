@@ -47,7 +47,14 @@ const openId = computed(() => (route.name === 'conversation' ? String(route.para
 const openNow = computed(() => (openId.value ? conversations.find(openId.value) : null))
 /** Choosing friends: for a new group, or from this conversation. */
 const picking = ref<{ from: ConversationDto | null } | null>(null)
-watch(openId, () => (picking.value = null))
+/** Nothing may cover a conversation that was just opened, or the one whose ring was just answered. */
+function uncover(): void {
+  picking.value = null
+  settings.value = null
+  adding.value = navOpen.value = activeOpen.value = false
+}
+watch(openId, uncover)
+watch(() => openId.value !== null && voice.channelId === openId.value, (here) => here && uncover())
 
 async function write(userId: string): Promise<void> {
   try {

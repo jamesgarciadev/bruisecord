@@ -187,7 +187,7 @@ A message is written by someone else and shown inside an app that has the microp
 
 `call.ringing` and `call.declined` go only to people who are in the conversation now. `call.ring.ended` also goes to someone who was just removed, or their phone would go on ringing; it has only two IDs that they already had. `remainingMs` and not a time, because clocks of PCs differ.
 
-**The call in the page** (the ring window is the next part)
+**The call in the page**
 - **Call** is in the header of a private conversation or group, or **Join call** if someone else is in it. Not where you can't write to each other, in a group with only you, or while you are in this call. In another call, the button says that it leaves that one. Only **Join call** sends `?join=true`; the automatic rejoin repeats what the first join sent.
 - Above the messages: who is in the call, trouble with the microphone or the sound, and **Leave call**. Someone who isn't in it sees who is. The list has a limited height, so the messages stay in view.
 - While nobody has come: "Waiting for an answer…", after 30 seconds "No answer yet." The page counts by itself and says the same for busy, Do Not Disturb and offline. It never says that it rings, because a second call within 30 seconds doesn't.
@@ -200,8 +200,24 @@ A message is written by someone else and shown inside an app that has the microp
 **What the page has to do about rings**
 - A later `call.ringing` with the same `ringId` replaces the first: sound, or the call it would leave, changed.
 - Remember the `ringId`s that ended, and ignore them later.
-- Clear all rings when a connection starts, then **add** those in `ready`. Never replace with them: a ring can arrive just before `ready`. That is also so for a ring the page already has: the copy in `ready` can be older and still say `sound: true` after Do Not Disturb was turned on.
+- Clear all rings when the connection drops (`lib/access.ts`), then **add** those in `ready`. Clearing them when the next one starts is too late: a ring can arrive just before `ready`. For the same reason, never replace a ring the page already has: the copy in `ready` can be older and still say `sound: true` after Do Not Disturb was turned on.
 - Stop by itself after `remainingMs`, also without a notice.
+- Forget everything when signing out (`stores/rings.ts` has these rules).
+
+**The ring window** (`RingWindow.vue`, in `App.vue`)
+- On every page, above dialogs and below the notice. One place per ring: who calls, the group's name, **Decline** and **Answer**. Oldest first, sorted by `ringId`, which the server makes in the order of time.
+- Nothing that comes or goes moves a button: a place stays empty after its ring is over until the last ring is, and the other lines are below all rings.
+- With a call in this window the button is **Leave call and answer**, also if `leavesCall` doesn't say so yet. Without one, `leavesCall` means a call on another device, and the window says: "You are also in a call on another device. It doesn't end by itself." (decided by the owner).
+- It never takes the focus, or someone typing could answer by accident and open their microphone. It comes first in the Tab order, **F8** moves to it, and screen readers announce it.
+- **Answer:** silence this ring and unlock sound inside the click; `ring/answer`; load the conversation if the page doesn't know it; join with `?join=true`; open the conversation. 404 or 409 removes the ring with "That call has ended." After another error it rings on and can be tried again. **Decline** works the same way. While a request is under way, a second click does nothing.
+- **Declined:** only the caller's window in that call shows "Bob declined your call.", as a notice and in the call area, with several names together.
+
+**The sound** (`lib/ringSound.ts`)
+- Two soft notes that repeat, made by the page. There is one sound while any ring has `sound: true` and isn't being answered.
+- At the Interface volume, where 0 is silent. It rings also when "Interface sounds" is off (decided by the owner); Do Not Disturb is for silence.
+- The whole ring is planned on the audio clock at the start, because a hidden tab gets its timers only once a minute.
+- If the browser blocks sound, the window says "Click anywhere in Mist to hear it ring." The first click or key starts it for the time that is left.
+- Silent in tests, by code: when `import.meta.env.MODE` is `test` or `navigator.webdriver` is true.
 
 ## 4. Screen sharing (piece 5)
 

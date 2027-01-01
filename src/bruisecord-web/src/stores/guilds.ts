@@ -21,6 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useMessagesStore } from '@/stores/messages'
 import { useNoticesStore } from '@/stores/notices'
+import { useRingsStore } from '@/stores/rings'
 
 export interface GuildWorkspace {
   guild: GuildDto
@@ -30,6 +31,7 @@ export interface GuildWorkspace {
 }
 
 export const useGuildsStore = defineStore('guilds', () => {
+  const rings = useRingsStore()
   const guilds = ref<GuildDto[]>([])
   const channels = ref<ChannelDto[]>([])
   const members = ref<Record<string, MemberDto[]>>({})
@@ -38,6 +40,8 @@ export const useGuildsStore = defineStore('guilds', () => {
   const voiceStates = ref<Record<string, VoiceStateDto>>({}) // keyed by userId (§5.8)
   /** Why the server last ended our call (§8.2 voice.disconnected); the voice store explains it. */
   const voiceDisconnected = ref<GatewayEvents['voice.disconnected'] | null>(null)
+  /** Someone declined our call; the voice store says so, if that call is in this window. */
+  const callDeclined = ref<GatewayEvents['call.declined'] | null>(null)
   /** A moderator is moving us (§8.2 voice.moved); the voice store follows it. */
   const voiceMoved = ref<GatewayEvents['voice.moved'] | null>(null)
   /** Shared Lock In groups by channel; stores/lockInGroup.ts follows them. */
@@ -133,6 +137,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     presence.value = Object.fromEntries(ready.presences.map((p) => [p.userId, p]))
     voiceStates.value = Object.fromEntries(ready.voiceStates.map((v) => [v.userId, v]))
     lockIns.value = Object.fromEntries((ready.lockIns ?? []).map((l) => [l.channelId, l.groups]))
+    rings.add(ready.rings ?? [])
     // members are lazy-loaded per guild via REST (ready only carries their presence)
   }
 
@@ -243,6 +248,11 @@ export const useGuildsStore = defineStore('guilds', () => {
       dropGuild(m.guildId)
       if (name) useNoticesStore().show(`You're no longer a member of ${name}.`)
     })
+    on('call.ringing', rings.ringing)
+    on('call.ring.ended', ({ ringId }) => rings.end(ringId))
+    on('call.declined', (e) => {
+      callDeclined.value = e
+    })
     on('voice.moved', (e) => {
       voiceMoved.value = e
     })
@@ -309,6 +319,7 @@ export const useGuildsStore = defineStore('guilds', () => {
     presence,
     voiceStates,
     voiceDisconnected,
+    callDeclined,
     voiceMoved,
     lockIns,
     lockInInvited,

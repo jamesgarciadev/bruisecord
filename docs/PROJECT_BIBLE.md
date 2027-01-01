@@ -512,7 +512,8 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 ### 8.2 Server → Client (events)
 | Event | Payload | Audience |
 |---|---|---|
-| `ready` | `{ user, guilds[], channels[], voiceStates[], presences[], lockIns[] }` | Connecting client |
+| `ready` | `{ user, guilds[], channels[], voiceStates[], presences[], lockIns[], rings[] }` | Connecting client |
+| `call.ringing` / `call.ring.ended` / `call.declined` | A friend call rings, stops ringing, was declined: `docs/messages-design.md` §3 | Who is rung; `call.declined` only the caller |
 | `guild.created` / `guild.updated` / `guild.deleted` | Guild | Members |
 | `guild.member.added` / `guild.member.updated` / `guild.member.removed` | Member, with `guildId`, `serverMuted`, `serverDeafened` | Guild |
 | `channel.created` / `channel.updated` / `channel.deleted` | Channel | Guild |

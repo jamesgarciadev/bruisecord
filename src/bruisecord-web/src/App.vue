@@ -2,6 +2,7 @@
 import { watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
+import RingWindow from '@/components/conversations/RingWindow.vue'
 import InviteDialog from '@/components/invite/InviteDialog.vue'
 import NoticeToast from '@/components/moderation/NoticeToast.vue'
 import { useInviteStore } from '@/stores/invite'
@@ -26,6 +27,8 @@ watch(
 </script>
 
 <template>
+  <!-- First in the page, so that Tab comes here first. -->
+  <RingWindow />
   <RouterView />
   <InviteDialog />
   <NoticeToast />

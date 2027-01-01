@@ -37,6 +37,11 @@ export type GatewayEvents = {
   /** A private conversation or group is new to us, or its people or name changed. */
   'conversation.updated': import('@/lib/api').ConversationDto
   'conversation.removed': { conversationId: string; rev: number }
+  /** Someone calls us. Again with the same `ringId`: something about it changed. */
+  'call.ringing': import('@/lib/api').RingDto
+  'call.ring.ended': { ringId: string; conversationId: string }
+  /** Only to whoever called. */
+  'call.declined': { ringId: string; conversationId: string; userId: string }
   /** Only sent to those who are Moderator or higher at that moment. */
   'audit.entry.created': import('@/lib/api').AuditLogEntryDto
   /** All Lock In groups in that channel, each time one of them changes. */

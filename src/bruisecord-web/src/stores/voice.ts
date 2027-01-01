@@ -4,7 +4,7 @@ import { DisconnectReason, RoomEvent, Track } from 'livekit-client'
 import type { RemoteParticipant, RemoteTrack, RemoteTrackPublication, Room } from 'livekit-client'
 import { ApiError, type ConversationDto } from '@/lib/api'
 import { createBooster, type Boost } from '@/lib/boost'
-import { callName, personName } from '@/lib/conversations'
+import { CALL_ENDED, callName, personName } from '@/lib/conversations'
 import { gateway } from '@/lib/gateway'
 import { joinVoiceChannel } from '@/lib/livekit'
 import { startMic } from '@/lib/mic'
@@ -48,7 +48,6 @@ const MIC_FAILED =
   "Mist couldn't start your microphone — check browser permissions and the selected input device."
 const MIC_DROPPED =
   'Your microphone was turned off because of a problem. Click unmute to start it again.'
-const CALL_ENDED = 'That call has ended.'
 
 /** How long a call rings (docs/messages-design.md, section 3). */
 const ANSWER_MS = 30_000
@@ -152,6 +151,25 @@ export const useVoiceStore = defineStore('voice', () => {
     unanswered.value = on ? 'waiting' : null
     if (on) answerTimer = setTimeout(() => (unanswered.value = 'long'), ANSWER_MS)
   }
+
+  /** Who declined the call we are in. */
+  const decliners = ref<string[]>([])
+  /** "Ann, Bob and Cat declined your call.", or ''. */
+  const declined = computed(() => {
+    const names = decliners.value.map((id) => displayNameFor(id, false))
+    const last = names.pop()
+    return last ? `${names.length ? `${names.join(', ')} and ` : ''}${last} declined your call.` : ''
+  })
+  // Every window of the caller is told; only the one in that call shows it.
+  watch(
+    () => guilds.callDeclined,
+    (e) => {
+      if (!e || e.conversationId !== channelId.value || decliners.value.includes(e.userId)) return
+      decliners.value.push(e.userId)
+      notices.show(declined.value)
+    },
+    { flush: 'sync' },
+  )
 
   // ---- in-room state ----
   // The user's own mute/deafen settings: the only copy, saved, and never reset by joining,
@@ -372,6 +390,7 @@ export const useVoiceStore = defineStore('voice', () => {
   function clearRoomState(): void {
     room.value = null
     waitForAnswer(false)
+    decliners.value = []
     serverMuted.value = false
     serverDeafened.value = false
     micBusy.value = false
@@ -957,6 +976,7 @@ export const useVoiceStore = defineStore('voice', () => {
     channelId,
     lastLeft,
     unanswered,
+    declined,
     micMuted,
     deafened,
     serverMuted,

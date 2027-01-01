@@ -18,6 +18,7 @@ const mine = computed(() => voice.channelId === props.conversationId)
 /** Only how long nobody came: not whether someone is busy or on Do Not Disturb, and not that it rings, because it may not. */
 const state = computed(() => {
   if (voice.status !== 'connected') return callStatus(voice).text
+  if (voice.unanswered && voice.declined) return voice.declined
   if (voice.unanswered === 'waiting') return 'Waiting for an answer…'
   return voice.unanswered === 'long' ? 'No answer yet.' : 'You are in the call.'
 })

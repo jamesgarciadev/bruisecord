@@ -8,6 +8,7 @@ import { DisconnectReason } from 'livekit-client'
 import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 
+import App from '@/App.vue'
 import { ApiError } from '@/lib/api'
 import { watchSession } from '@/lib/session'
 import { playUnmuteTone } from '@/lib/sounds'
@@ -3105,6 +3106,74 @@ describe('a call in a conversation', () => {
     await tick()
     await press('Tap to enable sound')
     expect(useVoiceStore().soundLocked).toBe(false)
+  })
+
+  const declined = async (userId: string, conversationId = 'F'): Promise<void> => {
+    send('call.declined', { ringId: 'r1', conversationId, userId })
+    await tick()
+  }
+
+  it('W7: says who declined your call, several together, and you stay in it', async () => {
+    await open('/messages/F')
+    await press('Call')
+    await declined('bob')
+    expect(notice()).toBe('bob declined your call.')
+    expect(state()).toBe('bob declined your call.') // stays after the notice is gone
+    await declined('bob')
+    await declined('ann')
+    expect(notice()).toBe('bob and Annie declined your call.')
+    await seconds(40)
+    expect(state()).toBe('bob and Annie declined your call.')
+    expect(room('F').micLive).toBe(true)
+    await comes('F', 'ann')
+    expect(state()).toBe('You are in the call.')
+  })
+
+  it('W7: forgets it with the call', async () => {
+    await open('/messages/F')
+    await press('Call')
+    await declined('bob')
+    await press('Leave call')
+    await press('Call')
+    expect(state()).toBe('Waiting for an answer…')
+    await declined('ann')
+    expect(notice()).toBe('Annie declined your call.')
+  })
+
+  it('W7: only the window in that call shows it', async () => {
+    await open('/messages/F')
+    await declined('bob') // the call is in another window of yours
+    expect(notice()).toBe('')
+    await go('/messages/P')
+    await press('Call')
+    await declined('bob')
+    expect([notice(), state()]).toEqual(['', 'Waiting for an answer…'])
+  })
+
+  it('W6, W12: answering a ring joins the call, which goes on, with mute, deafen and your own ring', async () => {
+    listed = [F] // the page doesn't know P yet, and a call in an unknown conversation would be ended
+    await router.push('/guild/g1')
+    page = mount(App, { global: { plugins: [router] }, attachTo: document.body })
+    await tick()
+    await ready()
+    await page.findAll('button').find((b) => b.text().includes('Lounge'))!.trigger('click')
+    await tick()
+    expect(room('A').micLive).toBe(true)
+    send('call.ringing', { ringId: 'r1', conversationId: 'P', caller: person('ann', 'Annie'), remainingMs: 30_000, sound: false, notify: true, leavesCall: true })
+    await tick()
+    h.passes.length = 0
+    await press('Leave call and answer')
+    await tick()
+    expect(h.passes).toEqual(['/api/voice/P/token?join=true'])
+    expect(router.currentRoute.value.path).toBe('/messages/P')
+    expect([room('A').state, now()]).toEqual(['disconnected', { room: 'connected', micLive: true, channel: 'P', reported: 'P' }])
+    expect(page.find('[data-ring]').exists()).toBe(false)
+    talking = 0.05
+    await seconds(0.2)
+    expect(page.get('[data-avatar="user-1"]').classes()).toContain('ring-status-online')
+    await page.get('[data-user-panel] button[title="Mute"]').trigger('click')
+    await tick()
+    expect([room('P').micLive, h.lastReport]).toEqual([false, { channelId: 'P', muted: true, deafened: false }])
   })
 
   it('K10: your own ring, mute and deafen work as in a channel', async () => {

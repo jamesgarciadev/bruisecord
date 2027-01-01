@@ -74,6 +74,12 @@ export interface ConversationDto {
   /** Only in the list. */
   last: MessageDto | null
 }
+/** Our own copy of a ring. The server decides on `sound` and `notify` (outside Mist, while its window is closed); we only obey. */
+export interface RingDto {
+  ringId: string; conversationId: string; caller: PersonDto; remainingMs: number; sound: boolean; notify: boolean
+  /** We are in another call, maybe on another device. */
+  leavesCall: boolean
+}
 /** Newest first. */
 export interface MessagePageDto { rev: number; more: boolean; messages: MessageDto[] }
 export interface MessageChangesDto { reset: boolean; rev: number; messages: MessageDto[] }
@@ -146,6 +152,7 @@ export interface ReadyDto {
   channels: ChannelDto[]
   voiceStates: VoiceStateDto[]
   presences: PresenceDto[]
+  rings: RingDto[]
 }
 
 export class ApiError extends Error {
@@ -262,6 +269,9 @@ export const api = {
   renameGroup: (id: string, name: string) => request<ConversationDto>('PATCH', `/api/conversations/${id}`, { name }),
   addToGroup: (id: string, userId: string) => request<ConversationDto>('PUT', `/api/conversations/${id}/members/${userId}`),
   removeFromGroup: (id: string, userId: string) => request<void>('DELETE', `/api/conversations/${id}/members/${userId}`),
+  /** Stops the ring on all our devices, but lets nobody in: join the call afterwards. 409: it is over. */
+  answerRing: (id: string) => request<{ leavesCall: boolean }>('POST', `/api/conversations/${id}/ring/answer`),
+  declineRing: (id: string) => request<void>('POST', `/api/conversations/${id}/ring/decline`),
 
   // ---- messages ----
   messages: (conversationId: string, before?: number) =>

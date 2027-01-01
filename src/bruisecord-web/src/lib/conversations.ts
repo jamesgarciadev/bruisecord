@@ -3,6 +3,8 @@ import type { ConversationDto, MessageDto, PersonDto } from '@/lib/api'
 /** The server has the same limit. */
 export const MAX_PEOPLE = 10
 
+export const CALL_ENDED = 'That call has ended.'
+
 export const personName = (p: PersonDto): string => p.displayName || p.username
 
 export const othersIn = (c: ConversationDto, me: string | undefined): PersonDto[] => c.people.filter((p) => p.id !== me)

@@ -6,6 +6,7 @@ import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
 import { useGuildsStore } from '@/stores/guilds'
 import { useMessagesStore } from '@/stores/messages'
+import { useRingsStore } from '@/stores/rings'
 import { useVoiceStore } from '@/stores/voice'
 
 /** A call and the live connection last as long as the login, whichever page is open. This ends them. */
@@ -15,6 +16,7 @@ export function watchSession(router: Router): void {
   const friends = useFriendsStore()
   const guilds = useGuildsStore()
   const messages = useMessagesStore()
+  const rings = useRingsStore()
   const voice = useVoiceStore()
 
   // Signed out, by us or by the server. Sync: the leave is still reported over the connection that is about to close.
@@ -26,6 +28,7 @@ export function watchSession(router: Router): void {
       friends.clear()
       messages.clear()
       conversations.clear()
+      rings.forget()
     },
     { flush: 'sync' },
   )

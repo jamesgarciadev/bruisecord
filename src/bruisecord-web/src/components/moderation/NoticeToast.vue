@@ -8,7 +8,7 @@ const notices = useNoticesStore()
 
 <template>
   <!-- The status region is always there: screen readers only announce changes inside an existing one. -->
-  <div role="status" class="pointer-events-none fixed inset-x-0 top-4 z-[60] flex justify-center px-4">
+  <div role="status" class="pointer-events-none fixed inset-x-0 top-4 z-[80] flex justify-center px-4">
     <div
       v-if="notices.text"
       class="pointer-events-auto flex max-w-md items-center gap-3 rounded-lg bg-floating px-4 py-2.5 text-sm text-body shadow-xl"

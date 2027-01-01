@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/device'
 import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
+import { useRingsStore } from '@/stores/rings'
 
 /** Leaves the app when the server stops accepting this device or this login, also while nobody is clicking. */
 export function watchAccess(router: Router): void {
@@ -13,6 +14,7 @@ export function watchAccess(router: Router): void {
   const device = useDeviceStore()
   const notices = useNoticesStore()
   const guilds = useGuildsStore()
+  const rings = useRingsStore()
 
   async function leave(name: 'connect' | 'login', why: string): Promise<void> {
     const from = router.currentRoute.value
@@ -30,6 +32,7 @@ export function watchAccess(router: Router): void {
   onAccessLost((what) => void (what === 'device' ? deviceLost() : leave('login', 'You were signed out.')))
   onGatewayDropped(async () => {
     guilds.lost = true
+    rings.clear() // here and not at the next `ready`: a new ring can arrive before that
     await device.load()
     if (device.locked) await deviceLost()
   })
