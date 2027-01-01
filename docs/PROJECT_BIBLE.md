@@ -285,7 +285,7 @@ User 1─0..1 VoiceState ─→ Channel(Voice)   // a user is in at most ONE voi
 **Session**
 - Access token (JWT, 15 min) in memory only — never localStorage.
 - Refresh token (30 days, rotating, reuse detection revokes family) in `httpOnly; Secure; SameSite=Strict` cookie.
-- SignalR connects with `accessTokenFactory`; on 401, refresh then reconnect.
+- SignalR connects with `accessTokenFactory`; when refused, refresh then reconnect (§8.3).
 - Logout revokes refresh token and disconnects voice.
 
 **Rate limits** — login: 5/min/IP; register: 3/hour/IP. Counted per client address (IPv6: per /64), taken from `X-Forwarded-For` only when a trusted proxy wrote it: this machine, or a network in `ReverseProxy:TrustedNetworks`.
@@ -507,7 +507,7 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `presence.activity` | `{ idle: bool }` | Auto-idle |
 | `typing.start` | `{ channelId }` | Text only, throttled 8 s |
 | `soundboard.play` | `{ soundId }` | Validated server-side (rules §6.8) |
-| `heartbeat` | `{}` | Every 15 s |
+| `heartbeat` | `{}` | Is the connection still alive? Every 10 s, see §8.3 |
 
 ### 8.2 Server → Client (events)
 | Event | Payload | Audience |
@@ -534,6 +534,25 @@ Right-click menus are a **first-class, cross-platform** concern. The principle: 
 | `voice.track.stopped` | `{ source: 'camera' \| 'screen_share', byUserId }` | Target user |
 
 **SignalR groups:** `guild:{guildId}`, `channel:{channelId}`, `user:{userId}`.
+
+### 8.3 Staying connected
+The page does this itself (`lib/gateway.ts`), because SignalR's own reconnecting leaves gaps of up to 30 s, as long as a call rings.
+
+- **One session from signing in to signing out.** When its connection breaks, it gets a new one and keeps its listeners. Anything that still arrives on the old one is ignored.
+- **Straight to the WebSocket**, without SignalR's request before it, which could go over an old, dead HTTP connection. So a proxy in front of Mist must let WebSockets through.
+
+| What happens | What the page does |
+|---|---|
+| The browser says that it is online | Replaces the connection at once |
+| The page is shown again, or the kind of network changes | Asks `heartbeat`. No answer in 5 s: the connection is dead |
+| Nothing | Asks the same every 10 s, so a silent connection is found out within 15 s |
+| The connection is lost | Tries after 0, 1, 2 and then every 5 s, without end. Each attempt has 8 s |
+
+- The pauses begin again only after a `ready`, or when the browser says that it is online. A server that closes every connection isn't flooded.
+- **The pass:** renewed first if it is older than 10 minutes. A refused WebSocket doesn't say why, so after each failed attempt the page makes an ordinary request: that renews an expired pass, and leads to the sign-in page or the code page if the login or the device is gone.
+- **Only a refusal (401 or 403) signs someone out**, never a server that is out of reach.
+- **A request for a new pass is never cancelled or sent twice**, also not by two tabs at once: the server takes a second use of the same cookie for theft and ends the login (§6.1). Tabs take turns with a browser lock, which browsers offer only on https and localhost.
+- After every connection, `ready` replaces what the page knew, and the open conversation asks for what it missed (`docs/messages-design.md` §2.3). Typed text stays. A call goes on, because the voice server has its own connection.
 
 ---
 

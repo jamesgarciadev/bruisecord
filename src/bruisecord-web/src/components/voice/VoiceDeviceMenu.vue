@@ -123,12 +123,13 @@ watch(
   },
 )
 
-// Outside click / Escape closes — the parent owns the single-open state.
+// Outside click / Escape closes — the parent owns the single-open state. Only while this menu is open: the parent closes
+// whichever one is, and a menu that closes between pressing and letting go never gets the click.
 function onDocPointer(e: MouseEvent): void {
-  if (!(e.target as Element).closest?.('.voice-device-menu')) emit('close')
+  if (props.open && !(e.target as Element).closest?.('.voice-device-menu')) emit('close')
 }
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape') emit('close')
+  if (props.open && e.key === 'Escape') emit('close')
 }
 onMounted(() => {
   document.addEventListener('mousedown', onDocPointer)

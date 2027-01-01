@@ -163,8 +163,32 @@ export class ApiError extends Error {
 
 let accessToken: string | null = null
 
-export function setAccessToken(token: string | null): void { accessToken = token }
-export function getAccessToken(): string | null { return accessToken }
+let receivedAt = 0
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token
+  receivedAt = Date.now()
+}
+
+const MINUTE = 60_000
+/** A pass is good for 15 minutes (bible ADR-008), counted from its arrival, because the clock here may be wrong. */
+const RENEW_AFTER = 10 * MINUTE
+const SURELY_GOOD = 14 * MINUTE
+
+/** For the live connection, which can't renew its pass after a 401 as `request` does. Null: signed out. */
+export async function freshAccessToken(): Promise<string | null> {
+  const age = Date.now() - receivedAt
+  if (accessToken && age < RENEW_AFTER) return accessToken
+  const renewed = tryRefresh()
+  if (!accessToken || age >= SURELY_GOOD) await renewed
+  else {
+    // A slow answer doesn't hold up the connection while the old one still works.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([renewed, new Promise((r) => (timer = setTimeout(r, 1500)))])
+    clearTimeout(timer)
+  }
+  return accessToken
+}
 
 type Lost = 'device' | 'session'
 let lostHandler: (what: Lost) => void = () => {}
@@ -197,18 +221,27 @@ async function rawRequest<T>(method: Method, path: string, body?: unknown, extra
 
 let refreshPromise: Promise<boolean> | null = null
 
-/** One in-flight refresh at a time; resolves true when a new token was stored. */
+/**
+ * One tab after the other. All of them come back at the same moment when the network does, and the server takes a second use of
+ * the same cookie for theft and ends the login. Not every browser can do this, and none on plain http.
+ */
+const oneTabAtATime = <T>(work: () => Promise<T>): Promise<T> =>
+  'locks' in navigator ? (navigator.locks.request('mist.refresh', work) as Promise<T>) : work()
+
+/** One in-flight refresh at a time; resolves true when a new token was stored. Never cancel it, for the same reason. */
 async function tryRefresh(): Promise<boolean> {
   refreshPromise ??= (async () => {
+    const before = accessToken
     try {
-      const result = await rawRequest<AuthResult>('POST', '/api/auth/refresh')
+      const result = await oneTabAtATime(() => rawRequest<AuthResult>('POST', '/api/auth/refresh'))
+      if (accessToken !== before) return accessToken !== null // signed out meanwhile, or someone else signed in
       setAccessToken(result.accessToken)
       return true
     } catch (e) {
-      const had = accessToken !== null
+      // Only when refused. If the server is merely unreachable, the login may still be good.
+      if (accessToken !== before || !(e instanceof ApiError && (e.status === 401 || e.status === 403))) return false
       setAccessToken(null)
-      // Refused, not merely unreachable: the login ended or the account was disabled.
-      if (had && e instanceof ApiError && (e.status === 401 || e.status === 403)) lostHandler('session')
+      if (before !== null) lostHandler('session')
       return false
     } finally {
       // allow a fresh attempt after this settles

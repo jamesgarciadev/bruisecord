@@ -719,7 +719,7 @@ describe('R3g — time limits', () => {
     connectA.resolve()
     await tick()
     expect(room('A').state).toBe('disconnected')
-    expect(room('A').handlerCount).toBe(0)
+    expect(room('A').handlerCount).toBe(1) // only the one from before connecting, for why it ended: none of a call
     expect(voice.channelId).toBe('B')
     expect(voice.status).toBe('connected')
     expect(room('B').state).toBe('connected')
@@ -2990,6 +2990,77 @@ describe('a call in a conversation', () => {
     expect([useVoiceStore().status, useVoiceStore().errorMsg, useVoiceStore().channelId]).toEqual(['idle', '', null])
     expect(page.text()).not.toContain('Voice error')
     expect(h.log.filter((l) => l.startsWith('connect'))).toEqual([])
+  })
+
+  // The server removes us while the room is still connecting. livekit-client then refuses connect() with just these words, and says
+  // why in its 'disconnected' event, which comes first.
+  const thrownOut = (connecting: Gate): void => {
+    connecting.reject(new Error('room connection has been cancelled'))
+    room('P').serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+  }
+
+  it.each([
+    ['voice server', 'call_ended', 'That call has ended.'],
+    ['gateway', 'call_ended', 'That call has ended.'],
+    ['voice server', 'kicked', "You're no longer in the call with Annie."],
+    ['gateway', 'kicked', "You're no longer in the call with Annie."],
+  ])('RF2: removed while still connecting is no error (first news from the %s: %s)', async (first, reason, words) => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    const connecting = h.gate()
+    h.connectGates.set('P', connecting)
+    await press('Join call')
+    expect(useVoiceStore().status).toBe('connecting')
+    const news = (): void => send('voice.disconnected', { channelId: 'P', reason })
+    if (first === 'gateway') news()
+    thrownOut(connecting)
+    await tick()
+    expect(notice()).toBe(first === 'gateway' ? words : 'That call has ended.') // we only wanted to join, so this is what it means
+    if (first !== 'gateway') news()
+    await tick()
+    expect(notice()).toBe(words)
+    expect([useVoiceStore().status, useVoiceStore().errorMsg, useVoiceStore().channelId]).toEqual(['idle', '', null])
+    expect(page.text()).not.toContain('Voice error')
+  })
+
+  it('RF2: also when only the gateway says so, and when it happens in the moment the connection is made', async () => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    for (const last of ['only the gateway', 'just connected']) {
+      const connecting = h.gate()
+      h.connectGates.set('P', connecting)
+      await press('Join call')
+      if (last === 'only the gateway') {
+        send('voice.disconnected', { channelId: 'P', reason: 'call_ended' })
+        connecting.reject(new Error('could not establish signal connection'))
+      } else {
+        connecting.resolve()
+        roomsFor('P')[1]!.serverClose(DisconnectReason.PARTICIPANT_REMOVED)
+      }
+      await tick()
+      expect([last, useVoiceStore().status, useVoiceStore().channelId, notice()]).toEqual([last, 'idle', null, 'That call has ended.'])
+      expect(page.text()).not.toContain('Voice error')
+      useNoticesStore().show('')
+    }
+    expect(h.log).not.toContain('chime:join')
+    expect(h.lastReport?.channelId ?? null).toBeNull()
+  })
+
+  it.each([
+    [DisconnectReason.UNKNOWN_REASON, 'could not establish pc connection'],
+    [DisconnectReason.DUPLICATE_IDENTITY, 'room connection has been cancelled'],
+  ])('RF2: any other trouble while connecting is still an error (reason %s: %s)', async (reason, words) => {
+    voiceStates = [inCall('ann', 'P')]
+    await open('/messages/P')
+    const connecting = h.gate()
+    h.connectGates.set('P', connecting)
+    await press('Join call')
+    connecting.reject(new Error(words))
+    room('P').serverClose(reason)
+    await tick()
+    expect([useVoiceStore().status, useVoiceStore().errorMsg]).toEqual(['error', words])
+    expect(page.text()).toContain('Voice error')
+    expect(notice()).toBe('')
   })
 
   it('K4: any other refusal is shown as an error', async () => {

@@ -360,6 +360,24 @@ describe('W5: the connection', () => {
     expect([w.rows(), sounds()]).toEqual([['r1'], false])
   })
 
+  it('keeps a ring that arrives while the page still asks whether this device was removed', async () => {
+    const w = await open()
+    await send('call.ringing', ring())
+    let reply!: () => void
+    const before = globalThis.fetch
+    vi.stubGlobal('fetch', async (path: string, init: { method: string }) => {
+      if (path === '/api/pairing') await new Promise<void>((r) => (reply = r))
+      return before(path, init as never)
+    })
+    drop()
+    await tick()
+    expect(w.rows()).toEqual([])
+    await send('call.ringing', fromBob())
+    reply()
+    await tick()
+    expect([w.rows(), sounds()]).toEqual([['r2'], true])
+  })
+
   it('works with a server that sends no rings', async () => {
     expect((await open('/', undefined)).rows()).toEqual([])
   })

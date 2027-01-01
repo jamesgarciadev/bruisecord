@@ -34,7 +34,6 @@ function onKey(e: KeyboardEvent): void {
     case 'ArrowUp': all[at <= 0 ? all.length - 1 : at - 1]!.focus(); break
     case 'Home': all[0]!.focus(); break
     case 'End': all[all.length - 1]!.focus(); break
-    case 'Escape': emit('close', true); break
     case 'Tab': emit('close', true); return // and on to what comes after the button
     default: return
   }
@@ -45,12 +44,20 @@ function onPointer(e: MouseEvent): void {
   // The button closes it itself.
   if (!(e.target as Element).closest?.('[data-status-area]')) emit('close', false)
 }
+/** Wherever the keyboard is: a click on the edge of the menu takes it away from the choices. */
+function onEscape(e: KeyboardEvent): void {
+  if (e.key === 'Escape') emit('close', true)
+}
 onMounted(() => {
   document.addEventListener('mousedown', onPointer)
+  document.addEventListener('keydown', onEscape)
   const all = items()
   ;(all.find((i) => i.getAttribute('aria-checked') === 'true') ?? all[0]!).focus()
 })
-onBeforeUnmount(() => document.removeEventListener('mousedown', onPointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onPointer)
+  document.removeEventListener('keydown', onEscape)
+})
 </script>
 
 <template>

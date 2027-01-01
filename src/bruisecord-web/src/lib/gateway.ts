@@ -1,16 +1,10 @@
-// SignalR gateway wrapper (bible §8). One connection per browser tab; the
-// access token comes from the in-memory store via accessTokenFactory so the
-// 15-min JWT is refreshed on every reconnect/negotiation. The hub path is
+// SignalR gateway wrapper (bible §8). One connection per browser tab. The page keeps it alive itself: SignalR's own way takes up to
+// 30 s to notice a dead connection and then waits up to 30 s between attempts, and a call rings for only 30 s. The hub path is
 // proxied by Vite (dev) and the reverse proxy (prod) — never hardcode ports.
 
-import {
-  HubConnection,
-  HubConnectionBuilder,
-  HubConnectionState,
-  LogLevel,
-} from '@microsoft/signalr'
+import { HttpTransportType, HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr'
 
-import { getAccessToken } from '@/lib/api'
+import { api, freshAccessToken } from '@/lib/api'
 import type { ReadyDto } from '@/lib/api'
 
 export type GatewayEvents = {
@@ -56,67 +50,176 @@ export type GatewayEvents = {
   'voice.disconnected': { channelId: string; reason: string }
 }
 
-type Handler<K extends keyof GatewayEvents> = (payload: GatewayEvents[K]) => void
+type Handler = (payload: never) => void
 
-let connection: HubConnection | null = null
-
-let droppedHandler: () => void = () => {}
-/** Called when the connection is lost without us closing it. The server also closes it when it removes a device. */
-export function onGatewayDropped(handler: () => void): void { droppedHandler = handler }
-
-export function gatewayState(): HubConnectionState | 'none' {
-  return connection?.state ?? 'none'
+/** From signing in to signing out. Its connection is replaced when it breaks; the listeners stay. */
+interface Session {
+  hub: HubConnection | null
+  /** The hub answered, so it can be used. */
+  open: boolean
+  /** `ready` came. Until then the server answers nothing else. */
+  ready: boolean
+  handlers: Map<string, Set<Handler>>
+  /** Attempts since the last `ready`, not since the last connection: the server may close it again and again. */
+  tries: number
+  /** Ends whatever `run` is waiting for. */
+  wake: () => void
+  /** Takes away the timer and the listeners. */
+  end: () => void
 }
 
-export async function connectGateway(): Promise<HubConnection> {
-  if (connection && connection.state !== HubConnectionState.Disconnected) return connection
-  const opened = new HubConnectionBuilder()
-    .withUrl('/hubs/gateway', {
-      accessTokenFactory: () => getAccessToken() ?? '',
-    })
-    // Keeps trying: by default it gives up after 42 seconds, and the page then stays dead until it is reloaded.
-    .withAutomaticReconnect({
-      nextRetryDelayInMilliseconds: ({ previousRetryCount: n }) => [0, 2_000, 10_000][n] ?? 30_000,
-    })
-    .configureLogging(LogLevel.Warning)
+/** Before each new attempt; from then on always the last one. So after a break without any news it takes at most 15 s. */
+const PAUSES_MS = [0, 1_000, 2_000, 5_000]
+const OPEN_MS = 8_000
+const CHECK_EVERY_MS = 10_000
+const ANSWER_MS = 5_000
+
+let session: Session | null = null
+
+let droppedHandler: () => void = () => {}
+/** Called each time the connection is lost without us closing it. The server also closes it when it removes a device. */
+export function onGatewayDropped(handler: () => void): void { droppedHandler = handler }
+
+function build(s: Session): HubConnection {
+  const hub = new HubConnectionBuilder()
+    // Straight to the WebSocket: the request that normally comes first could go over an old HTTP connection, which may be dead too.
+    .withUrl('/hubs/gateway', { accessTokenFactory: async () => (await freshAccessToken()) ?? '', transport: HttpTransportType.WebSockets, skipNegotiation: true })
+    .configureLogging(LogLevel.None) // a failed attempt is nothing special
     .build()
-  connection = opened
-  opened.onreconnecting(() => droppedHandler())
-  opened.onclose(() => {
-    // No error doesn't mean it was us: that is also how the server cuts off a removed device.
-    if (connection === opened) droppedHandler()
+  hub.on('ready', () => {
+    if (s.hub !== hub) return
+    s.ready = true
+    s.tries = 0
   })
-  await opened.start()
-  return opened
+  for (const name of s.handlers.keys()) listen(s, hub, name)
+  // No error doesn't mean it was us: that is also how the server cuts off a removed device.
+  hub.onclose(() => lose(s, hub))
+  return hub
+}
+
+function listen(s: Session, hub: HubConnection, name: string): void {
+  hub.on(name, (payload: never) => {
+    // Nothing late from a connection that was given up, or from the last account.
+    if (session === s && s.hub === hub) s.handlers.get(name)!.forEach((fn) => fn(payload))
+  })
+}
+
+/** True if `work` succeeds within `ms`. `s.wake()` ends it early. Without `work`, just a pause. */
+function wait(s: Session, ms: number, work?: Promise<unknown>): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (ok: boolean): void => {
+      clearTimeout(timer)
+      resolve(ok)
+    }
+    const timer = ms === Infinity ? undefined : setTimeout(() => done(false), ms)
+    s.wake = () => done(false)
+    work?.then(() => done(true), () => done(false))
+  })
+}
+
+async function run(s: Session): Promise<void> {
+  while (session === s) {
+    s.ready = false
+    const hub = (s.hub = build(s))
+    const opened = await wait(s, OPEN_MS, hub.start())
+    if (session === s && opened && hub.state === HubConnectionState.Connected) {
+      s.open = true
+      await wait(s, Infinity) // until it is lost
+    } else if (session === s) askWhy()
+    void hub.stop() // also closes one that opens only now
+    if (session !== s) return
+    await wait(s, PAUSES_MS[Math.min(s.tries++, PAUSES_MS.length - 1)]!)
+  }
+}
+
+let asking: Promise<unknown> | null = null
+/** A refused WebSocket gives no reason. After an ordinary request, lib/api.ts renews the pass, or leaves if this login or device is gone. */
+function askWhy(): void {
+  asking ??= api.listGuilds().catch(() => undefined).finally(() => (asking = null))
+}
+
+function lose(s: Session, hub: HubConnection): void {
+  if (session !== s || s.hub !== hub || !s.open) return
+  s.open = false
+  droppedHandler()
+  s.wake()
+}
+
+/** A connection whose network is gone looks fine until somebody asks. */
+async function check(s: Session): Promise<void> {
+  const { hub } = s
+  if (!hub || !s.open || !s.ready) return
+  const late = setTimeout(() => lose(s, hub), ANSWER_MS)
+  await hub.invoke('Heartbeat').catch(() => lose(s, hub))
+  clearTimeout(late)
+}
+
+/** Starts connecting, and keeps at it until `disconnectGateway`. The same object for all that time, whatever happens to the connection. */
+export async function connectGateway(): Promise<unknown> {
+  if (session) return session
+  const s: Session = { hub: null, open: false, ready: false, handlers: new Map(), tries: 0, wake: () => {}, end: () => {} }
+  session = s
+  // The network was gone, and with it every connection, also one that is just being made.
+  const online = (): void => {
+    s.tries = 0
+    if (s.open) lose(s, s.hub!)
+    else s.wake()
+  }
+  const look = (): void => void (document.visibilityState === 'visible' && check(s))
+  const changed = (): void => void check(s)
+  const network = (navigator as { connection?: EventTarget }).connection // from Wi-Fi to mobile data; not in every browser
+  const timer = setInterval(changed, CHECK_EVERY_MS)
+  window.addEventListener('online', online)
+  document.addEventListener('visibilitychange', look)
+  network?.addEventListener('change', changed)
+  s.end = () => {
+    clearInterval(timer)
+    window.removeEventListener('online', online)
+    document.removeEventListener('visibilitychange', look)
+    network?.removeEventListener('change', changed)
+  }
+  void run(s)
+  return s
 }
 
 export async function disconnectGateway(): Promise<void> {
-  const ours = connection
-  connection = null
-  await ours?.stop()
+  const s = session
+  if (!s) return
+  session = null
+  s.end()
+  // What was just sent still goes out. One that isn't open yet may take long to give up, and `run` closes it.
+  const closed = s.open ? s.hub!.stop() : undefined
+  s.open = false
+  s.wake()
+  await closed
 }
 
 /** Subscribe to a §8.2 event. Returns an unsubscribe function. */
-export function onGatewayEvent<K extends keyof GatewayEvents>(
-  event: K,
-  handler: Handler<K>,
-): () => void {
-  if (!connection) throw new Error('gateway not connected')
-  connection.on(event, handler as (payload: unknown) => void)
-  return () => connection?.off(event, handler as (payload: unknown) => void)
+export function onGatewayEvent<K extends keyof GatewayEvents>(event: K, handler: (payload: GatewayEvents[K]) => void): () => void {
+  const s = session
+  if (!s) throw new Error('gateway not connected')
+  if (!s.handlers.has(event)) {
+    s.handlers.set(event, new Set())
+    if (s.hub) listen(s, s.hub, event)
+  }
+  const ours = s.handlers.get(event)!
+  ours.add(handler as Handler)
+  return () => void ours.delete(handler as Handler)
 }
+
+const openHub = (): HubConnection | undefined => (session?.open ? session.hub! : undefined)
 
 /** §8.1 client→server methods (Phase 1 subset). */
 export const gateway = {
   /** 'Online' | 'DoNotDisturb' | 'Invisible'. Fails without a connection, unlike the others here: someone is waiting for it. */
   presenceUpdate: async (status: string): Promise<void> => {
-    if (!connection) throw new Error('Not connected')
-    await connection.invoke('PresenceUpdate', status, null)
+    const hub = openHub()
+    if (!hub) throw new Error('Not connected')
+    await hub.invoke('PresenceUpdate', status, null)
   },
-  presenceActivity: (idle: boolean) => connection?.invoke('PresenceActivity', idle),
-  heartbeat: () => connection?.invoke('Heartbeat'),
+  presenceActivity: (idle: boolean) => openHub()?.invoke('PresenceActivity', idle),
   /** §8.1 voice.state.update — channelId null = leave. Idempotent: the voice store's 30 s
    *  heartbeat re-sends the same payload (server: TTL refresh, no broadcast). */
   voiceStateUpdate: (channelId: string | null, selfMute: boolean, selfDeaf: boolean, selfVideo = false, selfStream = false) =>
-    connection?.invoke('VoiceStateUpdate', channelId, selfMute, selfDeaf, selfVideo, selfStream),
+    openHub()?.invoke('VoiceStateUpdate', channelId, selfMute, selfDeaf, selfVideo, selfStream),
 }

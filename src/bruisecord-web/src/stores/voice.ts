@@ -95,6 +95,8 @@ interface Session {
   micSentMuted: boolean
   /** A moderator's mute made LiveKit drop our mic track, so the mic we hold is dead. */
   micRevoked: boolean
+  /** The server threw us out. */
+  removed: boolean
   /** One automatic rejoin if our own unfinished close may get us kicked as a duplicate. */
   mayRejoin: boolean
   /** The moderator's restriction in the channel we came from, until the user knows how this one differs. */
@@ -462,6 +464,7 @@ export const useVoiceStore = defineStore('voice', () => {
       micRestart: false,
       micSentMuted: true,
       micRevoked: false,
+      removed: false,
       mayRejoin: false,
       cameFrom: null,
     }
@@ -488,6 +491,7 @@ export const useVoiceStore = defineStore('voice', () => {
       await connect(s)
     } catch (e) {
       if (current !== s) return
+      if (s.removed || removalReason) return thrownOut(joinOnly)
       const ended = joinOnly && e instanceof ApiError && e.status === 409
       endSession(ended ? undefined : errMsg(e))
       if (ended) notices.show(CALL_ENDED)
@@ -495,6 +499,7 @@ export const useVoiceStore = defineStore('voice', () => {
     }
     const r = s.room
     if (current !== s || !r) return
+    if (s.removed) return thrownOut(joinOnly)
 
     room.value = r
     if (!s.talk) lockInGroup.enter(id) // before any audio plays: we may still be in a group here
@@ -570,6 +575,11 @@ export const useVoiceStore = defineStore('voice', () => {
     else if (reason === null) notices.show('You were removed from the voice channel.')
     // 'kicked' and 'left': the guilds store says which server it was.
   }
+  /** Removed before we were really in. If nobody has said why yet and we only wanted to join, the call was over. */
+  function thrownOut(joinOnly: boolean): void {
+    endSession(undefined, true)
+    explainRemoval(removalReason ?? (joinOnly ? 'call_ended' : null))
+  }
   watch(
     () => guilds.voiceDisconnected,
     (e) => {
@@ -601,6 +611,10 @@ export const useVoiceStore = defineStore('voice', () => {
       signal: s.abort.signal,
       onRoom: (r) => {
         s.room = r
+        // While connecting, this event is the only thing that gives the reason: connect() just says that it was cancelled.
+        r.on(RoomEvent.Disconnected, (reason) => {
+          if (reason === DisconnectReason.PARTICIPANT_REMOVED) s.removed = true
+        })
       },
     })
     s.attempt = joined.then((r) => {

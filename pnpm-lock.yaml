@@ -102,6 +102,9 @@ importers:
       vue-tsc:
         specifier: ^3.3.11
         version: 3.3.14(typescript@6.0.3)
+      ws:
+        specifier: ^7.5.14
+        version: 7.5.14
 
 packages:
 

@@ -193,7 +193,7 @@ A message is written by someone else and shown inside an app that has the microp
 - While nobody has come: "Waiting for an answer…", after 30 seconds "No answer yet." The page counts by itself and says the same for busy, Do Not Disturb and offline. It never says that it rings, because a second call within 30 seconds doesn't.
 - **The caller stays in the call** if nobody answers or someone declines (decided by the owner). It never hangs up by itself.
 - The call goes on across pages. It ends when you leave it, are removed from the conversation, or sign out.
-- A 409 or `call_ended` shows "That call has ended.", not an error.
+- A 409 or `call_ended` shows "That call has ended.", not an error. Also if the server removes you while you are still connecting, whichever news comes first: LiveKit then only says that connecting was cancelled, and gives the reason in its `Disconnected` event. Any other trouble while connecting is shown as an error.
 - The line reads "Ann started a call", and later "Ann started a call. It lasted 12 min 34 sec".
 - After `conversation.removed` the page forgets who is in that call: nobody tells it any more when they leave.
 
@@ -201,6 +201,7 @@ A message is written by someone else and shown inside an app that has the microp
 - A later `call.ringing` with the same `ringId` replaces the first: sound, or the call it would leave, changed.
 - Remember the `ringId`s that ended, and ignore them later.
 - Clear all rings when the connection drops (`lib/access.ts`), then **add** those in `ready`. Clearing them when the next one starts is too late: a ring can arrive just before `ready`. For the same reason, never replace a ring the page already has: the copy in `ready` can be older and still say `sound: true` after Do Not Disturb was turned on.
+- After a break the page is connected again fast enough to ring for the time that is left: within 2 s if the browser says that it is online, otherwise within 15 s (bible §8.3). If the 30 seconds are over by then, `ready` has no ring and nothing rings. A phone that has put the browser to sleep can't ring until the page is opened.
 - Stop by itself after `remainingMs`, also without a notice.
 - Forget everything when signing out (`stores/rings.ts` has these rules).
 
