@@ -100,7 +100,15 @@ function build(s: Session): HubConnection {
 function listen(s: Session, hub: HubConnection, name: string): void {
   hub.on(name, (payload: never) => {
     // Nothing late from a connection that was given up, or from the last account.
-    if (session === s && s.hub === hub) s.handlers.get(name)!.forEach((fn) => fn(payload))
+    if (session !== s || s.hub !== hub) return
+    s.handlers.get(name)!.forEach((fn) => {
+      try {
+        fn(payload)
+      } catch (e) {
+        // SignalR would keep it to itself (LogLevel.None), and skip the other listeners. Never the payload: it can be a message.
+        console.error(`A listener for ${name} failed:`, e)
+      }
+    })
   })
 }
 

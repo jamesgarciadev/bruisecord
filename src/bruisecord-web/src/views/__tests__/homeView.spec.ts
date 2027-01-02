@@ -201,11 +201,11 @@ describe('friends', () => {
     expect(status('ann')).toBe('Online')
   })
 
-  it('can be written to; calls start in the conversation', async () => {
+  it('can be written to, and called with the button next to it (friendCards.spec.ts)', async () => {
     friends = [friend('ann')]
     talks = [talk('p', ['ann', 'me'], { kind: 'private', rev: 0, creatorId: null })]
     const { w, router } = await open()
-    expect(w.get('[data-friend=ann]').findAll('button').map((b) => b.attributes('title'))).toEqual(['Message ann'])
+    expect(w.get('[data-friend=ann]').findAll('button').map((b) => b.attributes('title'))).toEqual(['Message ann', 'Call ann'])
     await w.get('[data-friend=ann] button').trigger('click')
     await flushPromises()
     expect(asked).toEqual([['POST', '/api/conversations/private/ann', undefined]])

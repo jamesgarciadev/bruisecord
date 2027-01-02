@@ -2,7 +2,7 @@
 // The home page (docs/messages-design.md, section 1): your friends, and who is in a voice channel now.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Menu, MessageSquare, Users, Volume2 } from 'lucide-vue-next'
+import { Menu, MessageSquare, Phone, Users, Volume2 } from 'lucide-vue-next'
 
 import ConversationList from '@/components/conversations/ConversationList.vue'
 import ConversationPage from '@/components/conversations/ConversationPage.vue'
@@ -16,12 +16,13 @@ import UserPanel from '@/components/UserPanel.vue'
 import SettingsOverlay from '@/components/settings/SettingsOverlay.vue'
 import CallBars from '@/components/voice/CallBars.vue'
 import CallPanel from '@/components/voice/CallPanel.vue'
+import { callOrJoin, othersInCall } from '@/lib/calls'
 import { presenceClass, speakingRing } from '@/lib/labels'
 import { initials } from '@/lib/participants'
 import { useAuthStore } from '@/stores/auth'
 import type { ConversationDto } from '@/lib/api'
 import { useConversationsStore } from '@/stores/conversations'
-import { useFriendsStore } from '@/stores/friends'
+import { useFriendsStore, type Friend } from '@/stores/friends'
 import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
@@ -32,6 +33,7 @@ const auth = useAuthStore()
 const friends = useFriendsStore()
 const conversations = useConversationsStore()
 const guilds = useGuildsStore()
+const notices = useNoticesStore()
 const voice = useVoiceStore()
 
 // On a phone the columns at the sides are drawers.
@@ -56,13 +58,39 @@ function uncover(): void {
 watch(openId, uncover)
 watch(() => openId.value !== null && voice.channelId === openId.value, (here) => here && uncover())
 
-async function write(userId: string): Promise<void> {
+/** The press on a friend's card that is being carried out. One at a time, and going anywhere else gives it up. */
+let opening: object | null = null
+onUnmounted(router.beforeEach(() => void (opening = null)))
+
+async function openTalk(friend: Friend, then?: (conversationId: string) => void): Promise<void> {
+  if (opening) return
+  const mine = (opening = {})
+  const me = auth.user?.id
+  const wanted = (): boolean => opening === mine && auth.user?.id === me
   try {
-    const id = await conversations.openPrivate(userId)
-    void router.push({ name: 'conversation', params: { conversationId: id } })
+    const id = await conversations.openPrivate(friend.id)
+    if (!wanted()) return
+    then?.(id)
+    await router.push({ name: 'conversation', params: { conversationId: id } })
   } catch (e) {
-    useNoticesStore().show(e instanceof Error ? e.message : "That didn't work. Please try again.")
+    if (wanted()) notices.show(e instanceof Error ? e.message : "That didn't work. Please try again.")
+  } finally {
+    if (opening === mine) opening = null
   }
+}
+
+/** The friends who are in the call of your private conversation with them. */
+const calling = computed(() => new Set(conversations.list.filter((c) => c.kind === 'private').flatMap((c) => othersInCall(c)).map((p) => p.id)))
+const callLabel = (f: Friend): string => `${calling.value.has(f.id) ? 'Join call with' : 'Call'} ${f.name}`
+
+/** Never leaves another call: one wrong tap on an icon would end it. The button in the conversation says that it does. */
+function callFriend(friend: Friend): void {
+  void voice.enableSound() // inside the click
+  const joinOnly = calling.value.has(friend.id) // what the button says now
+  void openTalk(friend, (id) => {
+    if (voice.inRoom && voice.channelId !== id) notices.show("You're in another call. Use the button above to switch.")
+    else callOrJoin(id, joinOnly)
+  })
 }
 function toFriends(): void {
   navOpen.value = false
@@ -166,21 +194,43 @@ const button = 'rounded bg-brand px-4 py-2 text-sm font-medium text-white hover:
         />
         <h2 class="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">{{ tab }} — {{ shown.length }}</h2>
         <ul class="mt-2">
-          <li v-for="f in shown" :key="f.id" :data-friend="f.id" class="flex items-center gap-3 rounded border-t border-black/20 px-2 py-2.5 hover:bg-hover">
-            <span class="relative shrink-0">
-              <span class="flex h-9 w-9 items-center justify-center rounded-full bg-composer text-xs font-bold" :class="speakingRing(voice, f.id)">
-                {{ initials(f.name) }}
+          <li v-for="f in shown" :key="f.id" :data-friend="f.id" class="group relative flex items-center gap-2 rounded border-t border-black/20 px-2 py-1.5 hover:bg-hover">
+            <!-- Its ::after covers the whole card, so the gaps press it too. `relative` here would shrink that to the button. -->
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0"
+              :title="`Message ${f.name}`"
+              :aria-label="`Message ${f.name}`"
+              :aria-describedby="`friend-status-${f.id}`"
+              @click="openTalk(f)"
+            >
+              <span class="relative shrink-0">
+                <span class="flex h-9 w-9 items-center justify-center rounded-full bg-composer text-xs font-bold" :class="speakingRing(voice, f.id)">
+                  {{ initials(f.name) }}
+                </span>
+                <span class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-main" :class="presenceClass(f.presence)" />
               </span>
-              <span class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-main" :class="presenceClass(f.presence)" />
-            </span>
-            <span class="min-w-0 flex-1 leading-tight">
-              <span class="block truncate text-sm font-medium text-body">
-                {{ f.name }} <span v-if="f.name !== f.username" class="font-normal text-muted">{{ f.username }}</span>
+              <span class="min-w-0 flex-1 leading-tight">
+                <span class="block truncate text-sm font-medium text-body">
+                  {{ f.name }} <span v-if="f.name !== f.username" class="font-normal text-muted">{{ f.username }}</span>
+                </span>
+                <StatusLine :id="`friend-status-${f.id}`" :status="f.presence" :in-voice="f.inVoice" />
               </span>
-              <StatusLine :status="f.presence" :in-voice="f.inVoice" />
-            </span>
-            <button type="button" class="rounded-full bg-rail p-2 text-muted hover:text-body" :title="`Message ${f.name}`" :aria-label="`Message ${f.name}`" @click="write(f.id)">
-              <MessageSquare :size="18" />
+              <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rail text-muted group-hover:text-body">
+                <MessageSquare :size="18" aria-hidden="true" />
+              </span>
+            </button>
+            <!-- `relative`, and after the card's button: that puts it above the ::after. -->
+            <button
+              type="button"
+              data-call-friend
+              class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+              :class="calling.has(f.id) ? 'bg-green-700 text-white hover:opacity-90' : 'bg-rail text-muted hover:text-body'"
+              :title="callLabel(f)"
+              :aria-label="callLabel(f)"
+              @click="callFriend(f)"
+            >
+              <Phone :size="18" aria-hidden="true" />
             </button>
           </li>
         </ul>

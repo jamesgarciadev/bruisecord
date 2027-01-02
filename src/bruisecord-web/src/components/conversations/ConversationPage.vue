@@ -6,11 +6,11 @@ import { LogOut, Menu, Pencil, Phone, UserPlus, Users } from 'lucide-vue-next'
 
 import ConversationCall from '@/components/conversations/ConversationCall.vue'
 import ConversationView from '@/components/messages/ConversationView.vue'
+import { callOrJoin, othersInCall } from '@/lib/calls'
 import { othersIn, titleOf } from '@/lib/conversations'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
-import { useGuildsStore } from '@/stores/guilds'
 import { useNoticesStore } from '@/stores/notices'
 import { useVoiceStore } from '@/stores/voice'
 
@@ -20,7 +20,6 @@ const router = useRouter()
 const auth = useAuthStore()
 const conversations = useConversationsStore()
 const friends = useFriendsStore()
-const guilds = useGuildsStore()
 const notices = useNoticesStore()
 const voice = useVoiceStore()
 
@@ -39,15 +38,13 @@ const closed = computed(() => {
 // ---- the call ----
 
 const others = computed(() => (conversation.value ? othersIn(conversation.value, auth.user?.id) : []))
-const inCall = computed(() => others.value.filter((p) => guilds.voiceStates[p.id]?.channelId === props.conversationId))
+const inCall = computed(() => (conversation.value ? othersInCall(conversation.value) : []))
 /** The server decides here too. */
 const canCall = computed(() => others.value.length > 0 && !closed.value && voice.channelId !== props.conversationId)
 const callLabel = computed(() => {
   if (voice.inRoom) return inCall.value.length ? 'Leave call and join this one' : 'Leave call and start one here'
   return inCall.value.length ? 'Join call' : 'Call'
 })
-/** Nothing before the join: the browser allows sound only inside the click. Joining can't start a new call if this one just ended. */
-const call = (): void => void voice.join(props.conversationId, inCall.value.length > 0)
 
 const home = (): void => void router.replace({ name: 'home' })
 
@@ -129,13 +126,13 @@ const tool = 'rounded p-2 text-muted transition-colors hover:bg-hover hover:text
       <button v-if="isGroup" type="button" :class="tool" title="Rename group" aria-label="Rename group" @click="startRename()"><Pencil :size="16" /></button>
       <span class="flex-1" />
       <template v-if="conversation">
-        <!-- The long texts take two lines on a phone. -->
+        <!-- The long texts take two lines on a phone. Nothing before the join: the browser allows sound only inside the click. -->
         <button
           v-if="canCall"
           type="button"
           data-call-button
           class="flex shrink-0 items-center gap-1.5 rounded bg-brand px-2.5 py-1 text-left text-sm font-medium leading-tight text-white hover:opacity-90 max-sm:max-w-32 max-sm:text-xs"
-          @click="call()"
+          @click="callOrJoin(conversationId)"
         >
           <Phone :size="16" class="shrink-0" /> {{ callLabel }}
         </button>

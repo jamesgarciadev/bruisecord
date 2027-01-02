@@ -36,7 +36,11 @@ Already built and part of the patch: a call goes on when the home page opens (`8
 - **In voice** and **Active Now** name only voice channels of servers that both are in. Someone in a friend call shows as In voice only to the people of that conversation; for others they are just online.
 - **+** below the server circles opens one small window with **Create a server** and **Join a server** (code or link). It is there on the home page and inside a server.
 - With no friends yet: a line that says to create or join a server, and for people who may make codes also **Connect a friend**.
-- No message button before piece 3 and no call button before piece 4.
+- **A friend's card** is one button, "Message Ann": pressing it anywhere opens the private conversation. The message icon is a picture on it.
+- **The call icon** beside it is a button of its own: "Call Ann", or "Join call with Ann" in green while someone is in the call of that conversation. It opens the conversation and calls or joins. What it said when it was pressed counts: joining never starts a new call.
+  - In another call, that one goes on. Only the conversation opens, with the notice "You're in another call. Use the button above to switch." An icon can't say that it ends a call. Already in this call, it only opens the conversation.
+  - Offline and Do Not Disturb friends can be called like anyone; nothing says why nobody answers.
+- One press at a time. Going to another page before the server has answered gives the press up: no call, and the page doesn't change any more.
 
 ## 2. Messages (pieces 2 and 3)
 
@@ -188,7 +192,7 @@ A message is written by someone else and shown inside an app that has the microp
 `call.ringing` and `call.declined` go only to people who are in the conversation now. `call.ring.ended` also goes to someone who was just removed, or their phone would go on ringing; it has only two IDs that they already had. `remainingMs` and not a time, because clocks of PCs differ.
 
 **The call in the page**
-- **Call** is in the header of a private conversation or group, or **Join call** if someone else is in it. Not where you can't write to each other, in a group with only you, or while you are in this call. In another call, the button says that it leaves that one. Only **Join call** sends `?join=true`; the automatic rejoin repeats what the first join sent.
+- **Call** is in the header of a private conversation or group, or **Join call** if someone else is in it. Not where you can't write to each other, in a group with only you, or while you are in this call. In another call, the button says that it leaves that one. Only **Join call** sends `?join=true`; the automatic rejoin repeats what the first join sent. The call icon on a friend's card (section 1) uses the same function, `callOrJoin` in `lib/calls.ts`.
 - Above the messages: who is in the call, trouble with the microphone or the sound, and **Leave call**. Someone who isn't in it sees who is. The list has a limited height, so the messages stay in view.
 - While nobody has come: "Waiting for an answer…", after 30 seconds "No answer yet." The page counts by itself and says the same for busy, Do Not Disturb and offline. It never says that it rings, because a second call within 30 seconds doesn't.
 - **The caller stays in the call** if nobody answers or someone declines (decided by the owner). It never hangs up by itself.

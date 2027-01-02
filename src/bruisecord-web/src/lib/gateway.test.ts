@@ -218,6 +218,29 @@ describe('getting a new one', () => {
   })
 })
 
+it('shows an error in one of our own listeners, and the others still run, now and next time', async () => {
+  const shown = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  await connectGateway()
+  await greet()
+  const heard: string[] = []
+  const error = new Error('ours')
+  onGatewayEvent('guild.deleted', () => void heard.push('first'))
+  onGatewayEvent('guild.deleted', () => {
+    throw error
+  })
+  onGatewayEvent('guild.deleted', () => void heard.push('last'))
+  for (const n of [1, 2]) {
+    expect(() => last().send('guild.deleted', { id: 'secret' })).not.toThrow()
+    expect(heard).toHaveLength(2 * n)
+    expect(shown).toHaveBeenCalledTimes(n)
+  }
+  expect(heard).toEqual(['first', 'last', 'first', 'last'])
+  expect(shown.mock.calls[0]).toContain(error)
+  expect(String(shown.mock.calls[0]![0])).toContain('guild.deleted')
+  expect(JSON.stringify(shown.mock.calls)).not.toContain('secret') // it can be the text of a message
+  expect(hubs).toHaveLength(1)
+})
+
 describe('a connection that only went silent', () => {
   const silent = (): Promise<void> => new Promise(() => {})
 
